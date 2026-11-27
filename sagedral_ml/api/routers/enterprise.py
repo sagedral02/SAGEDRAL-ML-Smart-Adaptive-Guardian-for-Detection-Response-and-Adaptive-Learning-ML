@@ -16,7 +16,7 @@ from sagedral_ml.api.auth import (
     get_current_user,
     require_roles,
 )
-from sagedral_ml.auth.security import hash_password
+from sagedral_ml.auth.security import hash_password, password_policy_errors
 from sagedral_ml.core.container import global_container
 from sagedral_ml.database import crud
 from sagedral_ml.database.connection import get_db
@@ -42,6 +42,35 @@ class UserUpdateRequest(BaseModel):
     email: Optional[str] = Field(None, max_length=255)
     is_active: Optional[bool] = None
     password: Optional[str] = Field(None, min_length=12, max_length=128)
+
+
+class PasswordResetRequest(BaseModel):
+    new_password: str = Field(..., min_length=12, max_length=128)
+    require_change: bool = True
+
+
+async def _active_admin_count(db: AsyncSession) -> int:
+    result = await db.execute(
+        select(func.count(UserModel.id)).where(
+            UserModel.role == ROLE_ADMIN,
+            UserModel.is_active == 1,
+        )
+    )
+    return int(result.scalar() or 0)
+
+
+async def _get_user_or_404(db: AsyncSession, user_id: int) -> UserModel:
+    result = await db.execute(select(UserModel).where(UserModel.id == user_id))
+    target = result.scalar_one_or_none()
+    if target is None:
+        raise HTTPException(status_code=404, detail="User not found")
+    return target
+
+
+def _policy_or_422(password: str, username: str) -> None:
+    errors = password_policy_errors(password, username)
+    if errors:
+        raise HTTPException(status_code=422, detail=" ".join(errors))
 
 
 class HABlockedIPItem(BaseModel):
@@ -87,10 +116,23 @@ async def list_audit_logs(
 
 @router.get("/users", dependencies=[Depends(require_roles(ROLE_ADMIN))])
 async def list_users(
+    page: int = Query(1, ge=1),
+    limit: int = Query(50, ge=1, le=200),
+    q: Optional[str] = Query(None, max_length=100),
+    role: Optional[Literal["admin", "analyst", "viewer"]] = None,
+    status_filter: Optional[Literal["active", "disabled", "locked"]] = Query(None, alias="status"),
     db: AsyncSession = Depends(get_db),
     _user=Depends(require_roles(ROLE_ADMIN)),
 ):
-    return {"data": [user.to_dict() for user in await crud.get_users(db)]}
+    rows, total = await crud.search_users(
+        db, page=page, limit=limit, query=q, role=role, status=status_filter
+    )
+    return {
+        "page": page,
+        "limit": limit,
+        "total": total,
+        "data": [user.to_dict() for user in rows],
+    }
 
 
 @router.post(
@@ -112,6 +154,7 @@ async def add_user(
         )
     if await crud.get_user_by_username(db, username):
         raise HTTPException(status_code=409, detail="Username already exists")
+    _policy_or_422(payload.password, username)
     user = await crud.create_user(
         db,
         {
@@ -145,15 +188,37 @@ async def edit_user(
     db: AsyncSession = Depends(get_db),
     current_user=Depends(require_roles(ROLE_ADMIN)),
 ):
-    if user_id == getattr(current_user, "id", None) and payload.is_active is False:
+    target = await _get_user_or_404(db, user_id)
+    is_self = user_id == getattr(current_user, "id", None)
+    if is_self and payload.is_active is False:
         raise HTTPException(status_code=409, detail="Admin cannot disable own account")
+    if is_self and payload.role is not None and payload.role != target.role:
+        raise HTTPException(status_code=409, detail="Admin cannot change own role")
+    removes_admin = target.role == ROLE_ADMIN and bool(target.is_active) and (
+        (payload.role is not None and payload.role != ROLE_ADMIN)
+        or payload.is_active is False
+    )
+    if removes_admin and await _active_admin_count(db) <= 1:
+        raise HTTPException(status_code=409, detail="Cannot demote or disable the last active administrator")
     values = {}
     for field in ("role", "full_name", "email", "is_active"):
         value = getattr(payload, field)
         if value is not None:
             values[field] = int(value) if field == "is_active" else value
     if payload.password:
+        _policy_or_422(payload.password, target.username)
         values["password_hash"] = hash_password(payload.password)
+        values["password_changed_at"] = time.time()
+    if payload.is_active is True:
+        values["locked_until"] = None
+        values["failed_login_count"] = 0
+    revoke = (
+        "password_hash" in values
+        or ("role" in values and values["role"] != target.role)
+        or ("is_active" in values and not values["is_active"])
+    )
+    if revoke:
+        values["token_version"] = int(target.token_version or 0) + 1
     updated = await crud.update_user(db, user_id, values)
     if updated is None:
         raise HTTPException(status_code=404, detail="User not found")
@@ -164,7 +229,67 @@ async def edit_user(
         target_entity="user",
         target_id=str(user_id),
         ip_address=request.client.host if request.client else None,
-        detail={"fields": sorted(values.keys())},
+        detail={"fields": sorted(k for k in values.keys() if k != "password_hash")},
+    )
+    return updated.to_dict()
+
+
+@router.post(
+    "/users/{user_id}/reset-password",
+    dependencies=[Depends(require_roles(ROLE_ADMIN))],
+)
+async def reset_user_password(
+    user_id: int,
+    payload: PasswordResetRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    current_user=Depends(require_roles(ROLE_ADMIN)),
+):
+    target = await _get_user_or_404(db, user_id)
+    _policy_or_422(payload.new_password, target.username)
+    updated = await crud.update_user(
+        db,
+        user_id,
+        {
+            "password_hash": hash_password(payload.new_password),
+            "password_changed_at": time.time(),
+            "must_change_password": 1 if payload.require_change else 0,
+            "token_version": int(target.token_version or 0) + 1,
+            "failed_login_count": 0,
+            "locked_until": None,
+        },
+    )
+    await crud.create_audit_log(
+        db,
+        "RESET_USER_PASSWORD",
+        user=current_user,
+        target_entity="user",
+        target_id=str(user_id),
+        ip_address=request.client.host if request.client else None,
+        detail={"require_change": payload.require_change},
+    )
+    return updated.to_dict()
+
+
+@router.post(
+    "/users/{user_id}/unlock",
+    dependencies=[Depends(require_roles(ROLE_ADMIN))],
+)
+async def unlock_user(
+    user_id: int,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    current_user=Depends(require_roles(ROLE_ADMIN)),
+):
+    await _get_user_or_404(db, user_id)
+    updated = await crud.update_user(db, user_id, {"locked_until": None, "failed_login_count": 0})
+    await crud.create_audit_log(
+        db,
+        "UNLOCK_USER",
+        user=current_user,
+        target_entity="user",
+        target_id=str(user_id),
+        ip_address=request.client.host if request.client else None,
     )
     return updated.to_dict()
 

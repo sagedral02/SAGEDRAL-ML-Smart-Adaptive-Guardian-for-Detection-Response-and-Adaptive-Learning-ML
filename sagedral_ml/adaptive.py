@@ -16,6 +16,7 @@ from sagedral_ml.config import get_config
 from sagedral_ml.core.container import global_container
 from sagedral_ml.database import crud
 from sagedral_ml.database.models import AlertFeedbackModel, AlertModel
+from sagedral_ml.detection.ml_engine import ATTACK_CLASSES
 import sagedral_ml.database.connection as db_connection
 
 logger = logging.getLogger("sagedral_ml.adaptive")
@@ -25,8 +26,29 @@ class AdaptiveLearningManager:
     """Export feedback vectors, train a candidate, validate, and hot-swap."""
 
     def __init__(self, config=None) -> None:
-        self.config = config or get_config()
+        self._config = config
         self._lock = asyncio.Lock()
+        self.skipped_feedback_ids: List[int] = []
+
+    @property
+    def config(self):
+        return self._config or get_config()
+
+    def _base_dataset(self) -> List[str]:
+        """Dataset the candidate is trained on together with the feedback."""
+        configured = self.config.get("ml", "base_dataset_path", "") or ""
+        paths = configured if isinstance(configured, list) else [configured]
+        paths = [str(p) for p in paths if p and os.path.exists(str(p))]
+        if paths:
+            return paths
+        from sagedral_ml.data.production_dataset import ensure_production_dataset
+
+        data_dir = self.config.get("general", "data_dir", "/var/lib/sagedral-ml")
+        logger.warning(
+            "ml.base_dataset_path not set; adaptive retraining uses the synthetic "
+            "bootstrap dataset as its base."
+        )
+        return [ensure_production_dataset(os.path.join(str(data_dir), "dataset"))]
 
     async def _training_rows(self, db) -> List[Dict[str, Any]]:
         statement = (
@@ -40,6 +62,7 @@ class AdaptiveLearningManager:
         )
         result = await db.execute(statement)
         rows = []
+        skipped = self.skipped_feedback_ids = []
         for feedback, alert in result.all():
             if feedback.label == "UNCERTAIN":
                 continue
@@ -56,8 +79,13 @@ class AdaptiveLearningManager:
             label = (
                 "NORMAL"
                 if feedback.label == "FALSE_POSITIVE"
-                else (alert.attack_type or "Unknown_Anomaly")
+                else (alert.attack_type or "")
             )
+            if label not in ATTACK_CLASSES:
+                # e.g. Unknown_Anomaly, Anomaly_Traffic, ConnectionRateLimit:
+                # not a trainable class in the runtime taxonomy.
+                skipped.append(feedback.id)
+                continue
             row = dict(vector)
             row["label"] = label
             row["_feedback_id"] = feedback.id
@@ -96,106 +124,45 @@ class AdaptiveLearningManager:
                     "pending": len(rows),
                     "minimum": minimum,
                 }
-            labels = {str(row.get("label")) for row in rows}
-            if len(labels) < 2:
-                return {
-                    "trained": False,
-                    "reason": "need_multiple_classes",
-                    "pending": len(rows),
-                }
-
             model_dir = Path(
                 self.config.get("ml", "model_dir", "/var/lib/sagedral-ml/models")
             )
             model_dir.mkdir(parents=True, exist_ok=True)
-            staging_parent = str(model_dir.parent)
-            staging_dir = tempfile.mkdtemp(
-                prefix=".sagedral-model-staging-", dir=staging_parent
-            )
-            dataset_path = os.path.join(staging_dir, "feedback-training.csv")
+            work_dir = tempfile.mkdtemp(prefix=".sagedral-feedback-", dir=str(model_dir.parent))
+            dataset_path = os.path.join(work_dir, "feedback-training.csv")
             self._write_dataset(dataset_path, rows)
+            quality_gate = {
+                "anomaly_accuracy": float(self.config.get("ml", "adaptive_min_accuracy", 0.70) or 0.70),
+                "anomaly_f1": float(self.config.get("ml", "adaptive_min_f1", 0.65) or 0.65),
+                "classifier_accuracy": float(self.config.get("ml", "adaptive_min_classifier_accuracy", 0.65) or 0.65),
+            }
             try:
                 from sagedral_ml.scripts.train_model import train_models
 
+                datasets = self._base_dataset() + [dataset_path]
                 loop = asyncio.get_running_loop()
+                # train_models validates the candidate against the quality gate
+                # before publishing a new immutable version and atomically
+                # moving active_model.json; earlier versions stay on disk.
                 result = await loop.run_in_executor(
-                    None, train_models, dataset_path, staging_dir
-                )
-                minimum_accuracy = float(
-                    self.config.get("ml", "adaptive_min_accuracy", 0.70)
-                    or 0.70
-                )
-                minimum_f1 = float(
-                    self.config.get("ml", "adaptive_min_f1", 0.65) or 0.65
-                )
-                minimum_classifier_accuracy = float(
-                    self.config.get(
-                        "ml", "adaptive_min_classifier_accuracy", 0.65
-                    )
-                    or 0.65
-                )
-                if (
-                    float(result.get("anomaly_accuracy", 0.0))
-                    < minimum_accuracy
-                    or float(result.get("anomaly_f1", 0.0)) < minimum_f1
-                    or float(result.get("classifier_accuracy", 0.0))
-                    < minimum_classifier_accuracy
-                ):
-                    raise RuntimeError(
-                        "candidate quality gate failed "
-                        "(accuracy=%.4f, f1=%.4f, classifier=%.4f, "
-                        "required=%.4f/%.4f/%.4f)"
-                        % (
-                            float(result.get("anomaly_accuracy", 0.0)),
-                            float(result.get("anomaly_f1", 0.0)),
-                            float(result.get("classifier_accuracy", 0.0)),
-                            minimum_accuracy,
-                            minimum_f1,
-                            minimum_classifier_accuracy,
-                        )
-                    )
-                from sagedral_ml.detection.ml_engine import MLEngine
-
-                candidate = MLEngine(
-                    model_dir=staging_dir,
-                    anomaly_threshold=float(
-                        self.config.get("ml", "anomaly_threshold", 0.7)
+                    None,
+                    lambda: train_models(
+                        datasets,
+                        str(model_dir),
+                        version="1.0.%d-feedback" % int(time.time()),
+                        source="feedback",
+                        quality_gate=quality_gate,
                     ),
-                    classifier_threshold=float(
-                        self.config.get("ml", "classifier_threshold", 0.6)
-                    ),
-                    enabled=True,
                 )
-                if not candidate.model_loaded:
-                    raise RuntimeError("candidate model validation failed")
-                backup_dir = model_dir.parent / (
-                    "models-before-feedback-%d" % int(time.time() * 1000)
-                )
-                try:
-                    os.unlink(dataset_path)
-                except OSError:
-                    pass
-                old_model_moved = False
-                try:
-                    if model_dir.exists():
-                        os.replace(str(model_dir), str(backup_dir))
-                        old_model_moved = True
-                    os.replace(staging_dir, str(model_dir))
-                    staging_dir = ""
-                except Exception:
-                    if old_model_moved and not model_dir.exists():
-                        os.replace(str(backup_dir), str(model_dir))
-                    raise
                 engine = global_container.ml_engine
                 if engine is not None:
                     engine.load_models()
-                version = (
-                    getattr(engine, "version", None)
-                    or result.get("version", "feedback")
-                )
+                version = getattr(engine, "version", None) or result.get("version", "feedback")
                 feedback_ids = [int(row["_feedback_id"]) for row in rows]
                 async with db_connection.AsyncSessionLocal() as db:
-                    await crud.mark_feedback_processed(db, feedback_ids, version)
+                    await crud.mark_feedback_processed(
+                        db, feedback_ids + list(self.skipped_feedback_ids), version
+                    )
                     await crud.create_system_event(
                         db,
                         "MODEL_RETRAINED",
@@ -204,8 +171,8 @@ class AdaptiveLearningManager:
                         "Adaptive retrain completed and candidate deployed.",
                         {
                             "feedback_rows": len(rows),
+                            "skipped_non_taxonomy": len(self.skipped_feedback_ids),
                             "version": version,
-                            "backup_dir": str(backup_dir),
                         },
                     )
                 return {
@@ -225,8 +192,7 @@ class AdaptiveLearningManager:
                     )
                 return {"trained": False, "reason": "training_failed", "error": str(exc)}
             finally:
-                if staging_dir:
-                    shutil.rmtree(staging_dir, ignore_errors=True)
+                shutil.rmtree(work_dir, ignore_errors=True)
 
 
 adaptive_learning_manager = AdaptiveLearningManager()

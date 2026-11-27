@@ -77,3 +77,18 @@ sagedral-ml = "sagedral_ml.cli:main"
 [tool.hatch.build.targets.wheel]
 packages = ["sagedral_ml"]
 artifacts = ["sagedral_ml/static/**"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_default_fixture_loop_scope = "function"
+
+[tool.coverage.run]
+source = ["sagedral_ml"]
+omit = ["sagedral_ml/database/migrations/*"]
+# SQLAlchemy asyncio runs on greenlets; without this, code after an awaited
+# query is not traced and API coverage is under-reported.
+concurrency = ["greenlet", "thread"]
+
+[tool.coverage.report]
+show_missing = false
+skip_empty = true

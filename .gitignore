@@ -76,3 +76,6 @@ yarn-error.log*
 venv/
 env/
 ENV/
+
+# Local dashboard preview data
+.devdata/

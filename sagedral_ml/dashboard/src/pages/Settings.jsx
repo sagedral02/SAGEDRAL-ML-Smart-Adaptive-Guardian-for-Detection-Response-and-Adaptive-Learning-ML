@@ -1,188 +1,235 @@
-import React, { useEffect, useState } from 'react';
-import { getConfig, updateConfig } from '../api/client';
-import { ConfirmDialog } from '../components/ConfirmDialog';
-import { useTranslation } from '../i18n/hook';
-import { Settings as SettingsIcon, Save, RefreshCw } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
 import toast from 'react-hot-toast';
+import { Save } from 'lucide-react';
+import { getConfig, getConfigSchema, updateConfig } from '../api/client';
+import { Badge, Banner, Button, Card, ConfirmDialog, ErrorState, Field, Input, PageHeader, Select, Spinner, Textarea, Toggle } from '../components/ui';
+import { useTranslation } from '../i18n/hook';
+import { apiErrorMessage } from '../lib/errors';
+
+// Fields edited on this page: [section, key].
+const FIELDS = [
+  ['capture', 'interface'],
+  ['capture', 'bpf_filter'],
+  ['capture', 'exclude_api_traffic'],
+  ['decision', 'alert_threshold'],
+  ['decision', 'block_threshold'],
+  ['decision', 'require_corroboration'],
+  ['ml', 'anomaly_threshold'],
+  ['ml', 'min_packets'],
+  ['ips', 'preferred_backend'],
+  ['ips', 'auto_unblock_after'],
+  ['ips', 'rate_limit_enabled'],
+  ['ips', 'protected_networks'],
+];
+
+function pick(config) {
+  const values = {};
+  FIELDS.forEach(([section, key]) => {
+    values[`${section}.${key}`] = config?.[section]?.[key];
+  });
+  values['ips.protected_networks'] = (values['ips.protected_networks'] || []).join('\n');
+  return values;
+}
+
+function toPayload(values, original) {
+  const payload = {};
+  FIELDS.forEach(([section, key]) => {
+    const dotted = `${section}.${key}`;
+    let value = values[dotted];
+    if (dotted === 'ips.protected_networks') {
+      value = String(value || '').split(/[\n,]/).map((v) => v.trim()).filter(Boolean);
+    }
+    const before = dotted === 'ips.protected_networks'
+      ? String(original[dotted] || '').split(/[\n,]/).map((v) => v.trim()).filter(Boolean)
+      : original[dotted];
+    if (JSON.stringify(value) !== JSON.stringify(before)) {
+      payload[section] = { ...(payload[section] || {}), [key]: value };
+    }
+  });
+  return payload;
+}
 
 export function Settings() {
-  const { T } = useTranslation();
-  const [config, setConfigData] = useState(null);
-  const [loading, setLoading] = useState(false);
+  const { t, T } = useTranslation();
+  const [original, setOriginal] = useState(null);
+  const [values, setValues] = useState(null);
+  const [schema, setSchema] = useState({ requires_restart: [], runtime: [] });
+  const [error, setError] = useState(null);
+  const [saving, setSaving] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
+  const [serverErrors, setServerErrors] = useState([]);
 
-  const fetchConfig = async () => {
+  const load = useCallback(async () => {
     try {
-      const c = await getConfig();
-      setConfigData(c);
-    } catch (e) {
-      toast.error(T.settings_load_fail);
+      const [config, meta] = await Promise.all([getConfig(), getConfigSchema().catch(() => null)]);
+      const picked = pick(config);
+      setOriginal(picked);
+      setValues(picked);
+      if (meta) setSchema(meta);
+      setError(null);
+    } catch (err) {
+      setError(apiErrorMessage(err, 'load_error'));
     }
-  };
-
-  useEffect(() => {
-    fetchConfig();
   }, []);
 
-  const handleSaveClick = (e) => {
-    if (e) e.preventDefault();
-    setConfirmOpen(true);
-  };
+  useEffect(() => {
+    load();
+  }, [load]);
 
-  const confirmSave = async () => {
-    setConfirmOpen(false);
-    setLoading(true);
+  const payload = useMemo(() => (values && original ? toPayload(values, original) : {}), [values, original]);
+  const dirty = Object.keys(payload).length > 0;
+  const set = (key) => (value) => setValues((prev) => ({ ...prev, [key]: value }));
+  const restartBadge = (key) =>
+    schema.requires_restart.includes(key) ? <Badge tone="warn">{T.requires_restart}</Badge> : schema.runtime.includes(key) ? <Badge tone="ok">{T.applies_live}</Badge> : null;
+
+  const alertTh = Number(values?.['decision.alert_threshold']);
+  const blockTh = Number(values?.['decision.block_threshold']);
+  const thresholdError = values && alertTh > blockTh ? T.settings_threshold_help : null;
+
+  const save = async () => {
+    setSaving(true);
+    setServerErrors([]);
     try {
-      const res = await updateConfig(config);
-      toast.success(res.message || T.settings_save_success);
-      if (res.requires_restart?.length) {
-        toast(T.settings_restart_warn, { icon: '⚠️' });
+      const result = await updateConfig(payload);
+      if (result.requires_restart?.length) {
+        toast(t('settings_saved_restart', { keys: result.requires_restart.join(', ') }), { duration: 8000 });
+      } else {
+        toast.success(T.settings_saved);
       }
+      setConfirmOpen(false);
+      await load();
     } catch (err) {
-      toast.error(err.response?.data?.detail?.message || T.settings_save_fail);
+      const errors = err.response?.data?.detail?.errors;
+      if (Array.isArray(errors)) setServerErrors(errors);
+      toast.error(apiErrorMessage(err));
+      setConfirmOpen(false);
     } finally {
-      setLoading(false);
+      setSaving(false);
     }
   };
 
-  if (!config) {
-    return <div className="text-slate-400 text-xs p-6">{T.settings_loading}</div>;
-  }
+  if (error) return (<><PageHeader title={T.settings_title} subtitle={T.settings_subtitle} /><Card><ErrorState message={error} onRetry={load} /></Card></>);
+  if (!values) return <div className="flex items-center gap-2 text-sm text-muted"><Spinner /> {T.loading}</div>;
+
+  const number = (key, step = 0.05, min = 0, max = 1) => (
+    <Input type="number" step={step} min={min} max={max} value={values[key] ?? ''} onChange={(e) => set(key)(e.target.value === '' ? '' : Number(e.target.value))} className="tabular-nums" />
+  );
 
   return (
-    <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-bold text-slate-100">{T.settings_title}</h1>
-          <p className="text-xs text-slate-400 mt-1">{T.settings_subtitle}</p>
-        </div>
-        <button
-          onClick={handleSaveClick}
-          disabled={loading}
-          className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-semibold text-xs transition-colors disabled:opacity-50"
-        >
-          <Save className="w-4 h-4" />
-          {T.settings_save_changes}
-        </button>
+    <>
+      <PageHeader
+        title={T.settings_title}
+        subtitle={T.settings_subtitle}
+        actions={
+          <>
+            {dirty && <Button onClick={() => setValues(original)}>{T.settings_discard}</Button>}
+            <Button variant="primary" icon={Save} disabled={!dirty || Boolean(thresholdError)} onClick={() => setConfirmOpen(true)}>
+              {T.save}
+            </Button>
+          </>
+        }
+      />
+      {dirty && <Banner tone="info">{T.settings_unsaved}</Banner>}
+      {serverErrors.length > 0 && (
+        <Banner tone="bad" title={T.settings_invalid}>
+          <ul className="list-disc pl-4">{serverErrors.map((e) => <li key={e}>{e}</li>)}</ul>
+        </Banner>
+      )}
+
+      <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
+        <Card title={T.settings_section_detection}>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <Field label={T.settings_alert_threshold} aside={restartBadge('decision.alert_threshold')} error={thresholdError}>
+              {number('decision.alert_threshold')}
+            </Field>
+            <Field label={T.settings_block_threshold} aside={restartBadge('decision.block_threshold')}>
+              {number('decision.block_threshold')}
+            </Field>
+            <Field label={T.settings_ml_threshold} aside={restartBadge('ml.anomaly_threshold')}>
+              {number('ml.anomaly_threshold')}
+            </Field>
+            <Field label={T.settings_min_packets} help={T.settings_min_packets_help} aside={restartBadge('ml.min_packets')}>
+              {number('ml.min_packets', 1, 0, 1000)}
+            </Field>
+          </div>
+          <p className="help mb-4">{T.settings_threshold_help}</p>
+          <Toggle
+            label={T.settings_corroboration}
+            help={T.settings_corroboration_help}
+            checked={Boolean(values['decision.require_corroboration'])}
+            onChange={set('decision.require_corroboration')}
+            aside={restartBadge('decision.require_corroboration')}
+          />
+        </Card>
+
+        <Card title={T.settings_section_ips}>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-4">
+            <Field label={T.settings_backend} aside={restartBadge('ips.preferred_backend')}>
+              <Select value={values['ips.preferred_backend'] || 'nftables'} onChange={(e) => set('ips.preferred_backend')(e.target.value)}>
+                <option value="nftables">nftables</option>
+                <option value="iptables">iptables</option>
+              </Select>
+            </Field>
+            <Field label={T.settings_auto_unblock} help={T.settings_auto_unblock_help} aside={restartBadge('ips.auto_unblock_after')}>
+              {number('ips.auto_unblock_after', 60, 0, 31536000)}
+            </Field>
+          </div>
+          <Field
+            label={T.settings_protected}
+            help={T.settings_protected_help}
+            aside={restartBadge('ips.protected_networks')}
+            className="mb-4"
+          >
+            <Textarea
+              rows={4}
+              value={values['ips.protected_networks']}
+              onChange={(e) => set('ips.protected_networks')(e.target.value)}
+              placeholder={'192.168.88.1\n192.168.88.20\n10.10.10.0/24'}
+              className="font-mono"
+            />
+          </Field>
+          <Toggle
+            label={T.settings_rate_limit}
+            checked={Boolean(values['ips.rate_limit_enabled'])}
+            onChange={set('ips.rate_limit_enabled')}
+            aside={restartBadge('ips.rate_limit_enabled')}
+          />
+          <p className="text-sm mt-4">
+            <Link to="/blocked-ips?tab=whitelist" className="text-accent hover:underline">{T.settings_whitelist_link}</Link>
+          </p>
+        </Card>
+
+        <Card title={T.settings_section_capture}>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-4">
+            <Field label={T.settings_capture_iface} help={T.settings_capture_iface_help} aside={restartBadge('capture.interface')}>
+              <Input value={values['capture.interface'] || ''} onChange={(e) => set('capture.interface')(e.target.value)} className="font-mono" placeholder="enxc8..." />
+            </Field>
+            <Field label={T.settings_bpf} help={T.settings_bpf_help} aside={restartBadge('capture.bpf_filter')}>
+              <Input value={values['capture.bpf_filter'] || ''} onChange={(e) => set('capture.bpf_filter')(e.target.value)} className="font-mono" />
+            </Field>
+          </div>
+          <Toggle
+            label={T.settings_exclude_api}
+            help={T.settings_exclude_api_help}
+            checked={values['capture.exclude_api_traffic'] !== false}
+            onChange={set('capture.exclude_api_traffic')}
+            aside={restartBadge('capture.exclude_api_traffic')}
+          />
+        </Card>
       </div>
 
-      <form onSubmit={handleSaveClick} className="space-y-6">
-        <div className="glass-card p-5 space-y-4">
-          <h3 className="text-sm font-semibold text-slate-200 border-b border-slate-800 pb-2">{T.settings_network_title}</h3>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
-            <div>
-              <label className="block text-slate-400 mb-1 font-medium">{T.settings_capture_iface}</label>
-              <input
-                type="text"
-                value={config.capture?.interface || ''}
-                onChange={(e) => setConfigData({
-                  ...config,
-                  capture: { ...config.capture, interface: e.target.value }
-                })}
-                className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-slate-200 font-mono focus:outline-none focus:border-blue-500"
-              />
-            </div>
-            <div>
-              <label className="block text-slate-400 mb-1 font-medium">{T.settings_bpf_filter}</label>
-              <input
-                type="text"
-                placeholder={T.settings_bpf_placeholder}
-                value={config.capture?.bpf_filter || ''}
-                onChange={(e) => setConfigData({
-                  ...config,
-                  capture: { ...config.capture, bpf_filter: e.target.value }
-                })}
-                className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-slate-200 font-mono focus:outline-none focus:border-blue-500"
-              />
-            </div>
-          </div>
-        </div>
-
-        <div className="glass-card p-5 space-y-4">
-          <h3 className="text-sm font-semibold text-slate-200 border-b border-slate-800 pb-2">{T.settings_detection_title}</h3>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6 text-xs">
-            <div>
-              <label className="block text-slate-400 mb-1 font-medium">
-                {T.settings_ml_anomaly}: <span className="text-blue-400 font-bold">{config.ml?.anomaly_threshold}</span>
-              </label>
-              <input
-                type="range"
-                min="0.1"
-                max="0.95"
-                step="0.05"
-                value={config.ml?.anomaly_threshold || 0.7}
-                onChange={(e) => setConfigData({
-                  ...config,
-                  ml: { ...config.ml, anomaly_threshold: parseFloat(e.target.value) }
-                })}
-                className="w-full accent-blue-500"
-              />
-            </div>
-
-            <div>
-              <label className="block text-slate-400 mb-1 font-medium">
-                {T.settings_ips_block}: <span className="text-red-400 font-bold">{config.decision?.block_threshold}</span>
-              </label>
-              <input
-                type="range"
-                min="0.4"
-                max="0.95"
-                step="0.05"
-                value={config.decision?.block_threshold || 0.7}
-                onChange={(e) => setConfigData({
-                  ...config,
-                  decision: { ...config.decision, block_threshold: parseFloat(e.target.value) }
-                })}
-                className="w-full accent-red-500"
-              />
-            </div>
-          </div>
-        </div>
-
-        <div className="glass-card p-5 space-y-4">
-          <h3 className="text-sm font-semibold text-slate-200 border-b border-slate-800 pb-2">{T.settings_ips_title}</h3>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
-            <div>
-              <label className="block text-slate-400 mb-1 font-medium">{T.settings_backend}</label>
-              <select
-                value={config.ips?.preferred_backend || 'nftables'}
-                onChange={(e) => setConfigData({
-                  ...config,
-                  ips: { ...config.ips, preferred_backend: e.target.value }
-                })}
-                className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-slate-200 focus:outline-none focus:border-blue-500"
-              >
-                <option value="nftables">{T.settings_backend_nft}</option>
-                <option value="iptables">{T.settings_backend_ipt}</option>
-              </select>
-            </div>
-
-            <div>
-              <label className="block text-slate-400 mb-1 font-medium">{T.settings_auto_unblock}</label>
-              <input
-                type="number"
-                value={config.ips?.auto_unblock_after || 3600}
-                onChange={(e) => setConfigData({
-                  ...config,
-                  ips: { ...config.ips, auto_unblock_after: parseInt(e.target.value) }
-                })}
-                className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-slate-200 font-mono focus:outline-none focus:border-blue-500"
-              />
-            </div>
-          </div>
-        </div>
-      </form>
-
       <ConfirmDialog
-        isOpen={confirmOpen}
-        title={T.confirm_save_title}
-        body={T.confirm_save_body}
-        confirmLabel={T.confirm_save_yes}
-        onConfirm={confirmSave}
-        onCancel={() => setConfirmOpen(false)}
+        open={confirmOpen}
+        title={T.save}
+        body={Object.entries(payload).flatMap(([section, keys]) => Object.keys(keys).map((k) => `${section}.${k}`)).join(', ')}
+        confirmLabel={T.save}
         danger={false}
+        loading={saving}
+        onCancel={() => setConfirmOpen(false)}
+        onConfirm={save}
       />
-    </div>
+    </>
   );
 }
 

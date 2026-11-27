@@ -1,72 +1,111 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { RefreshCw } from 'lucide-react';
+import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { getTrafficStats } from '../api/client';
+import { Button, Card, EmptyState, ErrorState, PageHeader, Select } from '../components/ui';
+import { useRealtimeEvent } from '../realtime/RealtimeContext';
 import { useTranslation } from '../i18n/hook';
-import { Activity, RefreshCw } from 'lucide-react';
-import { ResponsiveContainer, AreaChart, Area, XAxis, YAxis, Tooltip, CartesianGrid } from 'recharts';
+import { apiErrorMessage } from '../lib/errors';
+import { formatBytes, formatCompact, formatNumber, formatTime } from '../lib/format';
+import { chartTheme } from '../lib/chartTheme';
+
+// Stats are recorded every 5 seconds.
+const RANGES = [
+  [60, 'traffic_range_5m'],
+  [180, 'traffic_range_15m'],
+  [480, 'traffic_range_40m'],
+];
+const tooltipStyle = chartTheme.tooltip;
+const axis = chartTheme.axis;
+
+function Chart({ data, dataKey, color, format, label }) {
+  return (
+    <div className="h-64">
+      <ResponsiveContainer width="100%" height="100%">
+        <AreaChart data={data} margin={{ top: 4, right: 4, bottom: 0, left: -8 }}>
+          <CartesianGrid stroke={chartTheme.grid} vertical={false} />
+          <XAxis dataKey="timestamp" tickFormatter={formatTime} minTickGap={50} {...axis} />
+          <YAxis tickFormatter={format} width={56} {...axis} />
+          <Tooltip labelFormatter={formatTime} formatter={(v) => [format(v), label]} {...tooltipStyle} />
+          <Area type="monotone" dataKey={dataKey} stroke={color} fill={color} fillOpacity={0.12} strokeWidth={1.5} isAnimationActive={false} />
+        </AreaChart>
+      </ResponsiveContainer>
+    </div>
+  );
+}
+
+function summarize(rows, key) {
+  if (!rows.length) return { avg: null, peak: null };
+  const values = rows.map((row) => Number(row[key]) || 0);
+  return { avg: values.reduce((a, b) => a + b, 0) / values.length, peak: Math.max(...values) };
+}
 
 export function Traffic() {
   const { T } = useTranslation();
-  const [stats, setStats] = useState([]);
   const [limit, setLimit] = useState(60);
+  const [rows, setRows] = useState([]);
+  const [error, setError] = useState(null);
+  const [loading, setLoading] = useState(false);
 
-  const fetchTraffic = async () => {
+  const load = useCallback(async () => {
+    setLoading(true);
     try {
-      const res = await getTrafficStats({ limit });
-      setStats(res.data || []);
-    } catch (e) {
-      console.error(T.traffic_fetch_fail, e);
+      const result = await getTrafficStats({ limit });
+      setRows(result.data || []);
+      setError(null);
+    } catch (err) {
+      setError(apiErrorMessage(err, 'load_error'));
+    } finally {
+      setLoading(false);
     }
-  };
-
-  useEffect(() => {
-    fetchTraffic();
   }, [limit]);
 
+  useEffect(() => {
+    load();
+  }, [load]);
+  useRealtimeEvent('traffic_stats', (point) => setRows((prev) => [...prev, point].slice(-limit)));
+
+  const pps = useMemo(() => summarize(rows, 'packets_per_sec'), [rows]);
+  const bps = useMemo(() => summarize(rows, 'bytes_per_sec'), [rows]);
+  const bytesPerSecond = (v) => `${formatBytes(v)}/s`;
+
   return (
-    <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-bold text-slate-100">{T.traffic_title}</h1>
-          <p className="text-xs text-slate-400 mt-1">{T.traffic_subtitle}</p>
+    <>
+      <PageHeader
+        title={T.traffic_title}
+        subtitle={T.traffic_subtitle}
+        actions={
+          <>
+            <Select value={limit} onChange={(e) => setLimit(Number(e.target.value))} aria-label={T.traffic_range} className="w-36">
+              {RANGES.map(([value, key]) => (
+                <option key={value} value={value}>{T[key]}</option>
+              ))}
+            </Select>
+            <Button icon={RefreshCw} onClick={load} loading={loading} aria-label={T.refresh} />
+          </>
+        }
+      />
+      {error ? (
+        <Card><ErrorState message={error} onRetry={load} /></Card>
+      ) : !rows.length && !loading ? (
+        <Card><EmptyState title={T.traffic_empty} /></Card>
+      ) : (
+        <div className="space-y-4">
+          <Card
+            title={T.traffic_pps}
+            actions={<span className="text-xs text-muted">{T.traffic_avg} {formatNumber(pps.avg, 1)} · {T.traffic_peak} {formatNumber(pps.peak, 1)}</span>}
+          >
+            <Chart data={rows} dataKey="packets_per_sec" color={chartTheme.primary} format={formatCompact} label={T.traffic_pps} />
+          </Card>
+          <Card
+            title={T.traffic_bps}
+            actions={<span className="text-xs text-muted">{T.traffic_avg} {bytesPerSecond(bps.avg)} · {T.traffic_peak} {bytesPerSecond(bps.peak)}</span>}
+          >
+            <Chart data={rows} dataKey="bytes_per_sec" color={chartTheme.secondary} format={bytesPerSecond} label={T.traffic_bps} />
+          </Card>
         </div>
-        <button
-          onClick={fetchTraffic}
-          className="p-2 rounded bg-slate-800 text-slate-300 hover:bg-slate-700 transition-colors"
-        >
-          <RefreshCw className="w-4 h-4" />
-        </button>
-      </div>
-
-      <div className="glass-card p-5">
-        <h3 className="text-sm font-semibold text-slate-200 mb-4">{T.traffic_pps_title}</h3>
-        <div className="h-80 w-full">
-          <ResponsiveContainer width="100%" height="100%">
-            <AreaChart data={stats}>
-              <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
-              <XAxis dataKey="timestamp" tickFormatter={(t) => new Date(t * 1000).toLocaleTimeString()} stroke="#64748b" fontSize={11} />
-              <YAxis stroke="#64748b" fontSize={11} />
-              <Tooltip contentStyle={{ backgroundColor: '#0f172a', borderColor: '#334155', borderRadius: '0.5rem', fontSize: '12px' }} />
-              <Area type="monotone" dataKey="packets_per_sec" stroke="#3b82f6" fill="#3b82f6" fillOpacity={0.2} name={T.traffic_packets_per_sec} />
-            </AreaChart>
-          </ResponsiveContainer>
-        </div>
-      </div>
-
-      <div className="glass-card p-5">
-        <h3 className="text-sm font-semibold text-slate-200 mb-4">{T.traffic_bps_title}</h3>
-        <div className="h-80 w-full">
-          <ResponsiveContainer width="100%" height="100%">
-            <AreaChart data={stats}>
-              <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
-              <XAxis dataKey="timestamp" tickFormatter={(t) => new Date(t * 1000).toLocaleTimeString()} stroke="#64748b" fontSize={11} />
-              <YAxis stroke="#64748b" fontSize={11} />
-              <Tooltip contentStyle={{ backgroundColor: '#0f172a', borderColor: '#334155', borderRadius: '0.5rem', fontSize: '12px' }} />
-              <Area type="monotone" dataKey="bytes_per_sec" stroke="#10b981" fill="#10b981" fillOpacity={0.2} name={T.traffic_bytes_per_sec} />
-            </AreaChart>
-          </ResponsiveContainer>
-        </div>
-      </div>
-    </div>
+      )}
+    </>
   );
 }
 

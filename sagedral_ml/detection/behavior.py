@@ -1,0 +1,244 @@
+"""
+Per-source behavioural detection across flows.
+
+Per-flow signatures cannot see attacks that are spread over many flows (port
+scans, SYN floods with changing source ports, SSH/RDP password guessing). The
+tracker keeps a short sliding window of recent flow outcomes per source IP and
+raises findings when the pattern across flows crosses a threshold.
+"""
+
+import threading
+from collections import defaultdict, deque
+from dataclasses import dataclass, field
+from typing import Any, Deque, Dict, Iterable, List, Optional, Set, Tuple
+
+from sagedral_ml.detection.signature_engine import SEVERITY_RANK
+
+# (timestamp, dst_ip, dst_port, protocol, failed_probe, unanswered_syn)
+_Event = Tuple[float, str, int, int, bool, bool]
+
+
+@dataclass
+class BehaviorResult:
+    matched_rules: List[str] = field(default_factory=list)
+    attack_types: List[str] = field(default_factory=list)
+    max_severity: str = "NONE"
+    # False when the finding is about a victim (spoofable sources): alert only.
+    source_reliable: bool = True
+
+    @property
+    def matched(self) -> bool:
+        return bool(self.matched_rules)
+
+    def add(self, rule_id: str, attack_type: str, severity: str) -> None:
+        if rule_id not in self.matched_rules:
+            self.matched_rules.append(rule_id)
+        if attack_type not in self.attack_types:
+            self.attack_types.append(attack_type)
+        if SEVERITY_RANK.get(severity, 0) > SEVERITY_RANK.get(self.max_severity, 0):
+            self.max_severity = severity
+
+
+class _SourceState:
+    __slots__ = ("events", "last_seen")
+
+    def __init__(self) -> None:
+        self.events = deque()  # type: Deque[_Event]
+        self.last_seen = 0.0
+
+
+class BehaviorTracker:
+    """Sliding-window per-source and per-destination behaviour tracker."""
+
+    def __init__(
+        self,
+        window_seconds: float = 60.0,
+        port_scan_distinct_ports: int = 20,
+        syn_unanswered_threshold: int = 40,
+        brute_force_attempts: int = 15,
+        brute_force_ports: Optional[Iterable[int]] = None,
+        new_flows_threshold: int = 400,
+        target_flood_threshold: int = 300,
+        max_tracked_sources: int = 20000,
+        enabled: bool = True,
+    ) -> None:
+        self.enabled = enabled
+        self.window = max(1.0, float(window_seconds))
+        self.port_scan_distinct_ports = max(2, int(port_scan_distinct_ports))
+        self.syn_unanswered_threshold = max(2, int(syn_unanswered_threshold))
+        self.brute_force_attempts = max(2, int(brute_force_attempts))
+        self.brute_force_ports = set(
+            int(p) for p in (brute_force_ports or (21, 22, 23, 3389, 5900))
+        )
+        self.new_flows_threshold = max(2, int(new_flows_threshold))
+        self.target_flood_threshold = max(2, int(target_flood_threshold))
+        self.max_tracked_sources = max(100, int(max_tracked_sources))
+        self._sources = {}  # type: Dict[str, _SourceState]
+        self._targets = defaultdict(deque)  # type: Dict[str, Deque[float]]
+        self._target_alerted = {}  # type: Dict[str, float]
+        self._lock = threading.Lock()
+
+    @classmethod
+    def from_config(cls, config) -> "BehaviorTracker":
+        section = config.get("behavior", {}) or {}
+        return cls(
+            enabled=bool(section.get("enabled", True)),
+            window_seconds=section.get("window_seconds", 60),
+            port_scan_distinct_ports=section.get("port_scan_distinct_ports", 20),
+            syn_unanswered_threshold=section.get("syn_unanswered_threshold", 40),
+            brute_force_attempts=section.get("brute_force_attempts", 15),
+            brute_force_ports=section.get("brute_force_ports"),
+            new_flows_threshold=section.get("new_flows_threshold", 400),
+            target_flood_threshold=section.get("target_flood_threshold", 300),
+            max_tracked_sources=section.get("max_tracked_sources", 20000),
+        )
+
+    @staticmethod
+    def _is_failed_probe(vector: Dict[str, Any]) -> bool:
+        """Short TCP flow whose SYN got no answer or was reset."""
+        if int(vector.get("protocol", 0)) != 6:
+            return False
+        packets = int(vector.get("total_fwd_packets", 0)) + int(
+            vector.get("total_bwd_packets", 0)
+        )
+        if int(vector.get("syn_flag_count", 0)) < 1 or packets > 4:
+            return False
+        return int(vector.get("total_bwd_packets", 0)) == 0 or int(
+            vector.get("rst_flag_count", 0)
+        ) > 0
+
+    @staticmethod
+    def _is_unanswered_syn(vector: Dict[str, Any]) -> bool:
+        return (
+            int(vector.get("protocol", 0)) == 6
+            and int(vector.get("syn_flag_count", 0)) >= 1
+            and int(vector.get("total_bwd_packets", 0)) == 0
+        )
+
+    def observe(
+        self,
+        src_ip: str,
+        dst_ip: str,
+        vector: Dict[str, Any],
+        now: float,
+    ) -> BehaviorResult:
+        """Record one completed flow and return findings for its source."""
+        result = BehaviorResult()
+        if not self.enabled or not src_ip:
+            return result
+        dst_port = int(vector.get("dst_port", 0))
+        protocol = int(vector.get("protocol", 0))
+        failed = self._is_failed_probe(vector)
+        unanswered = self._is_unanswered_syn(vector)
+        cutoff = now - self.window
+
+        with self._lock:
+            state = self._sources.get(src_ip)
+            if state is None:
+                if len(self._sources) >= self.max_tracked_sources:
+                    self._evict(now)
+                state = _SourceState()
+                self._sources[src_ip] = state
+            state.last_seen = now
+            events = state.events
+            events.append((now, dst_ip, dst_port, protocol, failed, unanswered))
+            while events and events[0][0] < cutoff:
+                events.popleft()
+
+            failed_targets = {(e[1], e[2]) for e in events if e[4]}
+            if len(failed_targets) >= self.port_scan_distinct_ports:
+                result.add("BEH-001", "PortScan", "HIGH")
+            elif len(failed_targets) >= self.port_scan_distinct_ports // 2:
+                result.add("BEH-001", "PortScan", "MEDIUM")
+
+            unanswered_count = sum(1 for e in events if e[5])
+            if unanswered_count >= self.syn_unanswered_threshold:
+                result.add("BEH-002", "DDoS", "HIGH")
+
+            if dst_port in self.brute_force_ports:
+                attempts = sum(
+                    1 for e in events if e[1] == dst_ip and e[2] == dst_port
+                )
+                if attempts >= self.brute_force_attempts:
+                    result.add("BEH-003", "BruteForce", "HIGH")
+
+            if len(events) >= self.new_flows_threshold:
+                result.add("BEH-004", "DDoS", "HIGH")
+            elif len(events) >= self.new_flows_threshold // 2:
+                result.add("BEH-004", "DDoS", "MEDIUM")
+
+            if unanswered and dst_ip:
+                victims = self._targets[dst_ip]
+                victims.append(now)
+                while victims and victims[0] < cutoff:
+                    victims.popleft()
+                if len(victims) >= self.target_flood_threshold:
+                    last = self._target_alerted.get(dst_ip, 0.0)
+                    if now - last >= self.window:
+                        self._target_alerted[dst_ip] = now
+                        result.add("BEH-005", "DDoS", "HIGH")
+                        result.source_reliable = False
+                if len(self._targets) > self.max_tracked_sources:
+                    self._prune_targets(cutoff)
+        return result
+
+    def _evict(self, now: float) -> None:
+        """Drop the least recently seen 10% of tracked sources."""
+        drop = max(1, len(self._sources) // 10)
+        oldest = sorted(self._sources.items(), key=lambda item: item[1].last_seen)
+        for key, _state in oldest[:drop]:
+            self._sources.pop(key, None)
+
+    def _prune_targets(self, cutoff: float) -> None:
+        for key in [k for k, v in self._targets.items() if not v or v[-1] < cutoff]:
+            self._targets.pop(key, None)
+            self._target_alerted.pop(key, None)
+
+    def tracked_sources(self) -> int:
+        with self._lock:
+            return len(self._sources)
+
+    def reset(self, ips: Optional[Set[str]] = None) -> None:
+        """Forget state for the given IPs (or everything)."""
+        with self._lock:
+            if ips is None:
+                self._sources.clear()
+                self._targets.clear()
+                self._target_alerted.clear()
+            else:
+                for ip in ips:
+                    self._sources.pop(ip, None)
+
+
+def merge_behavior(signature_result, behavior: BehaviorResult):
+    """Fold behavioural findings into a ``SignatureResult`` (returned)."""
+    from sagedral_ml.detection.signature_engine import SEVERITY_SCORE_MAP
+
+    if not behavior.matched:
+        return signature_result
+    signature_result.matched = True
+    for rule_id in behavior.matched_rules:
+        if rule_id not in signature_result.matched_rules:
+            signature_result.matched_rules.append(rule_id)
+    stronger = SEVERITY_RANK.get(behavior.max_severity, 0) >= SEVERITY_RANK.get(
+        signature_result.max_severity, 0
+    )
+    # attack_types[0] names the alert, so the strongest finding goes first.
+    others = [t for t in signature_result.attack_types if t not in behavior.attack_types]
+    if stronger:
+        signature_result.attack_types = list(behavior.attack_types) + others
+    else:
+        signature_result.attack_types = others + list(behavior.attack_types)
+    if SEVERITY_RANK.get(behavior.max_severity, 0) > SEVERITY_RANK.get(
+        signature_result.max_severity, 0
+    ):
+        signature_result.max_severity = behavior.max_severity
+    signature_result.signature_score = max(
+        signature_result.signature_score,
+        SEVERITY_SCORE_MAP.get(behavior.max_severity, 0.0),
+    )
+    signature_result.behavioral = True
+    signature_result.source_reliable = (
+        signature_result.source_reliable and behavior.source_reliable
+    )
+    return signature_result

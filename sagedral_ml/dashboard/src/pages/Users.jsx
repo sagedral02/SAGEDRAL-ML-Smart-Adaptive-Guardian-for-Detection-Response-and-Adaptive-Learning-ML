@@ -1,211 +1,473 @@
-import React, { useEffect, useState } from 'react';
-import { RefreshCw, ShieldCheck, UserPlus } from 'lucide-react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import clsx from 'clsx';
 import toast from 'react-hot-toast';
+import { KeyRound, Lock, MoreHorizontal, Pencil, Power, Trash2, Unlock, UserPlus, Users as UsersIcon } from 'lucide-react';
+import { createUser, deleteUser, getUsers, resetUserPassword, unlockUser, updateUser } from '../api/client';
+import { useAuth } from '../auth/AuthContext';
+import { NewPasswordFields, passwordProblems } from '../components/PasswordFields';
+import { RoleBadge } from '../components/SeverityBadge';
 import {
-  createUser,
-  deleteUser,
-  getUsers,
-  updateUser,
-} from '../api/client';
-import { ConfirmDialog } from '../components/ConfirmDialog';
+  Badge, Button, Card, ConfirmDialog, DataTable, Drawer, EmptyState, Field, Input, Modal, PageHeader, Pagination, Select,
+} from '../components/ui';
 import { useTranslation } from '../i18n/hook';
+import { apiErrorMessage } from '../lib/errors';
+import { formatDateTime, formatRelative, initials } from '../lib/format';
 
-const EMPTY_FORM = {
-  username: '',
-  password: '',
-  role: 'viewer',
-  full_name: '',
-  email: '',
-};
+const LIMIT = 25;
+const ROLES = ['viewer', 'analyst', 'admin'];
+const USERNAME_PATTERN = /^[A-Za-z0-9_-]{3,50}$/;
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-export function Users() {
-  const { T, t } = useTranslation();
-  const [rows, setRows] = useState([]);
-  const [form, setForm] = useState(EMPTY_FORM);
-  const [loading, setLoading] = useState(false);
-  const [pendingDelete, setPendingDelete] = useState(null);
+function StatusBadge({ user }) {
+  const { T } = useTranslation();
+  if (!user.is_active) return <Badge tone="neutral">{T.status_disabled}</Badge>;
+  if (user.locked) return <Badge tone="warn">{T.status_locked}</Badge>;
+  if (user.must_change_password) return <Badge tone="accent">{T.status_must_change}</Badge>;
+  return <Badge tone="ok" dot>{T.status_active}</Badge>;
+}
 
-  const load = async () => {
-    setLoading(true);
-    try {
-      const response = await getUsers();
-      setRows(response.data || []);
-    } catch {
-      toast.error(T.users_fetch_fail);
-    } finally {
-      setLoading(false);
-    }
-  };
+function RolePicker({ value, onChange, disabled }) {
+  const { T } = useTranslation();
+  return (
+    <div className="space-y-2" role="radiogroup">
+      {ROLES.map((role) => (
+        <label
+          key={role}
+          className={clsx(
+            'flex items-start gap-3 rounded-md border p-3 cursor-pointer transition-colors',
+            value === role ? 'border-accent bg-accent-soft' : 'border-line hover:bg-raised',
+            disabled && 'opacity-60 cursor-not-allowed'
+          )}
+        >
+          <input
+            type="radio"
+            name="role"
+            value={role}
+            checked={value === role}
+            onChange={() => onChange(role)}
+            disabled={disabled}
+            className="mt-0.5 accent-[#6f42e0]"
+          />
+          <span>
+            <span className="block text-sm font-medium">{T[`role_${role}`]}</span>
+            <span className="block text-xs text-muted mt-0.5">{T[`role_${role}_desc`]}</span>
+          </span>
+        </label>
+      ))}
+    </div>
+  );
+}
+
+function UserDrawer({ open, user, isSelf, onClose, onSaved }) {
+  const { t, T } = useTranslation();
+  const creating = !user;
+  const [form, setForm] = useState({});
+  const [password, setPassword] = useState('');
+  const [confirm, setConfirm] = useState('');
+  const [submitted, setSubmitted] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [confirmRole, setConfirmRole] = useState(false);
 
   useEffect(() => {
-    load();
-  }, []);
+    if (!open) return;
+    setForm({
+      username: user?.username || '',
+      full_name: user?.full_name || '',
+      email: user?.email || '',
+      role: user?.role || 'viewer',
+    });
+    setPassword('');
+    setConfirm('');
+    setSubmitted(false);
+  }, [open, user]);
 
-  const submit = async (event) => {
-    event.preventDefault();
+  const errors = {
+    username: creating && !USERNAME_PATTERN.test(form.username || '') ? T.err_username_format : null,
+    email: form.email && !EMAIL_PATTERN.test(form.email) ? T.field_email_invalid : null,
+    password: creating && (passwordProblems(password, form.username).length || password !== confirm) ? true : null,
+  };
+  const valid = !errors.username && !errors.email && !errors.password;
+  const roleChanged = !creating && form.role !== user.role;
+
+  const persist = async () => {
+    setSaving(true);
     try {
-      await createUser(form);
-      setForm(EMPTY_FORM);
-      toast.success(T.users_created);
-      await load();
-    } catch (error) {
-      toast.error(error.response?.data?.detail || T.users_change_fail);
+      if (creating) {
+        await createUser({
+          username: form.username.trim(),
+          password,
+          role: form.role,
+          full_name: form.full_name.trim() || null,
+          email: form.email.trim() || null,
+        });
+        toast.success(t('user_created', { username: form.username.trim() }));
+      } else {
+        const payload = { full_name: form.full_name.trim(), email: form.email.trim() };
+        if (roleChanged) payload.role = form.role;
+        await updateUser(user.id, payload);
+        toast.success(t('user_updated', { username: user.username }));
+      }
+      setConfirmRole(false);
+      onSaved();
+      onClose();
+    } catch (err) {
+      toast.error(apiErrorMessage(err));
+      setConfirmRole(false);
+    } finally {
+      setSaving(false);
     }
   };
 
-  const patch = async (row, values) => {
-    try {
-      await updateUser(row.id, values);
-      toast.success(T.users_updated);
-      await load();
-    } catch (error) {
-      toast.error(error.response?.data?.detail || T.users_change_fail);
-    }
+  const submit = (event) => {
+    event?.preventDefault();
+    setSubmitted(true);
+    if (!valid) return;
+    if (roleChanged) setConfirmRole(true);
+    else persist();
   };
 
-  const confirmDelete = async () => {
-    const target = pendingDelete;
-    setPendingDelete(null);
-    if (!target) return;
+  return (
+    <>
+      <Drawer
+        open={open}
+        onClose={onClose}
+        title={creating ? T.user_form_create : t('user_form_edit', { username: user?.username })}
+        footer={
+          <>
+            <Button onClick={onClose}>{T.cancel}</Button>
+            <Button variant="primary" loading={saving} onClick={submit}>{creating ? T.user_form_create : T.save}</Button>
+          </>
+        }
+      >
+        <form onSubmit={submit} className="space-y-4" noValidate>
+          <Field label={T.field_username} required={creating} help={creating ? T.field_username_help : null} error={submitted ? errors.username : null}>
+            <Input
+              value={form.username || ''}
+              onChange={(e) => setForm({ ...form, username: e.target.value })}
+              disabled={!creating}
+              autoComplete="off"
+              maxLength={50}
+              className="font-mono"
+            />
+          </Field>
+          <Field label={T.field_full_name}>
+            <Input value={form.full_name || ''} onChange={(e) => setForm({ ...form, full_name: e.target.value })} maxLength={150} />
+          </Field>
+          <Field label={T.field_email} error={submitted ? errors.email : null}>
+            <Input type="email" value={form.email || ''} onChange={(e) => setForm({ ...form, email: e.target.value })} maxLength={255} />
+          </Field>
+          <div>
+            <p className="label">{T.field_role}</p>
+            <RolePicker value={form.role} onChange={(role) => setForm({ ...form, role })} disabled={isSelf} />
+            {isSelf && <p className="help">{T.self_row_hint}</p>}
+          </div>
+          {creating && (
+            <div className="pt-2 border-t border-line">
+              <NewPasswordFields
+                value={password}
+                confirm={confirm}
+                onChange={setPassword}
+                onConfirmChange={setConfirm}
+                username={form.username}
+                showErrors={submitted}
+              />
+            </div>
+          )}
+        </form>
+      </Drawer>
+      <ConfirmDialog
+        open={confirmRole}
+        title={t('confirm_role_title', { username: user?.username || '' })}
+        body={t('confirm_role_body', { from: T[`role_${user?.role}`] || '', to: T[`role_${form.role}`] || '' })}
+        confirmLabel={T.save}
+        danger={user?.role === 'admin'}
+        loading={saving}
+        onCancel={() => setConfirmRole(false)}
+        onConfirm={persist}
+      />
+    </>
+  );
+}
+
+function ResetPasswordModal({ user, onClose, onDone }) {
+  const { t, T } = useTranslation();
+  const [password, setPassword] = useState('');
+  const [confirm, setConfirm] = useState('');
+  const [requireChange, setRequireChange] = useState(true);
+  const [submitted, setSubmitted] = useState(false);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    setPassword('');
+    setConfirm('');
+    setRequireChange(true);
+    setSubmitted(false);
+  }, [user]);
+
+  const submit = async () => {
+    setSubmitted(true);
+    if (passwordProblems(password, user.username).length || password !== confirm) return;
+    setBusy(true);
     try {
-      await deleteUser(target.id);
-      toast.success(T.users_deleted);
-      await load();
-    } catch (error) {
-      toast.error(error.response?.data?.detail || T.users_change_fail);
+      await resetUserPassword(user.id, { new_password: password, require_change: requireChange });
+      toast.success(t('user_password_reset_done', { username: user.username }));
+      onDone();
+      onClose();
+    } catch (err) {
+      toast.error(apiErrorMessage(err));
+    } finally {
+      setBusy(false);
     }
   };
 
   return (
-    <div className="space-y-6">
-      <div className="flex items-center justify-between">
+    <Modal
+      open={Boolean(user)}
+      title={`${T.user_reset_password} · ${user?.username || ''}`}
+      onClose={onClose}
+      footer={
+        <>
+          <Button onClick={onClose}>{T.cancel}</Button>
+          <Button variant="primary" icon={KeyRound} loading={busy} onClick={submit}>{T.user_reset_password}</Button>
+        </>
+      }
+    >
+      {user && (
         <div>
-          <h1 className="text-2xl font-bold text-slate-100 flex items-center gap-2">
-            <ShieldCheck className="w-6 h-6 text-blue-400" />
-            {T.users_title}
-          </h1>
-          <p className="text-xs text-slate-400 mt-1">{T.users_subtitle}</p>
+          <NewPasswordFields
+            value={password}
+            confirm={confirm}
+            onChange={setPassword}
+            onConfirmChange={setConfirm}
+            username={user.username}
+            showErrors={submitted}
+            newLabel={T.password_new}
+          />
+          <label className="flex items-center gap-2 mt-4 text-sm">
+            <input type="checkbox" checked={requireChange} onChange={(e) => setRequireChange(e.target.checked)} className="accent-[#6f42e0]" />
+            {T.reset_require_change}
+          </label>
         </div>
-        <button onClick={load} className="p-2 rounded-lg bg-slate-800 text-slate-300">
-          <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
-        </button>
-      </div>
+      )}
+    </Modal>
+  );
+}
 
-      <form onSubmit={submit} className="glass-card p-5 grid grid-cols-1 md:grid-cols-6 gap-3 text-xs">
-        <div className="md:col-span-6 flex items-center gap-2 text-slate-200 font-semibold">
-          <UserPlus className="w-4 h-4 text-blue-400" />
-          {T.users_add}
+function RowMenu({ user, isSelf, onAction }) {
+  const { T } = useTranslation();
+  const [open, setOpen] = useState(false);
+  const ref = useRef(null);
+  useEffect(() => {
+    if (!open) return undefined;
+    const close = (event) => ref.current && !ref.current.contains(event.target) && setOpen(false);
+    document.addEventListener('mousedown', close);
+    return () => document.removeEventListener('mousedown', close);
+  }, [open]);
+
+  const items = [
+    { key: 'edit', label: T.edit, icon: Pencil },
+    !isSelf && { key: 'reset', label: T.user_reset_password, icon: KeyRound },
+    !isSelf && user.locked && { key: 'unlock', label: T.user_unlock, icon: Unlock },
+    !isSelf && { key: 'toggle', label: user.is_active ? T.user_disable : T.user_enable, icon: Power },
+    !isSelf && { key: 'delete', label: T.delete, icon: Trash2, danger: true },
+  ].filter(Boolean);
+
+  return (
+    <div className="relative inline-block" ref={ref} onClick={(e) => e.stopPropagation()}>
+      <Button size="sm" variant="ghost" icon={MoreHorizontal} onClick={() => setOpen((v) => !v)} aria-label={T.actions} aria-haspopup="menu" aria-expanded={open} />
+      {open && (
+        <div role="menu" className="absolute right-0 mt-1 w-48 card shadow-overlay py-1 z-30 text-left">
+          {items.map((item) => (
+            <button
+              key={item.key}
+              type="button"
+              role="menuitem"
+              className={clsx('w-full flex items-center gap-2 px-3 h-9 text-sm hover:bg-raised', item.danger && 'text-bad')}
+              onClick={() => {
+                setOpen(false);
+                onAction(item.key, user);
+              }}
+            >
+              <item.icon className="w-4 h-4" aria-hidden />
+              {item.label}
+            </button>
+          ))}
+          {isSelf && <p className="px-3 py-2 text-xs text-muted border-t border-line">{T.self_row_hint}</p>}
         </div>
-        <input
-          required
-          minLength={3}
-          maxLength={50}
-          placeholder={T.users_username}
-          value={form.username}
-          onChange={(event) => setForm({ ...form, username: event.target.value })}
-          className="bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-slate-200"
-        />
-        <input
-          required
-          type="password"
-          minLength={12}
-          maxLength={128}
-          placeholder={`${T.users_password} (min. 12)`}
-          value={form.password}
-          onChange={(event) => setForm({ ...form, password: event.target.value })}
-          className="bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-slate-200"
-        />
-        <input
-          placeholder={T.users_full_name}
-          value={form.full_name}
-          onChange={(event) => setForm({ ...form, full_name: event.target.value })}
-          className="bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-slate-200"
-        />
-        <input
-          type="email"
-          placeholder={T.users_email}
-          value={form.email}
-          onChange={(event) => setForm({ ...form, email: event.target.value })}
-          className="bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-slate-200"
-        />
-        <select
-          value={form.role}
-          onChange={(event) => setForm({ ...form, role: event.target.value })}
-          className="bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-slate-200"
-        >
-          <option value="viewer">Viewer</option>
-          <option value="analyst">Analyst</option>
-          <option value="admin">Admin</option>
-        </select>
-        <button className="rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-semibold px-3 py-2">
-          {T.users_add}
-        </button>
-      </form>
-
-      <div className="glass-card overflow-x-auto">
-        <table className="w-full text-left text-xs">
-          <thead className="bg-slate-950/60 text-slate-400 uppercase">
-            <tr>
-              <th className="p-3">{T.users_username}</th>
-              <th className="p-3">{T.users_full_name}</th>
-              <th className="p-3">{T.users_role}</th>
-              <th className="p-3">{T.users_status}</th>
-              <th className="p-3">{T.users_actions}</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-slate-800">
-            {rows.map((row) => (
-              <tr key={row.id} className="text-slate-300">
-                <td className="p-3">
-                  <div className="font-semibold">{row.username}</div>
-                  <div className="text-slate-500">{row.email || '—'}</div>
-                </td>
-                <td className="p-3">{row.full_name || '—'}</td>
-                <td className="p-3">
-                  <select
-                    value={row.role}
-                    onChange={(event) => patch(row, { role: event.target.value })}
-                    className="bg-slate-950 border border-slate-800 rounded px-2 py-1"
-                  >
-                    <option value="viewer">Viewer</option>
-                    <option value="analyst">Analyst</option>
-                    <option value="admin">Admin</option>
-                  </select>
-                </td>
-                <td className="p-3">
-                  <span className={row.is_active ? 'text-emerald-400' : 'text-red-400'}>
-                    {row.is_active ? T.users_active : T.users_disabled}
-                  </span>
-                </td>
-                <td className="p-3 space-x-2">
-                  <button
-                    onClick={() => patch(row, { is_active: !row.is_active })}
-                    className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700"
-                  >
-                    {row.is_active ? T.users_disable : T.users_enable}
-                  </button>
-                  <button
-                    onClick={() => setPendingDelete(row)}
-                    className="px-2 py-1 rounded bg-red-500/10 text-red-400 hover:bg-red-500/20"
-                  >
-                    {T.users_delete}
-                  </button>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-
-      <ConfirmDialog
-        isOpen={!!pendingDelete}
-        title={T.users_confirm_delete_title}
-        body={t('users_confirm_delete_body', { username: pendingDelete?.username || '' })}
-        confirmLabel={T.users_delete}
-        onConfirm={confirmDelete}
-        onCancel={() => setPendingDelete(null)}
-      />
+      )}
     </div>
+  );
+}
+
+export function Users() {
+  const { t, T } = useTranslation();
+  const { user: me } = useAuth();
+  const [rows, setRows] = useState([]);
+  const [total, setTotal] = useState(0);
+  const [page, setPage] = useState(1);
+  const [query, setQuery] = useState('');
+  const [debounced, setDebounced] = useState('');
+  const [role, setRole] = useState('');
+  const [status, setStatus] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState(null);
+  const [drawer, setDrawer] = useState({ open: false, user: null });
+  const [resetTarget, setResetTarget] = useState(null);
+  const [pending, setPending] = useState(null); // { kind, user }
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    const timer = setTimeout(() => setDebounced(query.trim()), 300);
+    return () => clearTimeout(timer);
+  }, [query]);
+  useEffect(() => setPage(1), [debounced, role, status]);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      const result = await getUsers({ page, limit: LIMIT, q: debounced || undefined, role: role || undefined, status: status || undefined });
+      setRows(result.data || []);
+      setTotal(result.total ?? (result.data || []).length);
+      setError(null);
+    } catch (err) {
+      setError(apiErrorMessage(err, 'load_error'));
+    } finally {
+      setLoading(false);
+    }
+  }, [page, debounced, role, status]);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  const onAction = async (kind, user) => {
+    if (kind === 'edit') return setDrawer({ open: true, user });
+    if (kind === 'reset') return setResetTarget(user);
+    if (kind === 'unlock') {
+      try {
+        await unlockUser(user.id);
+        toast.success(t('user_unlocked', { username: user.username }));
+        load();
+      } catch (err) {
+        toast.error(apiErrorMessage(err));
+      }
+      return undefined;
+    }
+    return setPending({ kind, user });
+  };
+
+  const confirmPending = async () => {
+    const { kind, user } = pending;
+    setBusy(true);
+    try {
+      if (kind === 'delete') {
+        await deleteUser(user.id);
+        toast.success(t('user_deleted', { username: user.username }));
+      } else {
+        await updateUser(user.id, { is_active: !user.is_active });
+        toast.success(t('user_updated', { username: user.username }));
+      }
+      setPending(null);
+      load();
+    } catch (err) {
+      toast.error(apiErrorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const pendingText = (() => {
+    if (!pending) return {};
+    const username = pending.user.username;
+    if (pending.kind === 'delete') return { title: t('confirm_delete_title', { username }), body: T.confirm_delete_body, label: T.delete, danger: true };
+    if (pending.user.is_active) return { title: t('confirm_disable_title', { username }), body: T.confirm_disable_body, label: T.user_disable, danger: true };
+    return { title: t('confirm_enable_title', { username }), body: T.confirm_enable_body, label: T.user_enable, danger: false };
+  })();
+
+  const columns = [
+    {
+      key: 'user',
+      header: T.col_user,
+      render: (u) => (
+        <div className="flex items-center gap-3 min-w-0">
+          <span className="w-8 h-8 shrink-0 rounded-full bg-raised border border-line flex items-center justify-center text-xs font-semibold">
+            {initials(u.full_name || u.username)}
+          </span>
+          <div className="min-w-0">
+            <p className="font-medium truncate">
+              {u.full_name || u.username}
+              {u.id === me?.id && <span className="ml-2 text-xs text-muted font-normal">({T.you})</span>}
+            </p>
+            <p className="text-xs text-muted truncate"><span className="mono">{u.username}</span>{u.email ? ` · ${u.email}` : ''}</p>
+          </div>
+        </div>
+      ),
+    },
+    { key: 'role', header: T.col_role, render: (u) => <RoleBadge role={u.role} /> },
+    { key: 'status', header: T.col_status, render: (u) => <StatusBadge user={u} /> },
+    {
+      key: 'last',
+      header: T.col_last_login,
+      render: (u) => <span className="text-muted whitespace-nowrap" title={u.last_login ? formatDateTime(u.last_login) : ''}>{u.last_login ? formatRelative(u.last_login) : T.never}</span>,
+    },
+    { key: 'actions', header: '', className: 'text-right w-12', render: (u) => <RowMenu user={u} isSelf={u.id === me?.id} onAction={onAction} /> },
+  ];
+
+  return (
+    <>
+      <PageHeader
+        title={T.users_title}
+        subtitle={T.users_subtitle}
+        actions={<Button variant="primary" icon={UserPlus} onClick={() => setDrawer({ open: true, user: null })}>{T.users_add}</Button>}
+      />
+      <Card flush>
+        <div className="flex flex-wrap items-end gap-3 p-4 border-b border-line">
+          <div className="flex-1 min-w-[14rem]">
+            <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder={T.users_search} aria-label={T.search} />
+          </div>
+          <Select value={role} onChange={(e) => setRole(e.target.value)} className="w-40" aria-label={T.users_filter_role}>
+            <option value="">{T.users_filter_role}: {T.filter_all}</option>
+            {ROLES.map((r) => <option key={r} value={r}>{T[`role_${r}`]}</option>)}
+          </Select>
+          <Select value={status} onChange={(e) => setStatus(e.target.value)} className="w-44" aria-label={T.users_filter_status}>
+            <option value="">{T.users_filter_status}: {T.filter_all}</option>
+            <option value="active">{T.status_active}</option>
+            <option value="disabled">{T.status_disabled}</option>
+            <option value="locked">{T.status_locked}</option>
+          </Select>
+        </div>
+        <DataTable
+          columns={columns}
+          rows={rows}
+          rowKey={(u) => u.id}
+          loading={loading}
+          error={error}
+          onRetry={load}
+          onRowClick={(u) => setDrawer({ open: true, user: u })}
+          empty={<EmptyState icon={UsersIcon} title={T.users_empty} />}
+        />
+        {total > LIMIT && <Pagination page={page} limit={LIMIT} total={total} onPage={setPage} />}
+      </Card>
+
+      <UserDrawer
+        open={drawer.open}
+        user={drawer.user}
+        isSelf={drawer.user?.id === me?.id}
+        onClose={() => setDrawer({ open: false, user: null })}
+        onSaved={load}
+      />
+      <ResetPasswordModal user={resetTarget} onClose={() => setResetTarget(null)} onDone={load} />
+      <ConfirmDialog
+        open={Boolean(pending)}
+        title={pendingText.title}
+        body={pendingText.body}
+        confirmLabel={pendingText.label}
+        danger={pendingText.danger}
+        loading={busy}
+        onCancel={() => setPending(null)}
+        onConfirm={confirmPending}
+      />
+    </>
   );
 }
 

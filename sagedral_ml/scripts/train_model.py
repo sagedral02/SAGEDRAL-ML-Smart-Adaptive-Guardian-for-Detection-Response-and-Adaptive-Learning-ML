@@ -76,12 +76,46 @@ MANAGED_ARTIFACTS = (
 
 
 def _dataset_files(dataset_path):
+    """CSV files for one path or a list of paths (files and/or directories)."""
+    if isinstance(dataset_path, (list, tuple)):
+        files = []
+        for item in dataset_path:
+            for found in _dataset_files(item):
+                if found not in files:
+                    files.append(found)
+        return files
     path = Path(dataset_path)
     if path.is_file():
         return [path] if path.suffix.lower() == ".csv" else []
     if path.is_dir():
         return sorted((item for item in path.rglob("*") if item.is_file() and item.suffix.lower() == ".csv"), key=lambda item: str(item).lower())
     return []
+
+
+def split_files_by_day(files, holdout_day):
+    """Split CICIDS files by weekday token in the file name (e.g. 'Friday')."""
+    token = str(holdout_day or "").strip().lower()
+    if not token:
+        return list(files), []
+    train, holdout = [], []
+    for path in files:
+        (holdout if token in Path(path).name.lower() else train).append(path)
+    return train, holdout
+
+
+def _drift_profile(normal):
+    """Decile bin edges and expected proportions per feature from NORMAL rows."""
+    bins = {}
+    for name in FEATURE_NAMES:
+        values = normal[name].to_numpy(dtype=np.float64)
+        if values.size == 0:
+            continue
+        edges = np.unique(np.quantile(values, np.linspace(0.1, 0.9, 9)))
+        full = np.concatenate(([-np.inf], edges, [np.inf]))
+        counts, _ = np.histogram(values, bins=full)
+        expected = counts.astype(np.float64) / max(float(counts.sum()), 1.0)
+        bins[name] = {"edges": [float(e) for e in edges], "expected": [float(p) for p in expected]}
+    return bins
 
 
 def _map_label(value):
@@ -125,16 +159,20 @@ def _resolve_columns(columns):
     return mapping
 
 
-def ingest_dataset(dataset_path, max_rows_per_class=100000, chunksize=100000):
+def ingest_dataset(dataset_path, max_rows_per_class=100000, chunksize=100000, files=None, require_normal=True):
     """Read CICIDS files one chunk at a time, retaining deterministic class samples."""
     if int(max_rows_per_class) < 0:
         raise ValueError("max_rows_per_class must be zero or greater")
     if int(chunksize) <= 0:
         raise ValueError("chunksize must be positive")
-    files = _dataset_files(dataset_path)
+    files = list(files) if files is not None else _dataset_files(dataset_path)
     if not files:
         raise ValueError("No CSV files found in --dataset path")
-    root = Path(dataset_path) if Path(dataset_path).is_dir() else None
+    root = (
+        Path(dataset_path)
+        if not isinstance(dataset_path, (list, tuple)) and Path(dataset_path).is_dir()
+        else None
+    )
     # In capped mode this is the only corpus-sized state: at most cap rows/class.
     retained = {}
     frames = []  # Full-corpus mode is explicit and intentionally memory hungry.
@@ -163,7 +201,11 @@ def ingest_dataset(dataset_path, max_rows_per_class=100000, chunksize=100000):
             if feature in mapping and not _is_canonical_header(mapping[feature], feature):
                 converted.append(feature)
         source_formats.add("CICFlowMeter" if converted else "canonical")
-        file_metadata.append({"name": str(file_path.relative_to(root)) if root else file_path.name, "feature_coverage": coverage, "missing_features": sorted(missing), "time_converted_features": converted})
+        try:
+            display_name = str(file_path.relative_to(root)) if root else file_path.name
+        except ValueError:
+            display_name = file_path.name
+        file_metadata.append({"name": display_name, "feature_coverage": coverage, "missing_features": sorted(missing), "time_converted_features": converted})
         file_rows = 0
         # Header was read above, so only required source columns are decoded here.
         for raw in pd.read_csv(file_path, encoding="utf-8-sig", usecols=selected, chunksize=int(chunksize)):
@@ -216,7 +258,9 @@ def ingest_dataset(dataset_path, max_rows_per_class=100000, chunksize=100000):
         logger.warning("Dropped %d rows with unsupported labels", unknown_labels)
     if invalid_numeric:
         logger.warning("Replaced %d invalid numeric values with zero", invalid_numeric)
-    if len(data) == 0 or data["label"].nunique() < 2 or "NORMAL" not in set(data["label"]):
+    if len(data) == 0:
+        raise ValueError("No usable labelled rows found")
+    if require_normal and (data["label"].nunique() < 2 or "NORMAL" not in set(data["label"])):
         raise ValueError("Need usable rows with at least two classes including NORMAL")
     retained_counts = {name: int(count) for name, count in data["label"].value_counts().items()}
     report = {"files": [item["name"] for item in file_metadata], "file_count": len(files), "file_details": file_metadata, "source_rows": source_rows, "rows_seen": source_rows, "valid_pre_sample_rows": valid_rows, "retained_rows": len(data), "sample_counts": retained_counts, "per_class_seen": per_class_seen, "per_class_retained": retained_counts, "dropped_rows": source_rows - len(data), "deduplicated_rows": None if sampled else deduplicated_rows, "reservoir_duplicate_rows": deduplicated_rows if sampled else 0, "not_retained_rows": valid_rows - len(data) if sampled else 0, "unknown_label_rows": unknown_labels, "dropped_unknown_labels": unknown_labels, "invalid_numeric_values": invalid_numeric, "feature_coverage": len(FEATURE_NAMES) - len(union_missing), "missing_features": sorted(union_missing), "source_format": "+".join(sorted(source_formats)), "time_unit_normalization": "CICFlowMeter duration/IAT aliases divide microseconds by 1e6; canonical columns unchanged", "chunksize": int(chunksize), "max_rows_per_class": int(max_rows_per_class), "sampling_applied": sampled}
@@ -295,31 +339,83 @@ def _publish_artifact_set(staging_dir, output_dir, version):
     return final_dir
 
 
-def train_models(dataset_path, output_dir, validation_split=0.2, max_rows_per_class=100000, chunksize=100000, version=None):
+SOURCE_LABELS = ("cicids2017", "baseline", "synthetic", "feedback", "dataset")
+
+
+def _infer_source(report):
+    if "CICFlowMeter" in str(report.get("source_format", "")):
+        return "cicids2017"
+    return "dataset"
+
+
+def _binary_f1(truth, predicted):
+    try:
+        return f1_score(truth, predicted, zero_division=0)
+    except TypeError:
+        return f1_score(truth, predicted)
+
+
+def train_models(dataset_path, output_dir, validation_split=0.2, max_rows_per_class=100000, chunksize=100000, version=None, holdout_day=None, source=None, quality_gate=None):
+    """Train both stages and publish an immutable, pointer-activated version.
+
+    ``dataset_path`` may be one path or a list of CSV files/directories (for
+    example CICIDS2017 plus a lab baseline). With ``holdout_day`` the files
+    whose name contains that token (e.g. ``Friday``) are kept out of training
+    and used as a cross-day test set. ``quality_gate`` is an optional dict with
+    ``anomaly_accuracy``/``anomaly_f1``/``classifier_accuracy`` minimums that
+    must hold before anything is published.
+    """
     if not 0.05 <= float(validation_split) <= 0.5:
         raise ValueError("validation_split must be between 0.05 and 0.5")
-    X, y, report = ingest_dataset(dataset_path, max_rows_per_class=max_rows_per_class, chunksize=chunksize)
+    files = _dataset_files(dataset_path)
+    if not files:
+        raise ValueError("No CSV files found in --dataset path")
+    train_files, holdout_files = split_files_by_day(files, holdout_day)
+    if holdout_day and (not train_files or not holdout_files):
+        raise ValueError("--holdout-day %r must match some, but not all, dataset files" % holdout_day)
+
+    X, y, report = ingest_dataset(dataset_path, max_rows_per_class=max_rows_per_class, chunksize=chunksize, files=train_files)
     counts = y.value_counts()
     if (counts < 2).any():
         raise ValueError("Each retained class needs at least 2 rows for stratification: %s" % counts.to_dict())
-    validation_rows = int(np.ceil(len(y) * float(validation_split)))
-    if validation_rows < y.nunique() or len(y) - validation_rows < y.nunique():
-        raise ValueError("validation_split leaves too few rows for every retained class; add samples or adjust split")
-    X_train, X_val, y_train, y_val = train_test_split(X, y, test_size=float(validation_split), random_state=42, stratify=y)
+
+    holdout_report = None
+    if holdout_files:
+        X_train, y_train = X, y
+        X_val, y_val, holdout_report = ingest_dataset(dataset_path, max_rows_per_class=max_rows_per_class, chunksize=chunksize, files=holdout_files, require_normal=False)
+        split_strategy = "cross_day_holdout"
+        caveat = "Holdout is the %s file(s), unseen during training; attack classes absent from training are scored by the anomaly stage only." % holdout_day
+    else:
+        validation_rows = int(np.ceil(len(y) * float(validation_split)))
+        if validation_rows < y.nunique() or len(y) - validation_rows < y.nunique():
+            raise ValueError("validation_split leaves too few rows for every retained class; add samples or adjust split")
+        X_train, X_val, y_train, y_val = train_test_split(X, y, test_size=float(validation_split), random_state=42, stratify=y)
+        split_strategy = "stratified_random"
+        caveat = "Random holdout from the same capture; it does not prove accuracy on other days or networks. Use --holdout-day for a cross-day test."
+
     binary_train = y_train != "NORMAL"
     binary_val = y_val != "NORMAL"
-    logger.info("Dataset rows: %d; class distribution: %s", len(y), y.value_counts().to_dict())
-    logger.info("Training on %d rows; holdout validation has %d rows", len(X_train), len(X_val))
+    logger.info("Training rows: %d; class distribution: %s", len(y_train), y_train.value_counts().to_dict())
+    logger.info("Validation rows: %d (%s)", len(X_val), split_strategy)
     anomaly = LGBMClassifier(n_estimators=100, learning_rate=0.05, num_leaves=31, random_state=42, verbosity=-1).fit(X_train, binary_train)
     classifier = LGBMClassifier(n_estimators=100, learning_rate=0.05, num_leaves=31, random_state=42, verbosity=-1).fit(X_train, y_train)
     anomaly_pred = anomaly.predict(X_val)
-    anomaly_accuracy = accuracy_score(binary_val, anomaly_pred)
-    try:
-        anomaly_f1 = f1_score(binary_val, anomaly_pred, zero_division=0)
-    except TypeError:
-        anomaly_f1 = f1_score(binary_val, anomaly_pred)
-    classifier_accuracy = accuracy_score(y_val, classifier.predict(X_val))
-    logger.info("Stage metrics: anomaly accuracy=%.4f f1=%.4f classifier accuracy=%.4f", anomaly_accuracy, anomaly_f1, classifier_accuracy)
+    anomaly_accuracy = float(accuracy_score(binary_val, anomaly_pred))
+    anomaly_f1 = float(_binary_f1(binary_val, anomaly_pred))
+    normal_val = ~binary_val
+    false_positive_rate = float(np.mean(anomaly_pred[normal_val.to_numpy()])) if normal_val.any() else None
+    seen = y_val.isin(set(y_train.unique()))
+    unseen_classes = sorted(set(y_val.unique()) - set(y_train.unique()))
+    classifier_accuracy = float(accuracy_score(y_val[seen], classifier.predict(X_val[seen]))) if seen.any() else 0.0
+    logger.info("Stage metrics: anomaly accuracy=%.4f f1=%.4f fpr=%s classifier accuracy=%.4f", anomaly_accuracy, anomaly_f1, false_positive_rate, classifier_accuracy)
+
+    metrics = {"anomaly_accuracy": anomaly_accuracy, "anomaly_f1": anomaly_f1, "classifier_accuracy": classifier_accuracy}
+    if quality_gate:
+        failed = {key: (metrics.get(key, 0.0), float(minimum)) for key, minimum in quality_gate.items() if metrics.get(key, 0.0) < float(minimum)}
+        if failed:
+            raise ValueError("candidate quality gate failed: %s" % ", ".join("%s=%.4f<%.4f" % (k, v[0], v[1]) for k, v in sorted(failed.items())))
+
+    source = source or _infer_source(report)
     output_path = Path(output_dir).expanduser().resolve()
     if output_path == output_path.parent:
         raise ValueError("output directory must not be a filesystem root")
@@ -334,14 +430,36 @@ def train_models(dataset_path, output_dir, validation_split=0.2, max_rows_per_cl
         joblib.dump(classifier, str(staging / "attack_classifier.pkl"))
         with open(str(staging / "feature_names.json"), "w", encoding="utf-8") as handle:
             json.dump(FEATURE_NAMES, handle, indent=2)
-        normal = X[y == "NORMAL"]
+        normal = X_train[y_train == "NORMAL"]
         with open(str(staging / "model_profile.json"), "w", encoding="utf-8") as handle:
-            json.dump({"feature_mean": {name: float(normal[name].mean()) for name in FEATURE_NAMES}, "feature_std": {name: float(normal[name].std(ddof=0) or 0.0) for name in FEATURE_NAMES}, "normal_sample_count": int(len(normal)), "generated_at": time.time()}, handle, indent=2)
+            json.dump({"feature_mean": {name: float(normal[name].mean()) for name in FEATURE_NAMES}, "feature_std": {name: float(normal[name].std(ddof=0) or 0.0) for name in FEATURE_NAMES}, "feature_bins": _drift_profile(normal), "normal_sample_count": int(len(normal)), "generated_at": time.time()}, handle, indent=2)
         if not version:
             version = "1.0.%d" % int(time.time())
         else:
             version = str(version)
-        report.update({"dataset_rows": len(X), "class_distribution": {name: int(count) for name, count in y.value_counts().items()}, "validation_split": float(validation_split), "split_strategy": "stratified_random", "random_state": 42, "validation_caveat": "Holdout validation is not cross-day or production accuracy.", "anomaly_accuracy": float(anomaly_accuracy), "anomaly_f1": float(anomaly_f1), "classifier_accuracy": float(classifier_accuracy), "version": version, "trained_at": time.time()})
+        report.update({
+            "source": source,
+            "dataset_rows": len(X_train) + (0 if holdout_files else len(X_val)),
+            "training_rows": len(X_train),
+            "validation_rows": len(X_val),
+            "class_distribution": {name: int(count) for name, count in y.value_counts().items()},
+            "validation_split": float(validation_split) if not holdout_files else None,
+            "split_strategy": split_strategy,
+            "holdout_day": holdout_day or None,
+            "holdout_files": [Path(p).name for p in holdout_files],
+            "holdout_class_distribution": {name: int(count) for name, count in y_val.value_counts().items()},
+            "holdout_unseen_classes": unseen_classes,
+            "random_state": 42,
+            "validation_caveat": caveat,
+            "anomaly_accuracy": anomaly_accuracy,
+            "anomaly_f1": anomaly_f1,
+            "anomaly_false_positive_rate": false_positive_rate,
+            "classifier_accuracy": classifier_accuracy,
+            "version": version,
+            "trained_at": time.time(),
+        })
+        if holdout_report is not None:
+            report["holdout_source_rows"] = holdout_report.get("source_rows")
         with open(str(staging / "model_metadata.json"), "w", encoding="utf-8") as handle:
             json.dump(report, handle, indent=2)
         for name in MANAGED_ARTIFACTS:
@@ -355,17 +473,22 @@ def train_models(dataset_path, output_dir, validation_split=0.2, max_rows_per_cl
             shutil.rmtree(str(staging), ignore_errors=True)
         raise
     logger.info("Models successfully saved to %s", output_dir)
-    return {"version": version, "anomaly_accuracy": float(anomaly_accuracy), "anomaly_f1": float(anomaly_f1), "classifier_accuracy": float(classifier_accuracy)}
+    return {"version": version, "source": source, "split_strategy": split_strategy, "anomaly_accuracy": anomaly_accuracy, "anomaly_f1": anomaly_f1, "anomaly_false_positive_rate": false_positive_rate, "classifier_accuracy": classifier_accuracy, "holdout_unseen_classes": unseen_classes}
 
 
 def main():
     parser = argparse.ArgumentParser(description="Train SAGEDRAL-ML LightGBM models")
-    parser.add_argument("--dataset", required=True)
+    parser.add_argument("--dataset", required=True, action="append", help="CSV file or directory; repeat to combine (e.g. CICIDS2017 + lab baseline)")
     parser.add_argument("--output-dir", default="/var/lib/sagedral-ml/models")
     parser.add_argument("--validation-split", type=float, default=0.2)
     parser.add_argument("--max-rows-per-class", type=int, default=100000)
+    parser.add_argument("--holdout-day", default=None, help="Weekday token in CICIDS2017 file names held out for testing, e.g. Friday")
+    parser.add_argument("--source", default=None, choices=SOURCE_LABELS)
     args = parser.parse_args()
-    train_models(args.dataset, args.output_dir, args.validation_split, args.max_rows_per_class)
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
+    dataset = args.dataset[0] if len(args.dataset) == 1 else args.dataset
+    result = train_models(dataset, args.output_dir, args.validation_split, args.max_rows_per_class, holdout_day=args.holdout_day, source=args.source)
+    print(json.dumps(result, indent=2))
 
 
 if __name__ == "__main__":

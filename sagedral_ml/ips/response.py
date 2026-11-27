@@ -54,6 +54,25 @@ def get_local_ip_addresses() -> Set[str]:
     return found
 
 
+def get_local_broadcast_addresses() -> Set[str]:
+    """Directed-broadcast addresses of local IPv4 subnets (``brd`` field)."""
+    found: Set[str] = set()
+    try:
+        res = subprocess.run(
+            ["ip", "-o", "-4", "addr", "show"],
+            capture_output=True, text=True, timeout=3,
+        )
+    except Exception as e:
+        logger.debug(f"Could not list broadcast addresses: {e}")
+        return found
+    for match in re.finditer(r"\bbrd\s+([0-9]{1,3}(?:\.[0-9]{1,3}){3})", res.stdout):
+        try:
+            found.add(str(ipaddress.IPv4Address(match.group(1))))
+        except ValueError:
+            pass
+    return found
+
+
 def validate_ip(ip: str) -> str:
     """
     Validate and sanitize IP address string.
@@ -82,6 +101,45 @@ def validate_ip_or_network(value: str) -> str:
         return str(ipaddress.ip_address(cleaned))
     except ValueError:
         raise ValueError(f"Invalid IP/CIDR format: '{value}'")
+
+
+IPTABLES_CHAINS = (("INPUT", "-s"), ("FORWARD", "-s"), ("OUTPUT", "-d"))
+
+
+def _nft_already_exists(stderr: Optional[str]) -> bool:
+    return "File exists" in (stderr or "")
+
+
+def _nft_missing(stderr: Optional[str]) -> bool:
+    text = stderr or ""
+    return "No such file or directory" in text or "does not exist" in text
+
+
+def _iptables_rule(binary: str, action: str, chain: str, flag: str, target: str) -> List[str]:
+    return [binary, action, chain, flag, target, "-j", "DROP"]
+
+
+def _iptables_ensure(binary: str, chain: str, flag: str, target: str) -> bool:
+    """Insert a DROP rule only when an identical rule is not present (-C)."""
+    check = subprocess.run(
+        _iptables_rule(binary, "-C", chain, flag, target), capture_output=True, timeout=5
+    )
+    if check.returncode == 0:
+        return True
+    insert = subprocess.run(
+        _iptables_rule(binary, "-I", chain, flag, target), capture_output=True, timeout=5
+    )
+    return insert.returncode == 0
+
+
+def _iptables_remove_all(binary: str, chain: str, flag: str, target: str) -> None:
+    """Delete every duplicate of the DROP rule (older versions inserted copies)."""
+    for _ in range(32):
+        result = subprocess.run(
+            _iptables_rule(binary, "-D", chain, flag, target), capture_output=True, timeout=5
+        )
+        if result.returncode != 0:
+            return
 
 
 def calculate_escalated_duration(base_duration_seconds: Optional[int], strike_count: int) -> Optional[int]:
@@ -125,6 +183,7 @@ class IPSModule:
         preferred_backend: str = "nftables",
         whitelist: Optional[List[str]] = None,
         auto_unblock_after: int = 3600,
+        protected_networks: Optional[List[str]] = None,
     ):
         self.enabled = enabled
         self.preferred_backend = preferred_backend.lower()
@@ -132,14 +191,35 @@ class IPSModule:
         self.whitelist_single_ips: Set[ipaddress._BaseAddress] = set()
         self.whitelist_subnets: List[ipaddress._BaseNetwork] = []
         self._parse_whitelist_entries(whitelist or [])
+        # Protected assets (gateway, management, servers) are treated exactly
+        # like whitelist entries for every block path.
+        self.protected_single_ips: Set[ipaddress._BaseAddress] = set()
+        self.protected_subnets: List[ipaddress._BaseNetwork] = []
+        self.set_protected_networks(protected_networks or [])
         self.gateway_ip: Optional[str] = get_default_gateway()
         self.local_ips: Set[str] = get_local_ip_addresses()
-        self.ip_offense_history: Dict[str, int] = {}
 
         self.backend = self._determine_backend()
 
         if self.enabled and self.backend == "nftables":
             self.setup_nftables_table()
+
+    def set_protected_networks(self, entries: List[Any]) -> None:
+        singles: Set[ipaddress._BaseAddress] = set()
+        subnets: List[ipaddress._BaseNetwork] = []
+        for entry in entries or []:
+            cleaned = str(entry or "").strip()
+            if not cleaned:
+                continue
+            try:
+                if "/" in cleaned:
+                    subnets.append(ipaddress.ip_network(cleaned, strict=False))
+                else:
+                    singles.add(ipaddress.ip_address(cleaned))
+            except ValueError:
+                logger.warning(f"Skipping invalid protected network entry: '{entry}'")
+        self.protected_single_ips = singles
+        self.protected_subnets = subnets
 
     def _parse_whitelist_entries(self, entries: List[Any]) -> None:
         for entry in entries:
@@ -178,9 +258,9 @@ class IPSModule:
 
         if clean_ip_str in HARDCODED_WHITELIST:
             return True
-        if parsed_ip in self.whitelist_single_ips:
+        if parsed_ip in self.whitelist_single_ips or parsed_ip in self.protected_single_ips:
             return True
-        for subnet in self.whitelist_subnets:
+        for subnet in list(self.whitelist_subnets) + list(self.protected_subnets):
             if parsed_ip in subnet:
                 return True
         if self.gateway_ip and clean_ip_str == self.gateway_ip:
@@ -228,31 +308,50 @@ class IPSModule:
         try:
             if "/" in (entry or ""):
                 network = ipaddress.ip_network(entry.strip(), strict=False)
-                if any(ip in network for ip in self.whitelist_single_ips):
+                singles = set(self.whitelist_single_ips) | set(self.protected_single_ips)
+                singles |= {ipaddress.ip_address(ip) for ip in HARDCODED_WHITELIST}
+                if self.gateway_ip:
+                    singles.add(ipaddress.ip_address(self.gateway_ip))
+                for local in self.local_ips:
+                    try:
+                        singles.add(ipaddress.ip_address(local))
+                    except ValueError:
+                        pass
+                if any(ip.version == network.version and ip in network for ip in singles):
                     return True
-                return any(network.overlaps(existing) for existing in self.whitelist_subnets)
+                subnets = list(self.whitelist_subnets) + list(self.protected_subnets)
+                return any(
+                    existing.version == network.version and network.overlaps(existing)
+                    for existing in subnets
+                )
             return self.is_whitelisted(entry)
         except ValueError:
             return True
 
-    def strike_count_get(self, ip: str) -> int:
-        try:
-            clean_ip = validate_ip(ip)
-        except ValueError:
-            return 0
-        return self.ip_offense_history.get(clean_ip, 0)
-
-    def strike_count_incr(self, ip: str) -> int:
-        try:
-            clean_ip = validate_ip(ip)
-        except ValueError:
-            return 0
-        self.ip_offense_history[clean_ip] = self.ip_offense_history.get(clean_ip, 0) + 1
-        return self.ip_offense_history[clean_ip]
+    def flush_sets(self) -> None:
+        """Empty SAGEDRAL nftables sets so reconcile rebuilds them from the DB."""
+        if self.backend != "nftables" or not self.enabled:
+            return
+        for set_name in ("blocklist", "blocklist6", "blocknets", "blocknets6"):
+            try:
+                subprocess.run(
+                    ["nft", "flush", "set", "inet", "sagedral", set_name],
+                    capture_output=True, check=False, timeout=5,
+                )
+            except Exception as exc:
+                logger.debug("nft flush set %s note: %s", set_name, exc)
 
     async def reconcile_from_db(self, db_session) -> None:
         try:
             from sagedral_ml.database import crud
+            # Entries that expired while the service was down must not be
+            # re-applied; deactivate them before rebuilding firewall state.
+            expired = await crud.get_expired_blocked_ips(db_session)
+            for item in expired:
+                await crud.unblock_ip_db(db_session, item.ip)
+            if expired:
+                logger.info("Reconcile: deactivated %d expired block(s).", len(expired))
+            self.flush_sets()
             active_blocked = await crud.get_active_blocked_ips(db_session)
             logger.info(f"Reconciling {len(active_blocked)} active blocked IPs from database...")
             success = 0
@@ -347,25 +446,23 @@ class IPSModule:
             cmd = ["nft", "add", "element", "inet", "sagedral", set_name, f"{{ {clean_ip} }}"]
             try:
                 res = subprocess.run(cmd, capture_output=True, text=True, timeout=5)
-                if res.returncode == 0:
+                if res.returncode == 0 or _nft_already_exists(res.stderr):
                     logger.info(f"Successfully blocked IP {clean_ip} via nftables.")
                     return True
-                else:
-                    logger.error(f"nftables block error: {res.stderr}")
+                logger.error(f"nftables block error: {res.stderr}")
             except Exception as e:
                 logger.error(f"Failed to execute nftables command: {e}")
             return False
 
         elif self.backend == "iptables":
+            binary = "ip6tables" if ipaddress.ip_address(clean_ip).version == 6 else "iptables"
             try:
-                c1 = ["iptables", "-I", "INPUT", "-s", clean_ip, "-j", "DROP"]
-                c2 = ["iptables", "-I", "FORWARD", "-s", clean_ip, "-j", "DROP"]
-                c3 = ["iptables", "-I", "OUTPUT", "-d", clean_ip, "-j", "DROP"]
-                subprocess.run(c1, capture_output=True, timeout=5)
-                subprocess.run(c2, capture_output=True, timeout=5)
-                subprocess.run(c3, capture_output=True, timeout=5)
-                logger.info(f"Successfully blocked IP {clean_ip} via iptables.")
-                return True
+                ok = True
+                for chain, flag in IPTABLES_CHAINS:
+                    ok = _iptables_ensure(binary, chain, flag, clean_ip) and ok
+                if ok:
+                    logger.info(f"Successfully blocked IP {clean_ip} via {binary}.")
+                return ok
             except Exception as e:
                 logger.error(f"Failed to execute iptables command: {e}")
             return False
@@ -388,22 +485,21 @@ class IPSModule:
             cmd = ["nft", "delete", "element", "inet", "sagedral", set_name, f"{{ {clean_ip} }}"]
             try:
                 res = subprocess.run(cmd, capture_output=True, text=True, timeout=5)
-                if res.returncode == 0:
+                if res.returncode == 0 or _nft_missing(res.stderr):
+                    # Absent element means the goal state already holds.
                     logger.info(f"Successfully unblocked IP {clean_ip} via nftables.")
                     return True
+                logger.error(f"nftables unblock error: {res.stderr}")
             except Exception as e:
                 logger.error(f"Failed to execute nftables unblock: {e}")
             return False
 
         elif self.backend == "iptables":
+            binary = "ip6tables" if ipaddress.ip_address(clean_ip).version == 6 else "iptables"
             try:
-                c1 = ["iptables", "-D", "INPUT", "-s", clean_ip, "-j", "DROP"]
-                c2 = ["iptables", "-D", "FORWARD", "-s", clean_ip, "-j", "DROP"]
-                c3 = ["iptables", "-D", "OUTPUT", "-d", clean_ip, "-j", "DROP"]
-                subprocess.run(c1, capture_output=True, timeout=5)
-                subprocess.run(c2, capture_output=True, timeout=5)
-                subprocess.run(c3, capture_output=True, timeout=5)
-                logger.info(f"Successfully unblocked IP {clean_ip} via iptables.")
+                for chain, flag in IPTABLES_CHAINS:
+                    _iptables_remove_all(binary, chain, flag, clean_ip)
+                logger.info(f"Successfully unblocked IP {clean_ip} via {binary}.")
                 return True
             except Exception as e:
                 logger.error(f"Failed to execute iptables unblock: {e}")
@@ -441,8 +537,12 @@ class IPSModule:
             ]
         elif self.backend == "iptables":
             binary = "ip6tables" if parsed.version == 6 else "iptables"
-            subprocess.run([binary, "-I", "FORWARD", "-s", clean_network, "-j", "DROP"], capture_output=True, timeout=5)
-            command = [binary, "-I", "INPUT", "-s", clean_network, "-j", "DROP"]
+            try:
+                ok = _iptables_ensure(binary, "FORWARD", "-s", clean_network)
+                return _iptables_ensure(binary, "INPUT", "-s", clean_network) and ok
+            except Exception as exc:
+                logger.error("Network block failed: %s", exc)
+                return False
         else:
             logger.info("[MOCK IPS] Blocked network %s", clean_network)
             return True
@@ -450,7 +550,7 @@ class IPSModule:
             result = subprocess.run(
                 command, capture_output=True, text=True, timeout=5
             )
-            return result.returncode == 0
+            return result.returncode == 0 or _nft_already_exists(result.stderr)
         except Exception as exc:
             logger.error("Network block failed: %s", exc)
             return False
@@ -476,17 +576,19 @@ class IPSModule:
             ]
         elif self.backend == "iptables":
             binary = "ip6tables" if parsed.version == 6 else "iptables"
-            subprocess.run([binary, "-D", "FORWARD", "-s", clean_network, "-j", "DROP"], capture_output=True, timeout=5)
-            command = [binary, "-D", "INPUT", "-s", clean_network, "-j", "DROP"]
+            try:
+                _iptables_remove_all(binary, "FORWARD", "-s", clean_network)
+                _iptables_remove_all(binary, "INPUT", "-s", clean_network)
+                return True
+            except Exception:
+                return False
         else:
             return True
         try:
-            return (
-                subprocess.run(
-                    command, capture_output=True, text=True, timeout=5
-                ).returncode
-                == 0
+            result = subprocess.run(
+                command, capture_output=True, text=True, timeout=5
             )
+            return result.returncode == 0 or _nft_missing(result.stderr)
         except Exception:
             return False
 

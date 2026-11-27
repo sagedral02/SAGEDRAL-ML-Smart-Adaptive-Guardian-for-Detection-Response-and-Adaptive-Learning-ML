@@ -1,27 +1,21 @@
 import React from 'react';
 import { Navigate, useLocation } from 'react-router-dom';
+import { useAuth } from '../auth/AuthContext';
 
 export function ProtectedRoute({ children }) {
   const location = useLocation();
-  const token = localStorage.getItem('sagedral_token');
-
-  if (!token) {
-    return <Navigate to="/login" state={{ from: location }} replace />;
+  const { token, user } = useAuth();
+  if (!token) return <Navigate to="/login" state={{ from: location }} replace />;
+  // An admin-issued password reset must be completed before anything else.
+  if (user?.must_change_password && location.pathname !== '/profile') {
+    return <Navigate to="/profile#password" replace />;
   }
-
   return children;
 }
 
 export function RoleRoute({ roles, children }) {
-  let user = {};
-  try {
-    user = JSON.parse(localStorage.getItem('sagedral_user') || '{}');
-  } catch {
-    user = {};
-  }
-  if (!roles.includes(user.role)) {
-    return <Navigate to="/" replace />;
-  }
+  const { role } = useAuth();
+  if (!roles.includes(role)) return <Navigate to="/" replace />;
   return children;
 }
 

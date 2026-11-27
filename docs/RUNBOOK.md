@@ -414,142 +414,148 @@ python scripts/benchmark.py --iterations 10000 --minimum-fps 1000
 
 ---
 
-## 7. Training modelu CICIDS2017/2018
+## 7. Training modelu: CICIDS2017 no baseline laboratóriu
+
+> CSE-CIC-IDS2018 la tama ona iha prosedimentu ida-ne'e (presiza asesu AWS).
+> Importer sei bele lee CSV 2018 se iha ona iha disku, maibé la teste no la
+> obrigatóriu.
 
 ### 7.1 Komprende rezultadu
 
-- Metrika fallback synthetic la'ós akurásia production.
-- Depois training, dashboard hatudu anomaly accuracy, anomaly F1 no
-  classification accuracy husi holdout.
-- Holdout random la substitui teste loron/dataset separadu.
-- Training full dataset bele demora oras no konsome RAM/disku boot.
+- Modelu bootstrap (`1.0.0-synthetic`) treina ho dadus sintétiku. Dashboard no
+  `sagedral-ml model info` hatudu `source: synthetic`. Modelu ne'e bele halo
+  alerta, maibé ho `decision.require_corroboration = true` nia la bloke mesak.
+- Modelu ne'ebé treina ho CICIDS2017 ka baseline hatudu `source: cicids2017`,
+  `baseline` ka `feedback`, no bele bloke mesak bainhira pontuasaun aas.
+- `--holdout-day` halo validasaun ho file loron ne'ebé training la haree. Ne'e
+  mak métrika ne'ebé tenke uza atu desidi. Holdout aleatóriu (default) de'it la
+  prova modelu servisu iha loron ka rede seluk.
+- Métrika `anomaly_false_positive_rate` hatudu persentajen fluxu NORMAL iha
+  holdout ne'ebé modelu klasifika hanesan anomalia.
+- Training CICIDS2017 kompletu bele demora minutu barak no presiza RAM boot.
 
 ### 7.2 Prepara diretóriu
 
 ```bash
 sudo install -d -o sagedral -g sagedral -m 0750 \
   /var/lib/sagedral-ml/datasets/cicids2017 \
-  /var/lib/sagedral-ml/datasets/cicids2018
+  /var/lib/sagedral-ml/datasets/baseline
 ```
 
 ### 7.3 CICIDS2017
 
-Download `MachineLearningCSV.zip` husi
-[pájina UNB CICIDS2017](https://www.unb.ca/cic/datasets/ids-2017.html), depois:
+Importer rekoñese formatu rua ho naran koluna (header) automátiku:
+
+- `MachineLearningCSV` (file 8, koluna `Label`);
+- `GeneratedLabelledFlows` (iha koluna `Flow ID`, IP no `Timestamp`).
+
+Kopia CSV ba diretóriu, mantein naran file orijinál tanba `--holdout-day`
+uza naran loron iha naran file (ez. `Friday-WorkingHours-Afternoon-DDos...csv`):
 
 ```bash
-sudo apt-get install -y unzip
 sudo unzip MachineLearningCSV.zip \
   -d /var/lib/sagedral-ml/datasets/cicids2017
-
-sudo chown -R sagedral:sagedral \
-  /var/lib/sagedral-ml/datasets/cicids2017
-sudo find /var/lib/sagedral-ml/datasets/cicids2017 \
-  -type d -exec chmod 0750 {} \;
-sudo find /var/lib/sagedral-ml/datasets/cicids2017 \
-  -type f -name '*.csv' -exec chmod 0640 {} \;
+sudo chown -R sagedral:sagedral /var/lib/sagedral-ml/datasets/cicids2017
+sudo find /var/lib/sagedral-ml/datasets/cicids2017 -type f -name '*.csv' -exec chmod 0640 {} \;
+ls /var/lib/sagedral-ml/datasets/cicids2017
 ```
 
-### 7.4 CSE-CIC-IDS2018
+Label `Heartbleed` seidauk iha taxonomia runtime; importer hasai no rejista
+iha metadata (`unknown_label_rows`).
 
-UNB publika dataset iha AWS. Instala AWS CLI no sync CSV processadu:
+### 7.4 Baseline rede laboratóriu
+
+Tráfiku NORMAL CICIDS2017 mai husi rede laboratóriu iha Kanadá. Rekolla mós
+tráfiku normál husi rede ita-nia (DNS, mDNS, browsing, painél, SSH admin)
+atu modelu aprende saida mak normál iha ne'ebá. Uza ekstraktór SAGEDRAL rasik,
+entaun feature hanesan ho runtime.
+
+Para servisu durante rekolla atu labele halo blokeiu, ka uza `--pcap`:
 
 ```bash
-sudo apt-get install -y awscli
-
-sudo -u sagedral aws s3 sync \
-  --no-sign-request \
-  --region us-east-1 \
-  "s3://cse-cic-ids2018/Processed Traffic Data for ML Algorithms/" \
-  /var/lib/sagedral-ml/datasets/cicids2018
+# Kaptura diretu minutu 30 iha interfase LAN (topolojia inline: enxc8...)
+sudo sagedral-ml model baseline-collect \
+  --interface enxc8XXXXXXXXXX --duration 1800 \
+  --output /var/lib/sagedral-ml/datasets/baseline/lab-normal.csv
 ```
 
-Referénsia:
-[UNB CSE-CIC-IDS2018](https://www.unb.ca/cic/datasets/ids-2018.html).
-
-Labele aponta `--dataset` ba bucket full ne'ebé inklui CSV log ne'ebé la'ós
-CICFlowMeter ML, tanba importer deliberadamente rejeita file ho feature
-coverage menus.
-
-### 7.5 Training dataset ida
-
-Ezemplu seguru ba VM:
+Rekolla atake husi laptop teste ho label, uza IP atakante no janela tempu
+(epoch segundu) bainhira skrip `scripts/testing/spoofed_*` ka nmap hala'o:
 
 ```bash
-sudo -u sagedral env \
-  HOME=/var/lib/sagedral-ml \
+START=$(date +%s)
+# ... hala'o atake teste husi 192.168.88.66 ...
+END=$(date +%s)
+sudo sagedral-ml model baseline-collect \
+  --interface enxc8XXXXXXXXXX --duration 300 \
+  --attack "192.168.88.66=PortScan@${START}-${END}" \
+  --output /var/lib/sagedral-ml/datasets/baseline/lab-attacks.csv --append
+```
+
+Ka husi pcap ne'ebé rekolla ona ho `tcpdump -w`:
+
+```bash
+sagedral-ml model baseline-collect --pcap lab.pcap \
+  --attack "192.168.88.66=PortScan" \
+  --output /var/lib/sagedral-ml/datasets/baseline/lab.csv
+```
+
+Label ne'ebé aseita: `DDoS`, `PortScan`, `BruteForce`, `DoS_Slowloris`,
+`WebAttack`, `Botnet`, `Infiltration`, `Exfiltration`. Fluxu seluk hotu
+hetan label `NORMAL`.
+
+### 7.5 Training
+
+Validasaun loron ketak (rekomendadu): treina ho Segunda–Kinta, teste ho Sesta.
+
+```bash
+sudo -u sagedral env HOME=/var/lib/sagedral-ml \
   SAGEDRAL_CONFIG_PATH=/etc/sagedral/config.toml \
   sagedral-ml train \
   --dataset /var/lib/sagedral-ml/datasets/cicids2017 \
+  --dataset /var/lib/sagedral-ml/datasets/baseline \
+  --holdout-day Friday \
   --save-dir /var/lib/sagedral-ml/models \
-  --train-test-split 0.2 \
   --max-rows-per-class 100000
 ```
 
-`--max-rows-per-class 100000` limita memória ho sample determinístiku per
-classe. Uza `0` deit se RAM boot no hakarak full corpus:
+Nota:
 
-```bash
-sudo -u sagedral env \
-  HOME=/var/lib/sagedral-ml \
-  SAGEDRAL_CONFIG_PATH=/etc/sagedral/config.toml \
-  sagedral-ml train \
-  --dataset /var/lib/sagedral-ml/datasets/cicids2017 \
-  --save-dir /var/lib/sagedral-ml/models \
-  --train-test-split 0.2 \
-  --max-rows-per-class 0
+- Atake Sesta (PortScan, DDoS, Botnet) la iha dadus training ida-ne'e;
+  metadata `holdout_unseen_classes` hatudu sira. Etapa 1 (anomalia) tenke
+  deteta sira; etapa 2 la bele klasifika klase ne'ebé nunka haree.
+- Depois desizaun ho holdout, treina fali modelu final ho dadus hotu (la uza
+  `--holdout-day`) atu modelu produsaun haree klase hotu.
+- RAM: `--max-rows-per-class 100000` presiza RAM ~8–16 GB. Ba RAM 8 GB uza
+  `50000`; ba 4 GB uza `20000`. `0` = corpus kompletu (RAM boot liu).
+
+Rai path base dataset iha konfigurasaun atu adaptive learning (feedback)
+treina fali ho dadus real, la'ós sintétiku:
+
+```toml
+[ml]
+base_dataset_path = ["/var/lib/sagedral-ml/datasets/cicids2017", "/var/lib/sagedral-ml/datasets/baseline"]
 ```
 
-### 7.6 Kombina 2017 no 2018
+### 7.6 Ativa no verifika modelu
 
-Tanba pasta `/var/lib/sagedral-ml/datasets` iha subpasta 2017 no 2018, pipeline
-bele scan rua hotu se parent ne'e la iha CSV seluk. Konfirma uluk:
-
-```bash
-find /var/lib/sagedral-ml/datasets \
-  -type f -iname '*.csv' | head
-```
-
-Depois:
+Training publika versaun foun iha `models/versions/` no muda
+`active_model.json` atomikamente; versaun tuan kontinua iha disku.
 
 ```bash
-sudo -u sagedral env \
-  HOME=/var/lib/sagedral-ml \
-  SAGEDRAL_CONFIG_PATH=/etc/sagedral/config.toml \
-  sagedral-ml train \
-  --dataset /var/lib/sagedral-ml/datasets \
-  --save-dir /var/lib/sagedral-ml/models \
-  --train-test-split 0.2 \
-  --max-rows-per-class 100000
-```
-
-### 7.7 Ativa no verifika modelu
-
-Training publica version foun atomikamente. Service ne'ebé dadaun hala'o
-presiza restart atu load:
-
-```bash
-sudo systemctl restart sagedral-ml
-
-sudo -u sagedral env \
-  HOME=/var/lib/sagedral-ml \
-  SAGEDRAL_CONFIG_PATH=/etc/sagedral/config.toml \
-  sagedral-ml model info
-
+sudo systemctl restart sagedral-ml   # ka: dashboard Modelu ML > Karrega fali modelu
+sudo -u sagedral env HOME=/var/lib/sagedral-ml \
+  SAGEDRAL_CONFIG_PATH=/etc/sagedral/config.toml sagedral-ml model info
 sudo cat /var/lib/sagedral-ml/models/active_model.json
 ```
 
-Rezultadu espera:
+Rezultadu espera: `loaded: true`, `source` la'ós `synthetic`,
+`split_strategy: cross_day_holdout` (se uza holdout), no métrika la `null`.
 
-- `loaded: true`;
-- `model_version` la iha sufixu `fallback`;
-- accuracy/F1 la `null`;
-- dashboard `/model` hatudu percentajen.
+Rollback: muda `artifact_dir` iha `active_model.json` ba versaun tuan iha
+`versions/`, depois restart.
 
-### 7.8 Avaliasaun separadu
-
-`evaluate_model.py` atual espera CSV canonical ho feature runtime 28; labele
-fó raw CICFlowMeter diretamente:
+### 7.7 Avaliasaun separadu
 
 ```bash
 python3 -m sagedral_ml.scripts.evaluate_model \
@@ -557,9 +563,40 @@ python3 -m sagedral_ml.scripts.evaluate_model \
   --model-dir /var/lib/sagedral-ml/models
 ```
 
-Ba raw CICIDS, rezerva file/loron antes training no transforma ho importer
-canonical ne'ebé hanesan pipeline training, depois avalia. Dokumenta
-distribuisaun classe, data split no metrikas.
+`evaluate_model.py` espera CSV ho naran feature canonical (hanesan output
+`baseline-collect`).
+
+### 7.8 Enderesu protejidu ba topolojia modem → laptop → MikroTik
+
+Enderesu protejidu bele hetan alerta, maibé sistema nunka bloke sira. Ba
+topolojia iha `fix.md`:
+
+```toml
+[ips]
+protected_networks = [
+  "192.168.0.1",       # modem ISP
+  "10.10.10.0/24",     # segmentu laptop SAGEDRAL <-> MikroTik
+  "192.168.88.1",      # MikroTik bridge-local
+  "192.168.88.20",     # servidór target
+]
+
+[decision]
+require_corroboration = true
+
+[capture]
+exclude_api_traffic = true   # tráfiku painél porta 8000 la analiza
+```
+
+Laptop atakante (`192.168.88.x`) la tama lista ne'e, entaun bele bloke.
+Aumenta IP estasaun admin Wi-Fi se ita hakarak garante nia nunka bloke.
+`protected_networks` bele muda husi dashboard (Konfigurasaun) no aplika kedas.
+
+### 7.9 Opsaun lab VMware (la obrigatóriu)
+
+Se teste iha VMware Workstation: VM SAGEDRAL ho NIC rua (NAT/Bridged ba WAN,
+VMnet host-only ba LAN, DHCP VMware off), VM atakante no VM target iha VMnet
+LAN ne'ebé hanesan ho gateway = IP LAN SAGEDRAL. Rezultadu throughput no drop
+iha VM la reprezenta hardware fíziku.
 
 ---
 

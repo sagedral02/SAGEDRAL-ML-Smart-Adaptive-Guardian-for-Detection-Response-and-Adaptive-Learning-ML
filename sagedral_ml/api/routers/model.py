@@ -9,6 +9,7 @@ from sagedral_ml.config import get_config
 
 from sagedral_ml.core.container import global_container
 from sagedral_ml.api.auth import get_current_user
+from sagedral_ml.detection.ml_engine import SYNTHETIC_SOURCES
 
 
 router = APIRouter(prefix="/api/v1/model", tags=["ML Model"])
@@ -44,9 +45,19 @@ async def get_model_info(_user=Depends(get_current_user)):
         if global_ml_engine is not None
         else {}
     )
-    is_fallback = any(
+    source = (
+        getattr(global_ml_engine, "model_source", "unknown")
+        if global_ml_engine is not None
+        else "unattached"
+    )
+    is_fallback = source in SYNTHETIC_SOURCES or source == "unattached" or any(
         marker in model_version.lower()
-        for marker in ("fallback", "rulebased", "none", "unattached")
+        for marker in ("fallback", "rulebased", "synthetic", "none", "unattached")
+    )
+    note = (
+        "Synthetic or fallback model active. Train with CICIDS2017 and a lab baseline before relying on ML accuracy."
+        if is_fallback
+        else None
     )
 
     return {
@@ -54,13 +65,21 @@ async def get_model_info(_user=Depends(get_current_user)):
         "loaded": loaded,
         "model_dir": model_dir,
         "model_version": model_version,
+        "source": source,
+        "is_synthetic": is_fallback,
+        "split_strategy": metadata.get("split_strategy") if isinstance(metadata, dict) else None,
+        "holdout_day": metadata.get("holdout_day") if isinstance(metadata, dict) else None,
+        "validation_caveat": metadata.get("validation_caveat") if isinstance(metadata, dict) else None,
+        "false_positive_rate": _metric(metadata, "anomaly_false_positive_rate"),
+        "trained_at": metadata.get("trained_at") if isinstance(metadata, dict) else None,
+        "class_distribution": metadata.get("class_distribution") if isinstance(metadata, dict) else None,
         "anomaly_model": {
             "version": model_version,
             "type": "LightGBM Binary Anomaly Classifier",
             "n_features": 28,
             "accuracy": _metric(metadata, "anomaly_accuracy"),
             "f1_score": _metric(metadata, "anomaly_f1"),
-            "note": None if not is_fallback else "Fallback model active. Train with a labeled production dataset before relying on ML accuracy.",
+            "note": note,
         },
         "classifier_model": {
             "version": model_version,
@@ -77,6 +96,6 @@ async def get_model_info(_user=Depends(get_current_user)):
                 "Exfiltration",
             ],
             "accuracy": _metric(metadata, "classifier_accuracy"),
-            "note": None if not is_fallback else "Fallback model active. Train with a labeled production dataset before relying on ML accuracy.",
+            "note": note,
         },
     }

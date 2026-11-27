@@ -68,7 +68,13 @@ class FlowRecord:
     fwd_header_len: int = 0
     bwd_header_len: int = 0
 
+    @property
+    def packet_count(self) -> int:
+        return self.total_fwd_packets + self.total_bwd_packets
+
     def add_packet(self, pkt_len: int, header_len: int, flags: Dict[str, bool], is_forward: bool, timestamp: float):
+        """Add one packet. ``pkt_len`` is the transport payload size and
+        ``header_len`` the transport header size (CICFlowMeter semantics)."""
         self.end_time = timestamp
 
         if is_forward:
@@ -126,7 +132,8 @@ class FlowRecord:
         bwd_iat_mean = float(self.bwd_iat_list.mean)
         bwd_iat_std = float(self.bwd_iat_list.std)
 
-        down_up_ratio = float(self.total_bwd_bytes) / float(max(self.total_fwd_bytes, 1))
+        # CICFlowMeter "Down/Up Ratio" is the packet-count ratio, not bytes.
+        down_up_ratio = float(self.total_bwd_packets) / float(max(self.total_fwd_packets, 1))
 
         return {
             "duration": float(duration),

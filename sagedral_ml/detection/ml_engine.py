@@ -35,6 +35,8 @@ ATTACK_CLASSES = [
     "DoS_Slowloris", "WebAttack", "Botnet", "Infiltration", "Exfiltration",
 ]
 ACTIVE_MODEL_MANIFEST = "active_model.json"
+# Training sources that are not real network data; UI and API must flag them.
+SYNTHETIC_SOURCES = ("synthetic", "synthetic-fallback", "rulebased-fallback", "unknown")
 
 
 def resolve_model_artifact_dir(model_dir):
@@ -223,6 +225,26 @@ class MLEngine:
 
         if self.enabled:
             self.load_models()
+
+    @property
+    def model_source(self) -> str:
+        """Where the active model's training data came from."""
+        source = str((self.model_metadata or {}).get("source", "") or "")
+        version = str(self.version or "").lower()
+        if not source:
+            if "rulebased" in version:
+                return "rulebased-fallback"
+            if "fallback" in version:
+                return "synthetic-fallback"
+            if "synthetic" in version or "production" in version:
+                # Older releases named the synthetic bootstrap model "-production".
+                return "synthetic"
+            return "unknown"
+        return source
+
+    @property
+    def is_synthetic(self) -> bool:
+        return self.model_source in SYNTHETIC_SOURCES
 
     def configure_drift(self, window_size: int = 100) -> None:
         """Set runtime drift window without changing model artifacts."""
@@ -436,7 +458,8 @@ class MLEngine:
                 result = train_models(
                     dataset_path=csv_path,
                     output_dir=self.model_dir,
-                    version="1.0.0-production",
+                    version="1.0.0-synthetic",
+                    source="synthetic",
                 )
                 logger.info("Successfully trained canonical production ML models: %s", result)
 
@@ -459,7 +482,7 @@ class MLEngine:
             if os.path.exists(metadata_path):
                 with open(metadata_path, "r") as f:
                     self.model_metadata = json.load(f)
-                self.version = str(self.model_metadata.get("version", "1.0.0-production"))
+                self.version = str(self.model_metadata.get("version", "1.0.0-synthetic"))
 
             self.model_loaded = True
             return True
@@ -521,11 +544,35 @@ class MLEngine:
         ):
             self._drift_status["sample_count"] = len(self._drift_window)
             return
+        matrix = np.vstack(self._drift_window)
+        bins = self.model_profile.get("feature_bins")
+        if isinstance(bins, dict) and bins:
+            psi_values = []
+            for index, name in enumerate(self.feature_names):
+                spec = bins.get(name)
+                if not isinstance(spec, dict):
+                    continue
+                edges = np.concatenate(([-np.inf], np.asarray(spec.get("edges", []), dtype=np.float64), [np.inf]))
+                expected = np.asarray(spec.get("expected", []), dtype=np.float64)
+                if expected.size != edges.size - 1:
+                    continue
+                counts, _ = np.histogram(matrix[:, index], bins=edges)
+                observed = np.clip(counts / max(float(counts.sum()), 1.0), 1e-6, None)
+                exp_safe = np.clip(expected, 1e-6, None)
+                psi_values.append(float(np.sum((observed - exp_safe) * np.log(observed / exp_safe))))
+            psi = float(np.median(psi_values)) if psi_values else 0.0
+            self._drift_status = {
+                "detected": psi > 0.25,
+                "psi": psi,
+                "sample_count": len(self._drift_window),
+                "checked_at": time.time(),
+                "method": "quantile_bins",
+            }
+            return
         means = self.model_profile.get("feature_mean", {})
         stds = self.model_profile.get("feature_std", {})
         if not isinstance(means, dict) or not isinstance(stds, dict):
             return
-        matrix = np.vstack(self._drift_window)
         expected = np.asarray(
             [0.0228, 0.1359, 0.3413, 0.3413, 0.1359, 0.0228],
             dtype=np.float64,

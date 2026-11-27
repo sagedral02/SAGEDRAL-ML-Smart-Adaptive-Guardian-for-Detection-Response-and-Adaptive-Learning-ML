@@ -107,7 +107,7 @@ blokeia orijen ameasa, rai evidénsia no aprezenta rezultadu iha dashboard web.
 - REST API, WebSocket, dashboard Tetun no autentikasaun.
 - Integrasaun SIEM, webhook, email, Telegram no GeoIP.
 - Backup, restore, migrasaun, monitoring, Docker no HA basic.
-- Training CICIDS2017/CSE-CIC-IDS2018.
+- Training CICIDS2017 no baseline rede laboratóriu (ekstraktór SAGEDRAL rasik).
 
 ### 4.2 La tama iha eskopu v1
 
@@ -120,6 +120,7 @@ blokeia orijen ameasa, rai evidénsia no aprezenta rezultadu iha dashboard web.
 | SaaS/cloud control plane | 🚫 |
 | Runtime nativu Windows/macOS | 🚫 |
 | Garantia throughput 1 Gbps ba hardware hotu | 🚫 |
+| Training CSE-CIC-IDS2018 (dataset iha AWS) | 🚫 |
 
 ---
 
@@ -239,7 +240,10 @@ Signature Engine   LightGBM Engine
 | DET-08 | Hybrid weighted decision | ✅ |
 | DET-09 | Dedup alerta no severity override | ✅ |
 | DET-10 | Feedback no adaptive retraining quality gate | ✅ |
-| DET-11 | Drift monitoring ho PSI | ✅ |
+| DET-11 | Drift monitoring ho PSI (bin kuantil husi dadus treinu) | ✅ |
+| DET-12 | Detesaun hahalok entre fluxu (scan, SYN flood, brute force, flood ba vítima) | ✅ |
+| DET-13 | Blokeiu presiza korroborasaun (regra fluxu ida ka modelu sintétiku halo alerta de'it) | ✅ |
+| DET-14 | Fluxu ho pakote menus husi `ml.min_packets` la avalia husi ML | ✅ |
 
 ### 7.4 IPS
 
@@ -252,7 +256,9 @@ Signature Engine   LightGBM Engine
 | IPS-05 | Strike-based escalation | ✅ |
 | IPS-06 | Block CIDR administrativu | ✅ |
 | IPS-07 | Sliding-window connection rate limiter | ✅ |
-| IPS-08 | Reconcile database blocklist ba firewall | ✅ |
+| IPS-08 | Reconcile database blocklist ba firewall (hamos expired, flush set) | ✅ |
+| IPS-09 | `ips.protected_networks`: alerta bele, blokeiu nunka | ✅ |
+| IPS-10 | Block/unblock idempotente (nftables "exists/missing", iptables `-C`) | ✅ |
 
 ### 7.5 API, autentikasaun no dashboard
 
@@ -270,6 +276,10 @@ Signature Engine   LightGBM Engine
 | UI-03 | Traffic, model, settings, blocked IP no whitelist | ✅ |
 | UI-04 | Audit log no jestaun uza-na'in | ✅ |
 | UI-05 | Confirmation ba asaun destrutivu | ✅ |
+| UI-06 | Perfil, muda password, reset password husi admin | ✅ |
+| API-08 | Token revoka bainhira password/papel/estadu muda; lockout kada username | ✅ |
+| API-09 | Proteje admin ativu ikus husi demote/dezativa | ✅ |
+| API-10 | `/api/v1/stats/summary` ba agregasaun painél | ✅ |
 
 ### 7.6 Database, integrasaun no deployment
 
@@ -341,16 +351,21 @@ taxonomia, la'ós erro silenciosu.
 
 | Dataset | Uzu | Fonte |
 |---|---|---|
-| CICIDS2017 | Dataset prinsipál | [UNB CICIDS2017](https://www.unb.ca/cic/datasets/ids-2017.html) |
-| CSE-CIC-IDS2018 | Dataset suplementár | [UNB CSE-CIC-IDS2018](https://www.unb.ca/cic/datasets/ids-2018.html) |
+| CICIDS2017 | Dataset prinsipál (`MachineLearningCSV` ka `GeneratedLabelledFlows`) | [UNB CICIDS2017](https://www.unb.ca/cic/datasets/ids-2017.html) |
+| Baseline laboratóriu | Tráfiku NORMAL no atake teste husi rede alvu, rekolla ho `sagedral-ml model baseline-collect` | Rede organizasaun |
+| Sintétiku | Bootstrap emerjénsia de'it; la bloke mesak | `sagedral_ml/data/production_dataset.py` |
+
+CSE-CIC-IDS2018 la tama iha eskopu tanba dataset presiza asesu AWS.
 
 Pipeline training tenke:
 
-- simu CSV ida ka diretóriu ho scan rekursivu;
-- mapea header CICFlowMeter 2017/2018 ba feature runtime;
+- simu CSV ida, diretóriu ho scan rekursivu, ka path barak (`--dataset` repete);
+- mapea header CICFlowMeter ba feature runtime;
 - konverte duration/IAT raw CICFlowMeter husi microsecond ba second;
 - la konverte koluna canonical SAGEDRAL dala rua;
-- normaliza label 2017/2018;
+- normaliza label CICIDS2017;
+- suporta validasaun loron ketak ho `--holdout-day` (naran loron iha naran file);
+- rai `source` (`cicids2017`, `baseline`, `feedback`, `synthetic`) iha metadata;
 - prosesu CSV iha chunk;
 - limita memória ho `max_rows_per_class`;
 - halo split stratified ho random state determinístiku;
@@ -379,9 +394,14 @@ seidauk iha. Resolver rejeita traversal no symlink ne'ebé sai husi model root.
 
 ### 8.6 Interpretasaun métrika
 
-- Fallback metric mak validasaun synthetic deit.
-- Metrika depois training mak stratified holdout dataset ne'ebé user fó.
-- Holdout random la prova generalizasaun ba loron ka rede seluk.
+- Fallback no modelu sintétiku: validasaun synthetic deit; UI hatudu banner no
+  modelu la bloke mesak bainhira `decision.require_corroboration = true`.
+- Ho `--holdout-day`, métrika mai husi file loron ne'ebé training la haree
+  (`split_strategy: cross_day_holdout`); ne'e mak métrika ba desizaun.
+- Sein `--holdout-day`, métrika mak stratified holdout aleatóriu; la prova
+  generalizasaun ba loron ka rede seluk.
+- `anomaly_false_positive_rate` hatudu persentajen NORMAL holdout ne'ebé sai
+  anomalia.
 - Antes produsaun, rezerva loron/dataset ne'ebé training la haree.
 - Dashboard tenke hatudu `La disponível` se metadata métrika la iha ka inválidu,
   la bele inventa `0%`.
@@ -497,17 +517,26 @@ Fase 3 implementa HA basic, PostgreSQL, AF_PACKET, rate limiter, CIDR block,
 flow cap, TLS/Nginx, fine-grained permission, user management no performance
 profiling.
 
-Training CICIDS2017/2018, metadata métrika no active model pointer implementa
-ona iha pipeline atual.
+Training CICIDS2017, baseline laboratóriu, validasaun loron ketak, metadata
+métrika no active model pointer implementa ona iha pipeline atual.
+
+Atualizasaun 2026-11-27 (redus alerta falsu): aggregator rai orientasaun
+kliente/servidór no absorbe pakote ikus husi koneksaun ne'ebé remata; feature
+uza semántika CICFlowMeter (payload, header transport, rasio pakote); detesaun
+hahalok entre fluxu; korroborasaun molok bloke; enderesu protejidu; IPS
+idempotente; pipeline ho event loop permanente; konfigurasaun limiar aplika
+kedas; jestaun uzuáriu kompletu; no dashboard foun.
 
 ### 12.2 Seidauk kompletu
 
 | ID | Gap | Estatutu/aseitasaun |
 |---|---|---|
-| GAP-01 | Coverage total 80% | 🟡 Audit ikus rejista 41%; tenke aumenta no mede fali |
+| GAP-01 | Coverage total 80% | ✅ 83% (227 test, 2026-11-27, Python 3.12 Windows); CI gate `--cov-fail-under=80` |
 | GAP-02 | Separasaun literal ba daemon capture/core/API ho UDS | ⬜ Agora service ida ho user/capability mínimu |
 | GAP-03 | Taxonomia `Heartbleed` | ⬜ Importer relata/drop; presiza classe runtime no test |
-| GAP-04 | Training full CICIDS iha hardware Linux alvu | 🟡 Pipeline/smoke passa; full corpus seidauk valida iha ambiente alvu |
+| GAP-04 | Training full CICIDS2017 + baseline laboratóriu iha hardware alvu | 🟡 Pipeline, `--holdout-day` no `baseline-collect` teste ho fixture; corpus kompletu seidauk hala'o |
+| GAP-07 | Paridade feature runtime vs CICFlowMeter | 🟡 Definisaun alinha (payload, header transport, rasio pakote); seidauk kompara distribuisaun ho CSV CICIDS2017 real |
+| GAP-08 | Validasaun alerta falsu iha rede real | ⬜ Teste replay sintétiku pasa; presiza observasaun iha topolojia inline |
 | GAP-05 | Validasaun kernel/integrasaun external | 🟡 Presiza nftables, AF_PACKET, PostgreSQL, TLS, HA, SIEM no notification real |
 | GAP-06 | Soak test throughput organizasaun | ⬜ Presiza mínimu 24 oras ho traffic representativu |
 
@@ -528,7 +557,9 @@ ona iha pipeline atual.
 | Test training, ML engine, CLI no API | `60 passed` iha Python 3.9 | Manifest alvu, la'ós coverage full |
 | Smoke training LightGBM | Pasa; pointer kria no MLEngine load version ativu | Dataset synthetic ki'ik |
 | Review publikasaun modelu | Aprova; traversal, symlink no fsync failure testadu | Durabilidade diretóriu Windows best-effort |
-| Coverage total audit ikus | `41%` | Seidauk atinji alvu `80%` |
+| Coverage total | `83%`, 227 test pasa (2026-11-27) | Windows/Python 3.12; nftables, AF_PACKET no capture real la teste |
+| Replay alerta falsu | Browsing, SSH, DNS, painél: alerta zero; scan, SYN flood, brute force: BLOCK | Paket sintétiku (Scapy), la'ós tráfiku rede real |
+| Dashboard build | `vite build` pasa | Seidauk teste vizuál iha browser |
 | Full CICIDS training | Seidauk hala'o iha hardware alvu | Presiza validasaun Linux |
 
 ---
@@ -537,8 +568,10 @@ ona iha pipeline atual.
 
 ### P0 — Antes produsaun
 
-- Train modelu ho CICIDS2017 no suplementu CICIDS2018.
-- Avalia ho dataset/loron ne'ebé la tama training.
+- Train modelu ho CICIDS2017 + baseline laboratóriu (`model baseline-collect`).
+- Avalia ho `--holdout-day` (loron ne'ebé la tama training) no rejista
+  `anomaly_false_positive_rate`.
+- Konfigura `ips.protected_networks` ba gateway, MikroTik, servidór no admin.
 - Test nftables/iptables, AF_PACKET no capability iha Linux alvu.
 - Rotasaun secret no ativa TLS.
 - Test backup restore no rollback.

@@ -1,113 +1,155 @@
-import React, { useEffect, useState } from 'react';
-import { getModelInfo, getModelDrift } from '../api/client';
+import React, { useCallback, useEffect, useState } from 'react';
+import toast from 'react-hot-toast';
+import { RotateCw } from 'lucide-react';
+import { getModelDrift, getModelInfo, reloadModel } from '../api/client';
+import { useAuth } from '../auth/AuthContext';
+import { Badge, Banner, Button, Card, ConfirmDialog, ErrorState, KeyValue, PageHeader, Spinner } from '../components/ui';
 import { useTranslation } from '../i18n/hook';
-import { BrainCircuit, CheckCircle2, Cpu } from 'lucide-react';
-
-const formatPercent = (value, unavailable = '—') => {
-  return typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 1
-    ? `${(value * 100).toFixed(1)}%`
-    : unavailable;
-};
+import { apiErrorMessage } from '../lib/errors';
+import { formatDateTime, formatNumber, formatPercent } from '../lib/format';
 
 export function ModelInfo() {
-  const { T } = useTranslation();
-  const [modelInfo, setModelInfo] = useState(null);
+  const { t, T } = useTranslation();
+  const { isAdmin } = useAuth();
+  const [info, setInfo] = useState(null);
   const [drift, setDrift] = useState(null);
+  const [error, setError] = useState(null);
+  const [confirmReload, setConfirmReload] = useState(false);
+  const [reloading, setReloading] = useState(false);
 
-  useEffect(() => {
-    getModelInfo().then(setModelInfo).catch(console.error);
+  const load = useCallback(async () => {
+    try {
+      setInfo(await getModelInfo());
+      setError(null);
+    } catch (err) {
+      setError(apiErrorMessage(err, 'load_error'));
+    }
     getModelDrift().then(setDrift).catch(() => setDrift(null));
   }, []);
 
-  if (!modelInfo) {
-    return <div className="text-slate-400 text-xs p-6">{T.model_loading}</div>;
-  }
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  if (error) return (<><PageHeader title={T.model_title} subtitle={T.model_subtitle} /><Card><ErrorState message={error} onRetry={load} /></Card></>);
+  if (!info) return <div className="flex items-center gap-2 text-sm text-muted"><Spinner /> {T.loading}</div>;
+
+  const unavailable = T.not_available;
+  const split = info.split_strategy === 'cross_day_holdout'
+    ? t('model_split_cross_day', { day: info.holdout_day })
+    : info.split_strategy === 'stratified_random'
+      ? T.model_split_random
+      : unavailable;
+  const distribution = Object.entries(info.class_distribution || {}).sort((a, b) => b[1] - a[1]);
+  const total = distribution.reduce((sum, [, count]) => sum + count, 0) || 1;
+  const driftReady = drift?.available !== false && drift?.profile_loaded;
 
   return (
-    <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold text-slate-100">{T.model_title}</h1>
-        <p className="text-xs text-slate-400 mt-1">{T.model_subtitle}</p>
+    <>
+      <PageHeader
+        title={T.model_title}
+        subtitle={T.model_subtitle}
+        actions={isAdmin && <Button icon={RotateCw} onClick={() => setConfirmReload(true)}>{T.model_reload}</Button>}
+      />
+      {info.is_synthetic && <Banner tone="warn">{T.model_synthetic_banner}</Banner>}
+      {drift?.detected && <Banner tone="bad">{t('model_drift_detected', { psi: Number(drift.psi || 0).toFixed(3) })}</Banner>}
+
+      <div className="grid grid-cols-1 xl:grid-cols-3 gap-4 mb-4">
+        <Card title={T.model_version} className="xl:col-span-1">
+          <KeyValue
+            items={[
+              [T.model_version, <span className="mono">{info.model_version}</span>],
+              [T.model_source, <Badge tone={info.is_synthetic ? 'warn' : 'ok'}>{T[`source_${info.source}`] || info.source}</Badge>],
+              [T.model_trained_at, info.trained_at ? formatDateTime(info.trained_at) : unavailable],
+              [T.model_validation, split],
+            ]}
+          />
+          {info.validation_caveat && <p className="help mt-3">{T.model_caveat}: {info.validation_caveat}</p>}
+        </Card>
+
+        <Card title={T.model_metrics} className="xl:col-span-1">
+          <p className="text-xs text-muted mb-1">{T.model_stage1}</p>
+          <KeyValue
+            items={[
+              [T.metric_anomaly_accuracy, formatPercent(info.anomaly_model?.accuracy, unavailable)],
+              [T.metric_anomaly_f1, formatPercent(info.anomaly_model?.f1_score, unavailable)],
+              [T.metric_fpr, formatPercent(info.false_positive_rate, unavailable, 2)],
+            ]}
+          />
+          <p className="text-xs text-muted mt-4 mb-1">{T.model_stage2}</p>
+          <KeyValue items={[[T.metric_classifier_accuracy, formatPercent(info.classifier_model?.accuracy, unavailable)]]} />
+        </Card>
+
+        <Card title={T.model_drift} className="xl:col-span-1">
+          {drift && driftReady ? (
+            <>
+              <KeyValue
+                items={[
+                  [T.model_drift_psi, <span className={drift.detected ? 'text-bad' : 'text-ok'}>{Number(drift.psi || 0).toFixed(3)}</span>],
+                  [T.model_drift_threshold, Number(drift.threshold || 0.25).toFixed(2)],
+                  [T.model_drift_samples, formatNumber(drift.sample_count)],
+                ]}
+              />
+              <p className="help mt-3">{drift.detected ? T.model_drift_detected.replace('{psi}', Number(drift.psi).toFixed(3)) : T.model_drift_ok}</p>
+            </>
+          ) : (
+            <p className="text-sm text-muted">{drift?.sample_count != null ? t('model_drift_waiting', { count: Math.max(0, 100 - drift.sample_count) }) : unavailable}</p>
+          )}
+        </Card>
       </div>
 
-      {drift?.detected && (
-        <div className="p-4 rounded-xl border border-amber-500/40 bg-amber-500/10 text-amber-300 text-sm">
-          {T.model_drift_warning.replace('{psi}', Number(drift.psi || 0).toFixed(3))}
-        </div>
-      )}
-
-      {(modelInfo.anomaly_model?.note || modelInfo.classifier_model?.note) && (
-        <div className="p-3 rounded-xl border border-amber-500/30 bg-amber-500/10 text-amber-300 text-xs">
-          {modelInfo.anomaly_model?.note || modelInfo.classifier_model?.note}
-        </div>
-      )}
-
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-        <div className="glass-card p-5 space-y-4">
-          <div className="flex items-center gap-3">
-            <div className="p-2.5 bg-blue-500/10 border border-blue-500/30 rounded-xl text-blue-400">
-              <BrainCircuit className="w-5 h-5" />
-            </div>
-            <div>
-              <h3 className="font-bold text-slate-100">{T.model_stage1_title}</h3>
-              <p className="text-xs text-slate-400">{T.model_stage1_subtitle}</p>
-            </div>
+      <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
+        <Card title={T.model_classes}>
+          <div className="flex flex-wrap gap-1.5">
+            {(info.classifier_model?.classes || []).map((cls) => (
+              <Badge key={cls} className="mono">{cls}</Badge>
+            ))}
           </div>
-
-          <div className="space-y-2 text-xs border-t border-slate-800 pt-3">
-            <div className="flex justify-between py-1 border-b border-slate-800/40">
-              <span className="text-slate-400">{T.model_objective}</span>
-              <span className="font-mono text-slate-200">{T.model_binary}</span>
-            </div>
-            <div className="flex justify-between py-1 border-b border-slate-800/40">
-              <span className="text-slate-400">{T.model_input_features}</span>
-              <span className="font-mono text-blue-400 font-bold">{T.model_features_28}</span>
-            </div>
-            <div className="flex justify-between py-1 border-b border-slate-800/40">
-              <span className="text-slate-400">{T.model_val_accuracy}</span>
-              <span className="font-mono text-emerald-400 font-bold">{formatPercent(modelInfo.anomaly_model?.accuracy, T.model_metric_unavailable)}</span>
-            </div>
-            <div className="flex justify-between py-1">
-              <span className="text-slate-400">{T.model_f1_score}</span>
-              <span className="font-mono text-emerald-400 font-bold">{formatPercent(modelInfo.anomaly_model?.f1_score, T.model_metric_unavailable)}</span>
-            </div>
-          </div>
-        </div>
-
-        <div className="glass-card p-5 space-y-4">
-          <div className="flex items-center gap-3">
-            <div className="p-2.5 bg-purple-500/10 border border-purple-500/30 rounded-xl text-purple-400">
-              <Cpu className="w-5 h-5" />
-            </div>
-            <div>
-              <h3 className="font-bold text-slate-100">{T.model_stage2_title}</h3>
-              <p className="text-xs text-slate-400">{T.model_stage2_subtitle}</p>
-            </div>
-          </div>
-
-          <div className="space-y-2 text-xs border-t border-slate-800 pt-3">
-            <div className="flex justify-between py-1 border-b border-slate-800/40">
-              <span className="text-slate-400">{T.model_objective}</span>
-              <span className="font-mono text-slate-200">{T.model_multiclass}</span>
-            </div>
-            <div className="flex justify-between py-1 border-b border-slate-800/40">
-              <span className="text-slate-400">{T.model_multiclass_acc}</span>
-              <span className="font-mono text-emerald-400 font-bold">{formatPercent(modelInfo.classifier_model?.accuracy, T.model_metric_unavailable)}</span>
-            </div>
-            <div className="py-1">
-              <span className="text-slate-400 block mb-1.5">{T.model_classes}</span>
-              <div className="flex flex-wrap gap-1">
-                {modelInfo.classifier_model?.classes?.map((cls) => (
-                  <span key={cls} className="px-2 py-0.5 bg-slate-800 text-slate-300 rounded font-mono text-[10px]">
-                    {cls}
-                  </span>
-                ))}
-              </div>
-            </div>
-          </div>
-        </div>
+        </Card>
+        <Card title={T.model_distribution}>
+          {distribution.length ? (
+            <ul className="space-y-2.5">
+              {distribution.map(([label, count]) => (
+                <li key={label}>
+                  <div className="flex justify-between text-sm mb-1">
+                    <span className="mono">{label}</span>
+                    <span className="text-muted tabular-nums">{formatNumber(count)}</span>
+                  </div>
+                  <div className="h-1.5 rounded-full bg-raised overflow-hidden">
+                    <div className="h-full bg-accent rounded-full" style={{ width: `${(count / total) * 100}%` }} />
+                  </div>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="text-sm text-muted">{unavailable}</p>
+          )}
+        </Card>
       </div>
-    </div>
+
+      <ConfirmDialog
+        open={confirmReload}
+        title={T.confirm_reload_title}
+        body={T.confirm_reload_body}
+        confirmLabel={T.model_reload}
+        danger={false}
+        loading={reloading}
+        onCancel={() => setConfirmReload(false)}
+        onConfirm={async () => {
+          setReloading(true);
+          try {
+            const result = await reloadModel();
+            toast.success(t('model_reloaded', { version: result.version }));
+            setConfirmReload(false);
+            load();
+          } catch (err) {
+            toast.error(apiErrorMessage(err));
+          } finally {
+            setReloading(false);
+          }
+        }}
+      />
+    </>
   );
 }
 

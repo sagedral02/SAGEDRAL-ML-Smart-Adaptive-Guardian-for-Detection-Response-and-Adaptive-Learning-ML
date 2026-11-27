@@ -19,7 +19,6 @@ from sagedral_ml.ips.response import (
     validate_ip,
     validate_ip_or_network,
     HARDCODED_WHITELIST,
-    calculate_escalated_duration,
 )
 from sagedral_ml.config import get_config
 from sagedral_ml.core.container import global_container
@@ -110,12 +109,9 @@ async def manual_block_ip(
                 detail="Firewall backend failed to apply the IP block.",
             )
 
+    # Operators choose the duration explicitly; strike escalation only applies
+    # to automatic detections so a manual block never lengthens later ones.
     duration = req.duration_seconds
-    if get_config().get("ips", "strike_escalation_enabled", True):
-        offense = await crud.record_ip_offense(db, clean_ip)
-        duration = calculate_escalated_duration(
-            req.duration_seconds, offense.strike_count
-        )
     username = getattr(_user, "username", "manual")
     await crud.block_ip_db(
         db,

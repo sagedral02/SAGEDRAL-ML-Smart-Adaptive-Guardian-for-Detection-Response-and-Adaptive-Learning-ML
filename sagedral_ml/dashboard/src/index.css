@@ -3,11 +3,97 @@
 @tailwind utilities;
 
 @layer base {
+  html {
+    color-scheme: light;
+  }
   body {
-    @apply bg-slate-950 text-slate-100 font-sans;
+    @apply bg-canvas text-ink font-sans text-sm antialiased;
+  }
+  :focus-visible {
+    @apply outline-none ring-2 ring-accent/50 ring-offset-0;
+  }
+  ::selection {
+    @apply bg-accent/20;
   }
 }
 
-.glass-card {
-  @apply bg-slate-900/80 backdrop-blur-md border border-slate-800 rounded-xl shadow-xl;
+@layer components {
+  .card {
+    @apply bg-surface border border-line rounded-lg shadow-card;
+  }
+  .card-header {
+    @apply flex items-center justify-between gap-3 px-4 pt-4 pb-3;
+  }
+  .card-title {
+    @apply text-[15px] font-semibold text-ink;
+  }
+
+  .btn {
+    @apply inline-flex items-center justify-center gap-2 h-9 px-3.5 rounded-md text-sm font-medium
+      whitespace-nowrap transition-colors disabled:opacity-50 disabled:cursor-not-allowed;
+  }
+  .btn-sm {
+    @apply h-8 px-2.5 text-[13px];
+  }
+  .btn-primary {
+    @apply bg-accent text-white hover:bg-accent-hover;
+  }
+  .btn-secondary {
+    @apply bg-surface border border-line text-ink hover:bg-raised;
+  }
+  .btn-ghost {
+    @apply text-muted hover:text-ink hover:bg-raised;
+  }
+  .btn-danger {
+    @apply bg-bad text-white hover:bg-red-700;
+  }
+  .btn-icon {
+    @apply h-9 w-9 px-0;
+  }
+
+  .input {
+    @apply h-9 w-full rounded-md bg-surface border border-line px-3 text-sm text-ink
+      placeholder:text-muted/70 focus:border-accent focus:ring-2 focus:ring-accent/20 focus:outline-none
+      disabled:bg-raised disabled:text-muted;
+  }
+  textarea.input {
+    @apply h-auto py-2;
+  }
+  .input-invalid {
+    @apply border-bad focus:border-bad focus:ring-bad/20;
+  }
+  .label {
+    @apply block text-sm font-medium text-ink mb-1.5;
+  }
+  .help {
+    @apply text-xs text-muted mt-1.5;
+  }
+  .error-text {
+    @apply text-xs text-bad mt-1.5;
+  }
+
+  .table {
+    @apply w-full text-left text-sm;
+  }
+  .table th {
+    @apply px-3 py-2.5 text-[13px] font-medium text-muted bg-raised border-b border-r border-line whitespace-nowrap;
+  }
+  .table th:last-child {
+    @apply border-r-0;
+  }
+  .table td {
+    @apply px-3 py-3 border-b border-line align-middle;
+  }
+  .table tbody tr:last-child td {
+    @apply border-b-0;
+  }
+  .table-row-click {
+    @apply cursor-pointer hover:bg-raised;
+  }
+  .link {
+    @apply text-accent font-medium hover:underline;
+  }
+  .mono {
+    @apply font-mono text-[13px];
+  }
 }

@@ -38,11 +38,24 @@ DEFAULT_CONFIG_DICT: Dict[str, Any] = {
         "queue_maxsize": 10000,
         "backend": "scapy",
         "watchdog_idle_seconds": 30,
+        "exclude_api_traffic": True,
     },
     "feature_extraction": {
-        "flow_timeout": 15,
+        "flow_timeout": 60,
+        "closed_flow_linger": 10,
         "max_packets_per_flow": 1000,
         "max_active_flows": 50000,
+    },
+    "behavior": {
+        "enabled": True,
+        "window_seconds": 60,
+        "port_scan_distinct_ports": 20,
+        "syn_unanswered_threshold": 40,
+        "brute_force_attempts": 15,
+        "brute_force_ports": [21, 22, 23, 3389, 5900],
+        "new_flows_threshold": 400,
+        "target_flood_threshold": 300,
+        "max_tracked_sources": 20000,
     },
     "signature": {
         "enabled": True,
@@ -57,9 +70,11 @@ DEFAULT_CONFIG_DICT: Dict[str, Any] = {
         "anomaly_threshold": 0.7,
         "classifier_threshold": 0.6,
         "model_dir": "/var/lib/sagedral-ml/models",
+        "base_dataset_path": "",
         "retrain_on_startup": False,
         "batch_size": 32,
         "batch_timeout_ms": 50,
+        "min_packets": 3,
         "drift_enabled": True,
         "drift_window_size": 100,
         "drift_psi_threshold": 0.25,
@@ -76,6 +91,7 @@ DEFAULT_CONFIG_DICT: Dict[str, Any] = {
         "weight_signature": 0.4,
         "weight_ml": 0.6,
         "dedup_window": 300,
+        "require_corroboration": True,
     },
     "ips": {
         "enabled": True,
@@ -83,6 +99,7 @@ DEFAULT_CONFIG_DICT: Dict[str, Any] = {
         "auto_unblock_after": 3600,
         "whitelist": ["127.0.0.1", "::1"],
         "whitelist_notes": {},
+        "protected_networks": [],
         "strike_escalation_enabled": True,
         "rate_limit_enabled": False,
         "rate_limit_connections": 100,
@@ -118,6 +135,8 @@ DEFAULT_CONFIG_DICT: Dict[str, Any] = {
         "default_admin_email": "admin@sagedral.local",
         "admin_secret_file": "/var/lib/sagedral-ml/.sagedral-admin-secret",
         "jwt_secret_file": "/var/lib/sagedral-ml/.sagedral-jwt-secret",
+        "lockout_threshold": 5,
+        "lockout_minutes": 15,
     },
     "geolocation": {
         "enabled": False,
@@ -185,11 +204,24 @@ promiscuous = true
 queue_maxsize = 10000
 backend = "scapy"                       # scapy | libpcap | af_packet
 watchdog_idle_seconds = 30
+exclude_api_traffic = true              # Do not analyse traffic to/from this host's own dashboard/API port
 
 [feature_extraction]
 flow_timeout = 60                       # Seconds before flow is considered completed
+closed_flow_linger = 10                 # Seconds trailing packets of a closed TCP flow are absorbed
 max_packets_per_flow = 1000            # Max packets per flow
 max_active_flows = 50000               # Safety cap against high-cardinality flow exhaustion
+
+[behavior]
+enabled = true                          # Per-source behavioural detection (scan, brute force, floods)
+window_seconds = 60
+port_scan_distinct_ports = 20           # Distinct unanswered destination ports per window => port scan
+syn_unanswered_threshold = 40           # Unanswered TCP SYN flows per window => SYN flood from one source
+brute_force_attempts = 15               # New flows to the same auth port per window => brute force
+brute_force_ports = [21, 22, 23, 3389, 5900]
+new_flows_threshold = 400               # New flows per window from one source => flood
+target_flood_threshold = 300            # Unanswered SYN flows per window towards one destination
+max_tracked_sources = 20000
 
 [signature]
 enabled = true
@@ -204,9 +236,11 @@ enabled = true
 anomaly_threshold = 0.7                 # Score >= threshold indicates anomaly (0.0 - 1.0)
 classifier_threshold = 0.6             # Minimum confidence for multiclass classifier
 model_dir = "/var/lib/sagedral-ml/models"
+base_dataset_path = ""                  # CICIDS2017 dir and/or baseline CSV used as the base for feedback retraining
 retrain_on_startup = false
 batch_size = 32
 batch_timeout_ms = 50
+min_packets = 3                         # Flows with fewer packets are not scored by the ML model
 drift_enabled = true
 drift_window_size = 100
 drift_psi_threshold = 0.25
@@ -222,7 +256,8 @@ alert_threshold = 0.5                   # Score >= threshold generates alert
 block_threshold = 0.7                   # Score >= threshold triggers IPS block
 weight_signature = 0.4
 weight_ml = 0.6
-dedup_window = 300                      # Seconds to suppress duplicate alerts per IP
+dedup_window = 300                      # Seconds to suppress duplicate alerts per (IP, attack type)
+require_corroboration = true            # HIGH per-flow signatures alone only alert; blocking needs ML or behavioural evidence
 
 [ips]
 enabled = true
@@ -233,6 +268,7 @@ whitelist = [
     "::1",
 ]
 whitelist_notes = {}
+protected_networks = []                 # Never blocked (gateway, management, servers), e.g. ["192.168.88.1", "192.168.88.20", "10.10.10.0/24"]
 strike_escalation_enabled = true
 rate_limit_enabled = false
 rate_limit_connections = 100
@@ -268,6 +304,8 @@ default_admin_password = ""           # "" = generate random first-admin passwor
 default_admin_email = "admin@sagedral.local"
 admin_secret_file = "/var/lib/sagedral-ml/.sagedral-admin-secret"
 jwt_secret_file = "/var/lib/sagedral-ml/.sagedral-jwt-secret"
+lockout_threshold = 5                 # Failed logins per username before a temporary lock
+lockout_minutes = 15
 
 [geolocation]
 enabled = false
@@ -329,8 +367,18 @@ class Config:
         "capture.backend",
         "capture.watchdog_idle_seconds",
         "feature_extraction.flow_timeout",
+        "feature_extraction.closed_flow_linger",
         "feature_extraction.max_packets_per_flow",
         "feature_extraction.max_active_flows",
+        "behavior.enabled",
+        "behavior.window_seconds",
+        "behavior.port_scan_distinct_ports",
+        "behavior.syn_unanswered_threshold",
+        "behavior.brute_force_attempts",
+        "behavior.brute_force_ports",
+        "behavior.new_flows_threshold",
+        "behavior.target_flood_threshold",
+        "behavior.max_tracked_sources",
         "signature.enabled",
         "signature.custom_rules_file",
         "signature.custom_rules_dir",
@@ -338,11 +386,8 @@ class Config:
         "signature.params",
         "signature.whitelist_overrides",
         "ml.enabled",
-        "ml.anomaly_threshold",
-        "ml.classifier_threshold",
         "ml.model_dir",
         "ml.retrain_on_startup",
-        "ml.batch_size",
         "ml.batch_timeout_ms",
         "ml.drift_enabled",
         "ml.drift_window_size",
@@ -353,15 +398,12 @@ class Config:
         "ml.adaptive_min_accuracy",
         "ml.adaptive_min_f1",
         "ml.adaptive_min_classifier_accuracy",
-        "decision.weight_signature",
-        "decision.weight_ml",
         "ips.enabled",
         "ips.preferred_backend",
         "ips.auto_unblock_after",
         "ips.whitelist",
         "ips.whitelist_notes",
         "ips.strike_escalation_enabled",
-        "ips.rate_limit_enabled",
         "ips.rate_limit_connections",
         "ips.rate_limit_window_seconds",
         "ips.rate_limit_block_seconds",
@@ -546,6 +588,26 @@ class Config:
                         "%s.%s entries must use http:// or https://"
                         % (section, key)
                     )
+
+        protected = self.get("ips", "protected_networks", []) or []
+        if not isinstance(protected, list):
+            errors.append("ips.protected_networks must be a list")
+        else:
+            import ipaddress
+
+            for entry in protected:
+                try:
+                    ipaddress.ip_network(str(entry).strip(), strict=False)
+                except ValueError:
+                    errors.append(
+                        "ips.protected_networks contains invalid entry: %s" % entry
+                    )
+
+        try:
+            if int(self.get("ml", "min_packets", 3)) < 0:
+                errors.append("ml.min_packets must be zero or greater")
+        except (TypeError, ValueError):
+            errors.append("ml.min_packets must be an integer")
 
         for section, key in (
             ("capture", "queue_maxsize"),

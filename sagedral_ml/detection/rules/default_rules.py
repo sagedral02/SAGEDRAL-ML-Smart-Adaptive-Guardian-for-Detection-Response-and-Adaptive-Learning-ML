@@ -10,6 +10,7 @@ SIGNATURE_RULES: List[Dict[str, Any]] = [
         "name": "SYN Flood",
         "description": "High volume of SYN packets without ACK responses in short duration",
         "severity": "HIGH",
+        # Per-flow view only. Distributed floods are caught by BEH-002/BEH-005.
         "params": {"min_syn_count": 100, "max_ack_count": 10, "max_duration": 5.0},
         "condition": lambda flow, params: (
             flow.get("syn_flag_count", 0) > params["min_syn_count"] and
@@ -21,8 +22,8 @@ SIGNATURE_RULES: List[Dict[str, Any]] = [
     {
         "rule_id": "SIG-002",
         "name": "Port Scan (SYN)",
-        "description": "SYN packets sent with minimal data exchange",
-        "severity": "MEDIUM",
+        "description": "SYN packets sent with minimal data exchange (weak alone; BEH-001 correlates scans across flows)",
+        "severity": "LOW",
         "params": {"max_fwd_packets": 3, "min_syn_count": 1},
         "condition": lambda flow, params: (
             flow.get("total_fwd_packets", 0) < params["max_fwd_packets"] and
@@ -59,8 +60,8 @@ SIGNATURE_RULES: List[Dict[str, Any]] = [
     {
         "rule_id": "SIG-005",
         "name": "Brute Force SSH",
-        "description": "Repeated connection attempts to SSH port 22 in short duration",
-        "severity": "HIGH",
+        "description": "Busy SSH flow in short duration (a legitimate session can look like this; BEH-003 correlates attempts across flows)",
+        "severity": "MEDIUM",
         "params": {"dst_port": 22, "min_fwd_packets": 50, "max_duration": 30.0},
         "condition": lambda flow, params: (
             flow.get("dst_port", 0) == params["dst_port"] and
@@ -72,8 +73,8 @@ SIGNATURE_RULES: List[Dict[str, Any]] = [
     {
         "rule_id": "SIG-006",
         "name": "Brute Force RDP",
-        "description": "Repeated connection attempts to RDP port 3389",
-        "severity": "HIGH",
+        "description": "Busy RDP flow in short duration (a legitimate session can look like this; BEH-003 correlates attempts across flows)",
+        "severity": "MEDIUM",
         "params": {"dst_port": 3389, "min_fwd_packets": 30, "max_duration": 60.0},
         "condition": lambda flow, params: (
             flow.get("dst_port", 0) == params["dst_port"] and

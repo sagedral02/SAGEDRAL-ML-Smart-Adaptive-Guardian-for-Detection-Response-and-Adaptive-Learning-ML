@@ -1,7 +1,9 @@
 import React from 'react';
-import { BrowserRouter, Routes, Route } from 'react-router-dom';
+import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { Toaster } from 'react-hot-toast';
-import { Layout } from './components/Layout';
+import { AuthProvider } from './auth/AuthContext';
+import { RealtimeProvider } from './realtime/RealtimeContext';
+import { AppShell } from './components/AppShell';
 import { ProtectedRoute, RoleRoute } from './components/ProtectedRoute';
 import { Login } from './pages/Login';
 import { Overview } from './pages/Overview';
@@ -12,43 +14,54 @@ import { Settings } from './pages/Settings';
 import { ModelInfo } from './pages/ModelInfo';
 import { Audit } from './pages/Audit';
 import { Users } from './pages/Users';
+import { Profile } from './pages/Profile';
+
+const toastOptions = {
+  style: {
+    background: '#ffffff',
+    color: '#1f1d2b',
+    border: '1px solid #e3e3ea',
+    boxShadow: '0 8px 24px rgba(20,16,40,0.12)',
+    fontSize: '14px',
+    maxWidth: '420px',
+  },
+  duration: 4500,
+};
+
+const admin = (element) => <RoleRoute roles={['admin']}>{element}</RoleRoute>;
 
 export default function App() {
   return (
     <BrowserRouter>
-      <Toaster 
-        position="top-right"
-        toastOptions={{
-          style: {
-            background: '#0f172a',
-            color: '#f8fafc',
-            border: '1px solid #334155',
-            fontSize: '12px',
-          },
-        }}
-      />
-      <Routes>
-        <Route path="/login" element={<Login />} />
-        <Route
-          path="*"
-          element={
-            <ProtectedRoute>
-              <Layout>
-                <Routes>
-                  <Route path="/" element={<Overview />} />
-                  <Route path="/alerts" element={<Alerts />} />
-                  <Route path="/blocked-ips" element={<BlockedIPs />} />
-                  <Route path="/traffic" element={<Traffic />} />
-                  <Route path="/settings" element={<RoleRoute roles={['admin']}><Settings /></RoleRoute>} />
-                  <Route path="/model" element={<ModelInfo />} />
-                  <Route path="/audit" element={<RoleRoute roles={['admin']}><Audit /></RoleRoute>} />
-                  <Route path="/users" element={<RoleRoute roles={['admin']}><Users /></RoleRoute>} />
-                </Routes>
-              </Layout>
-            </ProtectedRoute>
-          }
-        />
-      </Routes>
+      <AuthProvider>
+        <RealtimeProvider>
+          <Toaster position="bottom-right" toastOptions={toastOptions} />
+          <Routes>
+            <Route path="/login" element={<Login />} />
+            <Route
+              path="*"
+              element={
+                <ProtectedRoute>
+                  <AppShell>
+                    <Routes>
+                      <Route path="/" element={<Overview />} />
+                      <Route path="/alerts" element={<Alerts />} />
+                      <Route path="/traffic" element={<Traffic />} />
+                      <Route path="/model" element={<ModelInfo />} />
+                      <Route path="/blocked-ips" element={<BlockedIPs />} />
+                      <Route path="/profile" element={<Profile />} />
+                      <Route path="/settings" element={admin(<Settings />)} />
+                      <Route path="/users" element={admin(<Users />)} />
+                      <Route path="/audit" element={admin(<Audit />)} />
+                      <Route path="*" element={<Navigate to="/" replace />} />
+                    </Routes>
+                  </AppShell>
+                </ProtectedRoute>
+              }
+            />
+          </Routes>
+        </RealtimeProvider>
+      </AuthProvider>
     </BrowserRouter>
   );
 }

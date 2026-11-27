@@ -4,6 +4,7 @@ SQLAlchemy ORM models for SAGEDRAL-ML database schema.
 
 import time
 import json
+from typing import Optional
 from sqlalchemy import (
     Column,
     Integer,
@@ -129,10 +130,21 @@ class UserModel(Base):
     is_active = Column(Integer, default=1, index=True)  # 1=active, 0=disabled
     created_at = Column(Float, default=time.time)
     last_login = Column(Float, nullable=True)
+    # Incremented on password change, reset, role change or deactivation; JWTs
+    # carry it as "tv" so older tokens stop working immediately.
+    token_version = Column(Integer, nullable=False, default=0)
+    failed_login_count = Column(Integer, nullable=False, default=0)
+    locked_until = Column(Float, nullable=True)
+    password_changed_at = Column(Float, nullable=True)
+    must_change_password = Column(Integer, nullable=False, default=0)
 
     __table_args__ = (
         Index("idx_users_role_active", "role", "is_active"),
     )
+
+    def is_locked(self, now: Optional[float] = None) -> bool:
+        current = time.time() if now is None else now
+        return bool(self.locked_until and self.locked_until > current)
 
     def to_dict(self):
         return {
@@ -144,6 +156,10 @@ class UserModel(Base):
             "is_active": bool(self.is_active),
             "created_at": self.created_at,
             "last_login": self.last_login,
+            "locked": self.is_locked(),
+            "locked_until": self.locked_until if self.is_locked() else None,
+            "password_changed_at": self.password_changed_at,
+            "must_change_password": bool(self.must_change_password or 0),
         }
 
 

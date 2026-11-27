@@ -78,6 +78,31 @@ def init_engine():
     return _engine
 
 
+def create_session_factory():
+    """Return ``(engine, sessionmaker)`` owned by the calling event loop.
+
+    Async drivers bind connections to the loop that opened them, so the
+    detection worker's persistent loop uses its own engine instead of sharing
+    the API server's pool.
+    """
+    db_url = get_db_url()
+    is_sqlite = db_url.startswith("sqlite+")
+    engine_kwargs = {"echo": False, "pool_pre_ping": True}
+    if is_sqlite:
+        engine_kwargs["connect_args"] = {"timeout": 30}
+    engine = create_async_engine(db_url, **engine_kwargs)
+    if is_sqlite:
+        event.listen(engine.sync_engine, "connect", _set_sqlite_pragmas)
+    return engine, sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+
+
+async def create_schema(engine) -> None:
+    """Create tables and additive SQLite columns on the given engine."""
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+        await conn.run_sync(_run_lightweight_sqlite_migrations)
+
+
 async def init_db():
     """Create tables and apply safe additive migrations.
 
@@ -137,6 +162,15 @@ def run_alembic_migrations() -> bool:
         return False
 
 
+USER_SECURITY_COLUMNS = {
+    "token_version": "ALTER TABLE users ADD COLUMN token_version INTEGER NOT NULL DEFAULT 0",
+    "failed_login_count": "ALTER TABLE users ADD COLUMN failed_login_count INTEGER NOT NULL DEFAULT 0",
+    "locked_until": "ALTER TABLE users ADD COLUMN locked_until FLOAT",
+    "password_changed_at": "ALTER TABLE users ADD COLUMN password_changed_at FLOAT",
+    "must_change_password": "ALTER TABLE users ADD COLUMN must_change_password INTEGER NOT NULL DEFAULT 0",
+}
+
+
 def _run_lightweight_sqlite_migrations(sync_conn) -> None:
     """Apply minimal additive SQLite migrations for deployments without Alembic.
 
@@ -190,6 +224,15 @@ def _run_lightweight_sqlite_migrations(sync_conn) -> None:
     }
     for column, sql in feedback_columns.items():
         if column not in feedback_existing:
+            sync_conn.exec_driver_sql(sql)
+
+    try:
+        rows = sync_conn.exec_driver_sql("PRAGMA table_info(users)").fetchall()
+        user_existing = {row[1] for row in rows}
+    except Exception:
+        return
+    for column, sql in USER_SECURITY_COLUMNS.items():
+        if user_existing and column not in user_existing:
             sync_conn.exec_driver_sql(sql)
 
 

@@ -27,34 +27,155 @@ import pandas as pd
 from sagedral_ml.detection.ml_engine import ATTACK_CLASSES, FEATURE_NAMES
 
 
+def _flows(n, rng, *, duration, fwd, bwd, fwd_len, bwd_len, protocol, ports,
+           syn=None, fin=None, rst=None, psh=None, ack=None, len_jitter=0.3):
+    """Build one family of benign flows with runtime-consistent semantics.
+
+    Lengths are transport payload sizes and header lengths transport-only
+    (TCP 20 bytes, UDP/ICMP 8 bytes), matching FlowRecord/CICFlowMeter.
+    """
+    duration = np.asarray(duration, dtype=np.float64)
+    fwd = np.asarray(fwd).astype(np.int64)
+    bwd = np.asarray(bwd).astype(np.int64)
+    fwd_len = np.asarray(fwd_len, dtype=np.float64)
+    bwd_len = np.where(bwd > 0, np.asarray(bwd_len, dtype=np.float64), 0.0)
+    zeros = np.zeros(n, dtype=np.int64)
+    total = fwd + bwd
+    single = total <= 1
+    duration = np.where(single, 0.0, duration)
+    rate_den = np.where(duration > 0, duration, 1.0)
+    fwd_bytes = fwd * fwd_len
+    bwd_bytes = bwd * bwd_len
+    header = np.where(np.asarray(protocol) == 6, 20, 8)
+    return {
+        "duration": duration,
+        "fwd_pkts": fwd, "bwd_pkts": bwd,
+        "fwd_len_mean": fwd_len, "fwd_len_std": np.where(fwd > 1, fwd_len * len_jitter, 0.0),
+        "bwd_len_mean": bwd_len, "bwd_len_std": np.where(bwd > 1, bwd_len * len_jitter, 0.0),
+        "fwd_bytes": fwd_bytes, "bwd_bytes": bwd_bytes,
+        "flow_bytes_per_sec": np.where(duration > 0, (fwd_bytes + bwd_bytes) / rate_den, 0.0),
+        "flow_packets_per_sec": np.where(duration > 0, total / rate_den, 0.0),
+        "fwd_iat_mean": np.where(fwd > 1, duration / np.maximum(fwd - 1, 1), 0.0),
+        "bwd_iat_mean": np.where(bwd > 1, duration / np.maximum(bwd - 1, 1), 0.0),
+        "psh": zeros if psh is None else np.asarray(psh),
+        "urg": zeros,
+        "syn": zeros if syn is None else np.asarray(syn),
+        "fin": zeros if fin is None else np.asarray(fin),
+        "rst": zeros if rst is None else np.asarray(rst),
+        "ack": zeros if ack is None else np.asarray(ack),
+        "protocol": np.broadcast_to(np.asarray(protocol), (n,)).astype(np.int64),
+        "dst_port": rng.choice(ports, size=n) if len(ports) > 1 else np.full(n, ports[0]),
+        "fwd_hdr": fwd * header, "bwd_hdr": bwd * header,
+    }
+
+
+def _tcp_session(n, rng, ports, pkts_lo, pkts_hi, dur_lo, dur_hi, fwd_len, bwd_len):
+    fwd = rng.integers(pkts_lo, pkts_hi, n)
+    bwd = rng.integers(pkts_lo, pkts_hi, n)
+    return _flows(
+        n, rng, duration=rng.uniform(dur_lo, dur_hi, n), fwd=fwd, bwd=bwd,
+        fwd_len=rng.uniform(*fwd_len, n), bwd_len=rng.uniform(*bwd_len, n),
+        protocol=6, ports=ports, syn=np.full(n, 2), fin=rng.choice([1, 2], n),
+        rst=rng.choice([0, 1], n, p=[0.95, 0.05]), psh=np.maximum((fwd + bwd) // 3, 1),
+        ack=np.maximum(fwd + bwd - 1, 0),
+    )
+
+
+def _normal_vectors(n: int, rng: np.random.Generator) -> Dict[str, np.ndarray]:
+    """Benign traffic mixture, including the small flows real networks emit."""
+    shares = (
+        ("web", 0.28), ("tls_short", 0.10), ("dns", 0.15), ("ntp", 0.04),
+        ("dhcp", 0.03), ("icmp", 0.06), ("discovery", 0.08), ("residue", 0.09),
+        ("keepalive", 0.07), ("dashboard", 0.10),
+    )
+    counts = [max(1, int(round(n * share))) for _name, share in shares]
+    counts[0] += n - sum(counts)
+    parts = []
+    for (name, _share), count in zip(shares, counts):
+        if count <= 0:
+            continue
+        if name == "web":
+            parts.append(_tcp_session(count, rng, [80, 443, 8080], 4, 60, 0.1, 15.0, (0, 600), (100, 1400)))
+        elif name == "tls_short":
+            parts.append(_tcp_session(count, rng, [443, 8443], 6, 20, 0.05, 2.0, (0, 500), (200, 1400)))
+        elif name == "dashboard":
+            parts.append(_tcp_session(count, rng, [8000], 4, 14, 0.02, 1.5, (0, 400), (100, 1400)))
+        elif name == "dns":
+            answered = rng.random(count) < 0.85
+            parts.append(_flows(count, rng, duration=rng.uniform(0.001, 0.3, count), fwd=np.ones(count),
+                                bwd=answered.astype(int), fwd_len=rng.uniform(20, 60, count),
+                                bwd_len=rng.uniform(40, 500, count), protocol=17, ports=[53]))
+        elif name == "ntp":
+            parts.append(_flows(count, rng, duration=rng.uniform(0.005, 0.3, count), fwd=np.ones(count),
+                                bwd=np.ones(count), fwd_len=np.full(count, 48.0), bwd_len=np.full(count, 48.0),
+                                protocol=17, ports=[123]))
+        elif name == "dhcp":
+            parts.append(_flows(count, rng, duration=rng.uniform(0.01, 2.0, count), fwd=rng.integers(1, 3, count),
+                                bwd=rng.integers(0, 3, count), fwd_len=rng.uniform(280, 320, count),
+                                bwd_len=rng.uniform(280, 320, count), protocol=17, ports=[67, 68]))
+        elif name == "icmp":
+            pings = rng.integers(1, 5, count)
+            parts.append(_flows(count, rng, duration=pings * rng.uniform(0.9, 1.1, count), fwd=pings, bwd=pings,
+                                fwd_len=rng.choice([32.0, 48.0, 56.0], count), bwd_len=rng.choice([32.0, 48.0, 56.0], count),
+                                protocol=1, ports=[0], len_jitter=0.0))
+        elif name == "discovery":
+            parts.append(_flows(count, rng, duration=rng.uniform(0.5, 3.0, count), fwd=rng.integers(1, 4, count),
+                                bwd=np.zeros(count, dtype=int), fwd_len=rng.uniform(50, 400, count),
+                                bwd_len=np.zeros(count), protocol=17, ports=[5353, 1900, 137, 5355]))
+        elif name == "residue":
+            fwd = rng.integers(1, 3, count)
+            bwd = rng.integers(0, 2, count)
+            parts.append(_flows(count, rng, duration=rng.uniform(0.0005, 0.5, count), fwd=fwd, bwd=bwd,
+                                fwd_len=np.zeros(count), bwd_len=np.zeros(count), protocol=6,
+                                ports=[443, 80, 8000, 22], fin=rng.choice([0, 1], count),
+                                rst=rng.choice([0, 1], count, p=[0.8, 0.2]), ack=fwd + bwd))
+        elif name == "keepalive":
+            fwd = rng.integers(2, 7, count)
+            bwd = rng.integers(2, 7, count)
+            parts.append(_flows(count, rng, duration=rng.uniform(30.0, 120.0, count), fwd=fwd, bwd=bwd,
+                                fwd_len=rng.uniform(0, 2, count), bwd_len=rng.uniform(0, 2, count), protocol=6,
+                                ports=[443, 22, 5222], ack=fwd + bwd))
+    merged = {key: np.concatenate([part[key] for part in parts]) for key in parts[0]}
+    order = rng.permutation(len(merged["duration"]))[:n]
+    return {key: value[order] for key, value in merged.items()}
+
+
 def _generate_class_vectors(cls_name: str, n: int, rng: np.random.Generator) -> Dict[str, np.ndarray]:
     """Generate realistic feature vectors for a specific attack class."""
     if cls_name == "NORMAL":
-        duration = rng.uniform(0.1, 15.0, n)
-        fwd_pkts = rng.integers(4, 50, n)
-        bwd_pkts = rng.integers(4, 60, n)
-        fwd_len_mean = rng.uniform(80.0, 600.0, n)
-        fwd_len_std = fwd_len_mean * rng.uniform(0.2, 0.6, n)
-        bwd_len_mean = rng.uniform(150.0, 1100.0, n)
-        bwd_len_std = bwd_len_mean * rng.uniform(0.3, 0.7, n)
-        fwd_bytes = fwd_pkts * fwd_len_mean
-        bwd_bytes = bwd_pkts * bwd_len_mean
-        flow_bytes_per_sec = (fwd_bytes + bwd_bytes) / duration
-        flow_packets_per_sec = (fwd_pkts + bwd_pkts) / duration
-        fwd_iat_mean = duration / np.maximum(fwd_pkts, 1)
-        fwd_iat_std = fwd_iat_mean * rng.uniform(0.3, 0.8, n)
-        bwd_iat_mean = duration / np.maximum(bwd_pkts, 1)
-        bwd_iat_std = bwd_iat_mean * rng.uniform(0.3, 0.8, n)
-        psh_flag = rng.integers(1, np.maximum(fwd_pkts // 2, 2), n)
-        urg_flag = np.zeros(n, dtype=int)
-        syn_flag = rng.choice([1, 2], size=n, p=[0.9, 0.1])
-        fin_flag = rng.choice([1, 2], size=n, p=[0.85, 0.15])
-        rst_flag = rng.choice([0, 1], size=n, p=[0.95, 0.05])
-        ack_flag = np.maximum(fwd_pkts + bwd_pkts - syn_flag, 0)
-        protocol = rng.choice([6, 17], size=n, p=[0.85, 0.15])
-        dst_port = rng.choice([80, 443, 53, 22, 8080, 123, 8443], size=n, p=[0.3, 0.45, 0.1, 0.05, 0.04, 0.03, 0.03])
+        v = _normal_vectors(n, rng)
+        return {
+            "duration": v["duration"].astype(np.float32),
+            "total_fwd_packets": v["fwd_pkts"].astype(np.float32),
+            "total_bwd_packets": v["bwd_pkts"].astype(np.float32),
+            "total_fwd_bytes": v["fwd_bytes"].astype(np.float32),
+            "total_bwd_bytes": v["bwd_bytes"].astype(np.float32),
+            "fwd_packet_len_mean": v["fwd_len_mean"].astype(np.float32),
+            "fwd_packet_len_std": v["fwd_len_std"].astype(np.float32),
+            "bwd_packet_len_mean": v["bwd_len_mean"].astype(np.float32),
+            "bwd_packet_len_std": v["bwd_len_std"].astype(np.float32),
+            "flow_bytes_per_sec": v["flow_bytes_per_sec"].astype(np.float32),
+            "flow_packets_per_sec": v["flow_packets_per_sec"].astype(np.float32),
+            "fwd_iat_mean": v["fwd_iat_mean"].astype(np.float32),
+            "fwd_iat_std": (v["fwd_iat_mean"] * 0.5).astype(np.float32),
+            "bwd_iat_mean": v["bwd_iat_mean"].astype(np.float32),
+            "bwd_iat_std": (v["bwd_iat_mean"] * 0.5).astype(np.float32),
+            "psh_flag_count": v["psh"].astype(np.float32),
+            "urg_flag_count": v["urg"].astype(np.float32),
+            "syn_flag_count": v["syn"].astype(np.float32),
+            "fin_flag_count": v["fin"].astype(np.float32),
+            "rst_flag_count": v["rst"].astype(np.float32),
+            "ack_flag_count": v["ack"].astype(np.float32),
+            "avg_fwd_segment_size": v["fwd_len_mean"].astype(np.float32),
+            "avg_bwd_segment_size": v["bwd_len_mean"].astype(np.float32),
+            "fwd_header_len": v["fwd_hdr"].astype(np.float32),
+            "bwd_header_len": v["bwd_hdr"].astype(np.float32),
+            "down_up_ratio": (v["bwd_pkts"] / np.maximum(v["fwd_pkts"], 1)).astype(np.float32),
+            "protocol": v["protocol"].astype(np.float32),
+            "dst_port": v["dst_port"].astype(np.float32),
+        }
 
-    elif cls_name == "DDoS":
+    if cls_name == "DDoS":
         duration = rng.uniform(0.01, 2.0, n)
         fwd_pkts = rng.integers(200, 2000, n)
         bwd_pkts = rng.integers(0, 3, n)
@@ -257,10 +378,19 @@ def _generate_class_vectors(cls_name: str, n: int, rng: np.random.Generator) -> 
     else:
         raise ValueError(f"Unknown attack class: {cls_name}")
 
+    # Runtime semantics: a one-packet flow has zero duration and zero rates.
+    single = (fwd_pkts + bwd_pkts) <= 1
+    duration = np.where(single, 0.0, duration)
+    flow_bytes_per_sec = np.where(single, 0.0, flow_bytes_per_sec)
+    flow_packets_per_sec = np.where(single, 0.0, flow_packets_per_sec)
+    fwd_iat_mean = np.where(fwd_pkts > 1, fwd_iat_mean, 0.0)
+    fwd_iat_std = np.where(fwd_pkts > 1, fwd_iat_std, 0.0)
+
     avg_fwd_seg = fwd_len_mean
     avg_bwd_seg = bwd_len_mean
-    fwd_hdr_len = fwd_pkts * 20
-    bwd_hdr_len = bwd_pkts * 20
+    header = np.where(np.asarray(protocol) == 6, 20, 8)
+    fwd_hdr_len = fwd_pkts * header
+    bwd_hdr_len = bwd_pkts * header
     down_up = bwd_pkts / np.maximum(fwd_pkts, 1)
 
     return {

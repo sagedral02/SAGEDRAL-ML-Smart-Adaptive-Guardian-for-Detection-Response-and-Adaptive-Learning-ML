@@ -25,7 +25,7 @@ from sagedral_ml.config import get_config
 from sagedral_ml.database.connection import init_db
 from sagedral_ml.database import crud
 from sagedral_ml.api.websocket import ws_manager
-from sagedral_ml.api.routers import alerts, blocked_ips, traffic, config as config_router, model as model_router, rules, auth as auth_router, enterprise
+from sagedral_ml.api.routers import alerts, blocked_ips, traffic, config as config_router, model as model_router, rules, auth as auth_router, enterprise, stats as stats_router
 from sagedral_ml.auth.security import (
     seed_default_admin,
     decode_access_token,
@@ -60,6 +60,29 @@ except ImportError:
     logger.info("Fallback default logging enabled. Install python-json-logger for structured JSON logs.")
 
 START_TIME = time.time()
+
+
+class SPAStaticFiles(StaticFiles):
+    """Serve index.html for client-side routes such as /alerts or /users."""
+
+    async def get_response(self, path, scope):
+        from starlette.exceptions import HTTPException as StarletteHTTPException
+
+        try:
+            response = await super().get_response(path, scope)
+        except StarletteHTTPException as exc:
+            if exc.status_code != 404:
+                raise
+            response = None
+        if response is not None and response.status_code != 404:
+            return response
+        normalized = str(path).replace("\\", "/").lstrip("/")
+        first = normalized.split("/", 1)[0]
+        if first in ("api", "ws", "assets", "docs", "openapi.json") or "." in normalized.rsplit("/", 1)[-1]:
+            if response is not None:
+                return response
+            raise StarletteHTTPException(status_code=404)
+        return await super().get_response("index.html", scope)
 
 if RATE_LIMITING_AVAILABLE:
     from slowapi import _rate_limit_exceeded_handler
@@ -400,6 +423,7 @@ def create_app() -> FastAPI:
     app.include_router(model_router.router)
     app.include_router(rules.router)
     app.include_router(enterprise.router)
+    app.include_router(stats_router.router)
 
     @app.get("/api/v1/status", tags=["System Status"])
     async def get_status():
@@ -455,6 +479,13 @@ def create_app() -> FastAPI:
             "ml_model_version": (
                 engine.version if engine is not None else "unattached"
             ),
+            "ml_model_source": (
+                getattr(engine, "model_source", "unknown") if engine is not None else "unattached"
+            ),
+            "ml_model_synthetic": (
+                bool(getattr(engine, "is_synthetic", True)) if engine is not None else True
+            ),
+            "capture_backend": capture_stats.get("backend"),
         }
 
     @app.get("/api/v1/capture/stats", tags=["Capture"])
@@ -578,6 +609,8 @@ def create_app() -> FastAPI:
                 websocket_user = result.scalar_one_or_none()
             if websocket_user is None or not bool(websocket_user.is_active):
                 raise ValueError("inactive websocket user")
+            if int(getattr(websocket_user, "token_version", 0) or 0) != int(claims.get("tv", 0) or 0):
+                raise ValueError("revoked websocket token")
         except Exception:
             await websocket.close(code=1008)
             return
@@ -627,7 +660,7 @@ def create_app() -> FastAPI:
 
     static_dir = os.path.join(os.path.dirname(__file__), "..", "static")
     if os.path.exists(static_dir):
-        app.mount("/", StaticFiles(directory=static_dir, html=True), name="static")
+        app.mount("/", SPAStaticFiles(directory=static_dir, html=True), name="static")
 
     return app
 

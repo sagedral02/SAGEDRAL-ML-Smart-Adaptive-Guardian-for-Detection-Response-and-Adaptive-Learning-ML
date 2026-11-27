@@ -312,12 +312,49 @@ def _normalise_claims_for_json(claims: Dict[str, Any]) -> Dict[str, Any]:
     return normalized
 
 
+PASSWORD_MIN_LENGTH = 12
+
+
+def password_policy_errors(password: str, username: str = "") -> List[str]:
+    """Return policy violations (empty list means the password is acceptable)."""
+    errors = []
+    value = password or ""
+    if len(value) < PASSWORD_MIN_LENGTH:
+        errors.append("Password must be at least %d characters." % PASSWORD_MIN_LENGTH)
+    if len(value) > 128:
+        errors.append("Password must be at most 128 characters.")
+    if not any(ch.isalpha() for ch in value) or not any(ch.isdigit() for ch in value):
+        errors.append("Password must contain letters and digits.")
+    if username and username.lower() in value.lower():
+        errors.append("Password must not contain the username.")
+    return errors
+
+
+def get_lockout_settings() -> tuple:
+    """(failed attempts before lock, lock duration seconds)."""
+    config = get_config()
+    try:
+        threshold = max(1, int(config.get("auth", "lockout_threshold", 5) or 5))
+    except (TypeError, ValueError):
+        threshold = 5
+    try:
+        minutes = max(1, int(config.get("auth", "lockout_minutes", 15) or 15))
+    except (TypeError, ValueError):
+        minutes = 15
+    return threshold, minutes * 60
+
+
+def _utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
 def create_access_token(
     subject: Union[str, int],
     username: str,
     role: str,
     expires_delta: Optional[timedelta] = None,
     extra_claims: Optional[Dict[str, Any]] = None,
+    token_version: int = 0,
 ) -> str:
     to_encode: Dict[str, Any] = {}
     if extra_claims:
@@ -325,9 +362,9 @@ def create_access_token(
 
     if expires_delta is None:
         expire_minutes = get_access_token_expire_minutes()
-        expire = datetime.utcnow() + timedelta(minutes=expire_minutes)
+        expire = _utcnow() + timedelta(minutes=expire_minutes)
     else:
-        expire = datetime.utcnow() + expires_delta
+        expire = _utcnow() + expires_delta
 
     to_encode.update(
         {
@@ -335,8 +372,9 @@ def create_access_token(
             "username": username,
             "role": role,
             "exp": expire,
-            "iat": datetime.utcnow(),
+            "iat": _utcnow(),
             "type": "access",
+            "tv": int(token_version or 0),
         }
     )
 
@@ -385,7 +423,7 @@ async def get_current_user(
 ) -> Any:
     credentials_exception = HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
-        detail="Tidak dapat memverifikasi kredensial. Silakan login kembali.",
+        detail="Could not validate credentials. Please sign in again.",
         headers={"WWW-Authenticate": "Bearer"},
     )
 
@@ -403,6 +441,7 @@ async def get_current_user(
             raise credentials_exception
 
         token_data = TokenData(user_id=int(user_id_str), username=username, role=role)
+        token_version = int(payload.get("tv", 0) or 0)
     except JWTError:
         raise credentials_exception
     except (ValueError, TypeError):
@@ -417,10 +456,14 @@ async def get_current_user(
 
         if user is None:
             raise credentials_exception
+        if int(getattr(user, "token_version", 0) or 0) != token_version:
+            # Password changed/reset, role changed or account disabled since
+            # this token was issued.
+            raise credentials_exception
         if not bool(getattr(user, "is_active", 1)):
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail="Akun user sudah dinonaktifkan.",
+                detail="Account is disabled.",
             )
         return user
     except HTTPException:
@@ -438,7 +481,7 @@ def require_roles(*roles: str):
         if user_role not in allowed:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail=f"Akses ditolak. Dibutuhkan role salah satu: {', '.join(allowed)}. Role Anda: {user_role}",
+                detail=f"Access denied. Requires one of: {', '.join(allowed)}. Your role: {user_role}",
             )
         return user
 
@@ -452,7 +495,7 @@ def require_permission(permission: str):
         if permission not in ROLE_PERMISSIONS.get(role, set()):
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail="Akses ditolak untuk aksi '%s'." % permission,
+                detail="Access denied for action '%s'." % permission,
             )
         return user
 

@@ -37,6 +37,19 @@ def is_ignorable_address(ip_str: str) -> bool:
         return False
 
 
+_UNTRUSTED_MODEL_MARKERS = ("synthetic", "fallback", "rulebased", "production", "none", "error", "skipped")
+
+
+def _ml_model_trusted(ml_result: MLResult) -> bool:
+    """True for models trained on real data (CICIDS2017 and/or lab baseline).
+
+    ``-production`` is listed because releases before this change used that
+    suffix for the synthetic bootstrap model.
+    """
+    version = str(getattr(ml_result, "model_version", "") or "").lower()
+    return not any(marker in version for marker in _UNTRUSTED_MODEL_MARKERS)
+
+
 @dataclass
 class DecisionResult:
     is_threat: bool
@@ -59,17 +72,42 @@ class DecisionEngine:
         weight_signature: float = 0.4,
         weight_ml: float = 0.6,
         dedup_window: float = 300.0,
+        require_corroboration: bool = False,
+        protected_networks: Optional[List[str]] = None,
+        ignored_addresses: Optional[List[str]] = None,
     ):
         self.alert_threshold = alert_threshold
         self.block_threshold = block_threshold
         self.weight_signature = weight_signature
         self.weight_ml = weight_ml
         self.dedup_window = dedup_window
+        self.require_corroboration = require_corroboration
+        # Directed-broadcast addresses of local subnets (e.g. 192.168.88.255).
+        self.ignored_addresses: Set[str] = set(ignored_addresses or [])
+        self._protected: List[ipaddress._BaseNetwork] = []
+        self.set_protected_networks(protected_networks or [])
 
-        # Deduplication cache: {src_ip: last_alert_timestamp}
+        # Deduplication cache: {"ip|attack_type|action": last_event_timestamp}
         self._dedup_cache: Dict[str, float] = {}
         # Active blocked IP cache: {ip: True}
         self._blocked_ips_cache: Set[str] = set()
+
+    def set_protected_networks(self, entries: List[str]) -> None:
+        """Addresses that may raise alerts but are never blocked."""
+        parsed: List[ipaddress._BaseNetwork] = []
+        for entry in entries or []:
+            try:
+                parsed.append(ipaddress.ip_network(str(entry).strip(), strict=False))
+            except ValueError:
+                logger.warning("Ignoring invalid protected network: %r", entry)
+        self._protected = parsed
+
+    def is_protected(self, ip_str: str) -> bool:
+        try:
+            address = ipaddress.ip_address(ip_str.strip().strip("[]"))
+        except ValueError:
+            return False
+        return any(address in network for network in self._protected)
 
     def update_blocked_cache(self, blocked_ips: List[str]) -> None:
         """Update active blocked IP set cache."""
@@ -97,7 +135,12 @@ class DecisionEngine:
         dst_ip: Optional[str] = None,
     ) -> DecisionResult:
         # Ignore non-routable / broadcast / link-local / multicast addresses (eliminate false positives)
-        if is_ignorable_address(src_ip) or (dst_ip and is_ignorable_address(dst_ip)):
+        if (
+            is_ignorable_address(src_ip)
+            or (dst_ip and is_ignorable_address(dst_ip))
+            or src_ip in self.ignored_addresses
+            or (dst_ip and dst_ip in self.ignored_addresses)
+        ):
             return DecisionResult(
                 is_threat=False,
                 final_score=0.0,
@@ -108,10 +151,6 @@ class DecisionEngine:
             )
 
         current_time = now if now is not None else time.time()
-
-        # Deduplication check
-        last_alert_time = self._dedup_cache.get(src_ip, 0.0)
-        is_deduped = (current_time - last_alert_time) < self.dedup_window
 
         # Calculate combined weighted score
         final_score = (self.weight_signature * sig_result.signature_score) + (
@@ -151,9 +190,23 @@ class DecisionEngine:
             and not sig_result.matched
         )
 
-        if sig_result.max_severity in ("HIGH", "CRITICAL"):
+        ml_corroborates = bool(
+            ml_result.attack_class
+            and ml_result.attack_class != "NORMAL"
+            and ml_result.anomaly_score >= self.alert_threshold
+        )
+        corroborated = bool(getattr(sig_result, "behavioral", False)) or ml_corroborates
+
+        if sig_result.max_severity == "CRITICAL" or (
+            sig_result.max_severity == "HIGH"
+            and (corroborated or not self.require_corroboration)
+        ):
             is_threat = True
             action = "BLOCK"
+        elif sig_result.max_severity == "HIGH":
+            # Single per-flow signature without supporting evidence: alert only.
+            is_threat = True
+            action = "ALERT"
         elif final_score >= self.block_threshold:
             is_threat = True
             action = "BLOCK"
@@ -162,9 +215,14 @@ class DecisionEngine:
             and ml_result.attack_class
             and ml_result.attack_class != "NORMAL"
         ):
-            # Standalone ML high-confidence attack block (allows ML to block without signature)
+            # Standalone ML attack. A model trained only on synthetic data is
+            # not trusted to block on its own when corroboration is required.
             is_threat = True
-            action = "BLOCK"
+            action = (
+                "ALERT"
+                if self.require_corroboration and not _ml_model_trusted(ml_result)
+                else "BLOCK"
+            )
         elif not is_classified_normal and (
             final_score >= self.alert_threshold
             or (
@@ -176,14 +234,35 @@ class DecisionEngine:
             is_threat = True
             action = "ALERT"
 
-        logger.info(f"Decision for {src_ip}: sig_score={sig_result.signature_score}, ml_score={ml_result.anomaly_score}, final_score={final_score}, is_threat={is_threat}, action={action}")
+        # Never block protected assets or findings whose source may be spoofed.
+        if action == "BLOCK" and (
+            self.is_protected(src_ip)
+            or not getattr(sig_result, "source_reliable", True)
+        ):
+            action = "ALERT"
+
+        logger.debug(
+            "Decision for %s: sig=%.2f ml=%.2f final=%.2f threat=%s action=%s",
+            src_ip, sig_result.signature_score, ml_result.anomaly_score,
+            final_score, is_threat, action,
+        )
 
         if is_threat:
-            if is_deduped and action == "ALERT":
+            dedup_key = "%s|%s|%s" % (src_ip, attack_type, action)
+            last_event_time = self._dedup_cache.get(dedup_key)
+            if (
+                last_event_time is not None
+                and (current_time - last_event_time) < self.dedup_window
+            ):
                 action = "ALLOW"
                 is_threat = False
             else:
-                self._dedup_cache[src_ip] = current_time
+                self._dedup_cache[dedup_key] = current_time
+                if len(self._dedup_cache) > 50000:
+                    cutoff = current_time - self.dedup_window
+                    self._dedup_cache = {
+                        k: v for k, v in self._dedup_cache.items() if v >= cutoff
+                    }
 
         severity = self._score_to_severity(final_score)
         if sig_result.max_severity in ("HIGH", "CRITICAL"):

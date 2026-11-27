@@ -249,7 +249,12 @@ async def get_ip_offense(
 
 
 async def unblock_ip_db(db: AsyncSession, ip: str) -> bool:
-    stmt = update(BlockedIPModel).where(BlockedIPModel.ip == ip).values(is_active=0)
+    """Deactivate an active block. Returns False when nothing was active."""
+    stmt = (
+        update(BlockedIPModel)
+        .where(and_(BlockedIPModel.ip == ip, BlockedIPModel.is_active == 1))
+        .values(is_active=0)
+    )
     res = await db.execute(stmt)
     await db.commit()
     return res.rowcount > 0
@@ -493,10 +498,53 @@ async def create_user(db: AsyncSession, user_data: Dict[str, Any]) -> UserModel:
     return user
 
 
+async def search_users(
+    db: AsyncSession,
+    page: int = 1,
+    limit: int = 50,
+    query: Optional[str] = None,
+    role: Optional[str] = None,
+    status: Optional[str] = None,
+) -> Tuple[List[UserModel], int]:
+    filters = []
+    if query:
+        pattern = "%%%s%%" % query.strip()
+        filters.append(
+            or_(
+                UserModel.username.ilike(pattern),
+                UserModel.full_name.ilike(pattern),
+                UserModel.email.ilike(pattern),
+            )
+        )
+    if role:
+        filters.append(UserModel.role == role)
+    now = time.time()
+    if status == "active":
+        filters.append(UserModel.is_active == 1)
+    elif status == "disabled":
+        filters.append(UserModel.is_active == 0)
+    elif status == "locked":
+        filters.append(and_(UserModel.locked_until.isnot(None), UserModel.locked_until > now))
+    condition = and_(*filters) if filters else True
+    total = (await db.execute(select(func.count(UserModel.id)).where(condition))).scalar() or 0
+    res = await db.execute(
+        select(UserModel)
+        .where(condition)
+        .order_by(UserModel.username.asc())
+        .offset((page - 1) * limit)
+        .limit(limit)
+    )
+    return list(res.scalars().all()), int(total)
+
+
 async def update_user(
     db: AsyncSession, user_id: int, values: Dict[str, Any]
 ) -> Optional[UserModel]:
-    allowed = {"role", "full_name", "email", "is_active", "password_hash"}
+    allowed = {
+        "role", "full_name", "email", "is_active", "password_hash",
+        "token_version", "failed_login_count", "locked_until",
+        "password_changed_at", "must_change_password",
+    }
     clean_values = {k: v for k, v in values.items() if k in allowed}
     if clean_values:
         await db.execute(

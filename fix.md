@@ -618,3 +618,72 @@ Fallback model active. Train with a labeled production dataset before relying on
 
 
 
+
+
+---
+
+## 16. Putaran Perbaikan 2026-11-27: False Positive, IPS, Pipeline, Model, User, UI
+
+Bagian ini **menggantikan** beberapa keputusan sebelumnya:
+- §15 menyembunyikan peringatan "Fallback model active" dengan menamai model sintetis `1.0.0-production`. Sekarang model itu bernama `1.0.0-synthetic`, `source: synthetic`, dashboard menampilkan banner, dan model sintetis **tidak boleh memblokir sendiri**.
+- §9 butir 4 menurunkan `flow_timeout` ke 15 detik. Nilai itu memecah sesi idle menjadi beberapa flow. Default kembali 60 detik; flood tanpa FIN/RST kini ditangkap oleh deteksi perilaku lintas flow, bukan oleh timeout pendek.
+- §6 (serangan spoofed tidak terdeteksi karena 1 paket = 1 flow) kini ditangani oleh modul perilaku (BEH-001..005).
+
+### A. Penyebab false positive yang diperbaiki
+| # | Penyebab | Perbaikan | File |
+|---|---|---|---|
+| 1 | Flow ditutup pada FIN/RST pertama; ACK/FIN sisa membuat flow baru terbalik sehingga **server** menjadi `src_ip` dan diblokir | Orientasi klien/server (SYN, SYN/ACK, port layanan), tombstone `closed_flow_linger` 10 dtk | `features/extractor.py` |
+| 2 | Fitur tidak sepadan dengan CICFlowMeter | Panjang paket = payload, header = transport saja, `down_up_ratio` = rasio paket | `features/extractor.py`, `features/models.py` |
+| 3 | SIG-005/006 (HIGH) cocok untuk sesi SSH/RDP sah dan langsung BLOCK | Turun ke MEDIUM; brute force dideteksi lintas flow (BEH-003) | `detection/rules/default_rules.py`, `detection/behavior.py` |
+| 4 | Signature HIGH satu flow langsung BLOCK | `decision.require_corroboration = true`: BLOCK butuh bukti ML atau perilaku; CRITICAL tetap langsung | `detection/decision_engine.py` |
+| 5 | Model sintetis bisa BLOCK sendirian | ML-only BLOCK hanya untuk model data nyata (CICIDS2017/baseline/feedback) | `detection/decision_engine.py` |
+| 6 | Flow 1–2 paket (DNS, NTP, ACK sisa) dinilai ML | `ml.min_packets = 3` | `core/pipeline.py` |
+| 7 | Trafik dashboard (port 8000) ikut dianalisis | `capture.exclude_api_traffic = true` | `core/pipeline.py` |
+| 8 | Tidak ada aset terlindungi | `ips.protected_networks` (alert boleh, BLOCK tidak pernah) | `ips/response.py`, `decision_engine.py` |
+| 9 | Dedup hanya ALERT dan kunci hanya IP | Dedup per (IP, tipe serangan, aksi), juga untuk BLOCK | `decision_engine.py` |
+| 10 | Broadcast subnet (mis. `192.168.88.255`) tidak diabaikan | Alamat `brd` dari `ip addr` diabaikan | `ips/response.py`, `decision_engine.py` |
+| 11 | Rate limiter menghitung semua flow | Hanya koneksi baru (TCP dengan SYN, UDP/ICMP) | `core/pipeline.py` |
+| 12 | Serangan dengan port sumber acak (SYN flood, scan) tidak terdeteksi | Tracker perilaku per sumber dan per tujuan (BEH-001..005); flood ke satu korban dengan sumber spoofed hanya ALERT (sumber palsu tidak diblokir) | `detection/behavior.py` |
+
+### B. IPS, pipeline, konfigurasi
+- Unblock idempoten: elemen nft yang sudah tidak ada dianggap sukses (sebelumnya API 503 dan auto-unblock tidak pernah menghapus entri DB). iptables memakai `-C` sebelum `-I` dan menghapus duplikat lama.
+- Block manual tidak lagi menaikkan strike eskalasi.
+- Saat startup: blok kedaluwarsa dinonaktifkan dulu, set nft di-flush, lalu dibangun ulang dari DB.
+- Cache IP terblokir di DecisionEngine disegarkan dari DB tiap 30 dtk. Sebelumnya IP yang sudah di-unblock tetap dianggap `ALREADY_BLOCKED` sehingga serangan berikutnya tidak terdeteksi.
+- Worker deteksi memakai satu event loop asyncio permanen (`core/async_bridge.py`) dengan engine DB sendiri, bukan loop baru per alert.
+- Threshold `decision.*`, `ml.anomaly_threshold`, `ml.min_packets`, `ips.protected_networks` berlaku langsung setelah disimpan dari dashboard (`core/runtime.py`).
+- Deep link dashboard (`/alerts`, `/users`, ...) tidak lagi 404 saat browser di-refresh.
+
+### C. Model
+- CICIDS2017 tetap dataset utama; CSE-CIC-IDS2018 (AWS) dihapus dari prosedur.
+- `sagedral-ml train --holdout-day Friday` untuk validasi lintas hari; `--dataset` bisa diulang.
+- `sagedral-ml model baseline-collect` merekam trafik lab (live atau `--pcap`) dengan label `--attack IP=Kelas@start-end`.
+- Drift PSI memakai bin kuantil dari data latih (sebelumnya hampir selalu "drift").
+- Retraining feedback menggabungkan dataset dasar (`ml.base_dataset_path`) dan menerbitkan versi baru di `versions/` lewat pointer (sebelumnya menimpa seluruh `model_dir`). Label di luar taksonomi (mis. `Unknown_Anomaly`) diabaikan.
+
+### D. User dan UI
+- Ganti password sendiri, reset password oleh admin (wajib ganti saat login), lockout per username (5 gagal → 15 menit), token dicabut saat password/role/status berubah, admin aktif terakhir tidak bisa di-demote/dinonaktifkan, admin tidak bisa mengubah role sendiri, daftar user dengan paginasi/pencarian/filter.
+- Dashboard dibangun ulang (Tetun): sidebar berkelompok, menu pengguna, satu koneksi WebSocket dengan backoff yang berhenti saat logout, angka Overview dari `/api/v1/stats/summary` (bukan 10 alert terakhir), drawer detail alert, halaman Profil, manajemen user dengan drawer dan konfirmasi.
+
+### E. Konfigurasi yang disarankan untuk topologi modem → laptop → MikroTik
+```toml
+[ips]
+protected_networks = ["192.168.0.1", "10.10.10.0/24", "192.168.88.1", "192.168.88.20"]
+
+[decision]
+require_corroboration = true
+
+[capture]
+interface = "enxc817f57cadc8"
+exclude_api_traffic = true
+```
+Rincian di `docs/RUNBOOK.md` §7.8.
+
+### F. Ekspektasi baru untuk skenario Fase 6
+| Skenario | Sebelumnya | Sekarang (diharapkan, belum diuji di perangkat) |
+|---|---|---|
+| Baseline HTTP / dashboard | Kadang "HIGH DDoS" | Tanpa alert |
+| Port scan `spoofed_portscan.py` | SIG-002 per flow | BEH-001 `PortScan`, BLOCK penyerang |
+| SYN flood `spoofed_syn_flood.py` (IP spoofed) | Tidak terdeteksi | BEH-005 `DDoS` ALERT pada korban, tanpa memblokir IP palsu; dari satu IP asli: BEH-002 BLOCK |
+| UDP flood | SIG-007 hanya jika satu flow ≥50 paket | SIG-007 atau BEH-004 (banyak flow baru) |
+| Brute force SSH/RDP | SIG-005 per flow | BEH-003 `BruteForce`, BLOCK |

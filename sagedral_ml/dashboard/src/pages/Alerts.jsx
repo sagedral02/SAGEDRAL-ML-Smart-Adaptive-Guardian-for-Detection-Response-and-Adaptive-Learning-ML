@@ -1,234 +1,149 @@
-import React, { useEffect, useState } from 'react';
-import { getAlerts, blockIP, downloadAlertsCSV, submitAlertFeedback } from '../api/client';
-import { SeverityBadge } from '../components/SeverityBadge';
-import { AlertDetailModal } from '../components/AlertDetailModal';
-import { ConfirmDialog } from '../components/ConfirmDialog';
-import { useTranslation } from '../i18n/hook';
-import { Eye, Download, Search, RefreshCw } from 'lucide-react';
+import React, { useCallback, useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import toast from 'react-hot-toast';
+import { AlertTriangle, Download, RefreshCw, Search } from 'lucide-react';
+import { downloadAlertsCSV, getAlerts } from '../api/client';
+import { AlertDetail } from '../components/AlertDetail';
+import { ActionBadge, SeverityBadge } from '../components/SeverityBadge';
+import { Badge, Button, Card, DataTable, EmptyState, Input, PageHeader, Pagination, Select } from '../components/ui';
+import { useTranslation } from '../i18n/hook';
+import { apiErrorMessage } from '../lib/errors';
+import { formatDateTime, formatPercent } from '../lib/format';
+
+const LIMIT = 25;
 
 export function Alerts() {
-  const { t, T } = useTranslation();
-  const [alerts, setAlerts] = useState([]);
+  const { T } = useTranslation();
+  const [params, setParams] = useSearchParams();
+  const page = Number(params.get('page') || 1);
+  const severity = params.get('severity') || '';
+  const attackType = params.get('attack_type') || '';
+  const srcIp = params.get('src_ip') || '';
+  const [draftIp, setDraftIp] = useState(srcIp);
+  const [draftAttack, setDraftAttack] = useState(attackType);
+  const [rows, setRows] = useState([]);
   const [total, setTotal] = useState(0);
-  const [page, setPage] = useState(1);
-  const [severity, setSeverity] = useState('');
-  const [attackType, setAttackType] = useState('');
-  const [srcIp, setSrcIp] = useState('');
   const [loading, setLoading] = useState(false);
-  const [selectedAlert, setSelectedAlert] = useState(null);
-  const [pendingBlockIp, setPendingBlockIp] = useState(null);
+  const [error, setError] = useState(null);
+  const [selected, setSelected] = useState(null);
+  const [exporting, setExporting] = useState(false);
 
-  const fetchAlerts = async () => {
+  const filters = { severity: severity || undefined, attack_type: attackType || undefined, src_ip: srcIp || undefined };
+
+  const load = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await getAlerts({
-        page,
-        limit: 25,
-        severity: severity || undefined,
-        attack_type: attackType || undefined,
-        src_ip: srcIp || undefined,
-      });
-      setAlerts(res.data || []);
-      setTotal(res.total || 0);
-    } catch (e) {
-      toast.error(T.alerts_fetch_fail);
+      const result = await getAlerts({ page, limit: LIMIT, ...filters });
+      setRows(result.data || []);
+      setTotal(result.total || 0);
+      setError(null);
+    } catch (err) {
+      setError(apiErrorMessage(err, 'load_error'));
     } finally {
       setLoading(false);
     }
-  };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [page, severity, attackType, srcIp]);
 
   useEffect(() => {
-    fetchAlerts();
-  }, [page, severity, attackType]);
+    load();
+  }, [load]);
 
-  const requestBlock = (ip) => {
-    setPendingBlockIp(ip);
+  const update = (changes) => {
+    const next = new URLSearchParams(params);
+    Object.entries(changes).forEach(([key, value]) => (value ? next.set(key, value) : next.delete(key)));
+    if (!('page' in changes)) next.delete('page');
+    setParams(next);
   };
 
-  const confirmBlock = async () => {
-    if (!pendingBlockIp) return;
-    const ip = pendingBlockIp;
-    setPendingBlockIp(null);
+  const exportCsv = async () => {
+    setExporting(true);
     try {
-      await blockIP({ ip, reason: 'Manual block from alerts page' });
-      toast.success(t('blocked_success', { ip }));
-      setSelectedAlert(null);
-      fetchAlerts();
-    } catch (e) {
-      toast.error(e.response?.data?.detail || T.blocked_fail);
+      await downloadAlertsCSV(filters);
+    } catch (err) {
+      toast.error(apiErrorMessage(err));
+    } finally {
+      setExporting(false);
     }
   };
 
-  const exportCSV = async () => {
-    try {
-      await downloadAlertsCSV({
-        severity: severity || undefined,
-        attack_type: attackType || undefined,
-        src_ip: srcIp || undefined,
-      });
-    } catch {
-      toast.error(T.generic_error);
-    }
-  };
-
-  const totalPages = Math.ceil(total / 25) || 1;
-
-  const handleFeedback = async (alertId, label) => {
-    try {
-      await submitAlertFeedback(alertId, { label, notes: '' });
-      toast.success(T.modal_feedback_saved);
-      setSelectedAlert(null);
-      fetchAlerts();
-    } catch (error) {
-      toast.error(error.response?.data?.detail || T.generic_error);
-    }
-  };
+  const columns = [
+    { key: 'time', header: T.col_time, render: (a) => <span className="mono text-muted whitespace-nowrap">{formatDateTime(a.timestamp)}</span> },
+    { key: 'src', header: T.col_src, render: (a) => <span className="mono">{a.src_ip}</span> },
+    { key: 'dst', header: T.col_dst, render: (a) => <span className="mono text-muted">{a.dst_ip}{a.dst_port ? `:${a.dst_port}` : ''}</span> },
+    { key: 'attack', header: T.col_attack, render: (a) => <span className="link">{a.attack_type}</span> },
+    { key: 'sev', header: T.col_severity, render: (a) => <SeverityBadge severity={a.severity} /> },
+    { key: 'score', header: T.col_score, className: 'tabular-nums', render: (a) => formatPercent(a.final_score, '—', 0) },
+    { key: 'action', header: T.col_action, render: (a) => <ActionBadge action={a.action_taken} /> },
+    {
+      key: 'status',
+      header: T.col_status,
+      render: (a) => (a.status === 'closed' ? <Badge>{T.status_closed}</Badge> : <span className="text-muted">{T.status_open}</span>),
+    },
+  ];
 
   return (
-    <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-bold text-slate-100">{T.alerts_title}</h1>
-          <p className="text-xs text-slate-400 mt-1">{T.alerts_subtitle}</p>
-        </div>
-        <button
-          onClick={exportCSV}
-          className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold border border-slate-700 transition-colors"
+    <>
+      <PageHeader
+        title={T.alerts_title}
+        subtitle={T.alerts_subtitle}
+        actions={
+          <>
+            <Button icon={RefreshCw} onClick={load} loading={loading} aria-label={T.refresh} />
+            <Button icon={Download} onClick={exportCsv} loading={exporting}>{T.alerts_export_csv}</Button>
+          </>
+        }
+      />
+
+      <Card flush>
+        <form
+          className="flex flex-wrap items-end gap-3 p-4 border-b border-line"
+          onSubmit={(event) => {
+            event.preventDefault();
+            update({ src_ip: draftIp.trim(), attack_type: draftAttack.trim() });
+          }}
         >
-          <Download className="w-4 h-4" />
-          {T.alerts_export_csv}
-        </button>
-      </div>
-
-      <div className="glass-card p-4 flex flex-wrap items-center justify-between gap-4">
-        <div className="flex flex-wrap items-center gap-3">
-          <select
-            value={severity}
-            onChange={(e) => setSeverity(e.target.value)}
-            className="bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-xs text-slate-200 focus:outline-none focus:border-blue-500"
-          >
-            <option value="">{T.alerts_all_severities}</option>
-            <option value="CRITICAL">CRITICAL</option>
-            <option value="HIGH">HIGH</option>
-            <option value="MEDIUM">MEDIUM</option>
-            <option value="LOW">LOW</option>
-          </select>
-
-          <input
-            type="text"
-            placeholder={T.alerts_search_ip}
-            value={srcIp}
-            onChange={(e) => setSrcIp(e.target.value)}
-            onKeyDown={(e) => e.key === 'Enter' && fetchAlerts()}
-            className="bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-xs text-slate-200 placeholder-slate-500 focus:outline-none focus:border-blue-500 w-48"
-          />
-
-          <button
-            onClick={fetchAlerts}
-            className="p-2 bg-blue-600/20 text-blue-400 hover:bg-blue-600/30 rounded-lg border border-blue-500/30 transition-colors"
-          >
-            <Search className="w-4 h-4" />
-          </button>
-        </div>
-
-        <button
-          onClick={fetchAlerts}
-          className="p-2 text-slate-400 hover:text-slate-200 transition-colors"
-        >
-          <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
-        </button>
-      </div>
-
-      <div className="glass-card p-5">
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs">
-            <thead className="bg-slate-950/60 text-slate-400 uppercase tracking-wider font-semibold border-b border-slate-800">
-              <tr>
-                <th className="p-3">{T.col_time}</th>
-                <th className="p-3">{T.col_src_ip}</th>
-                <th className="p-3">{T.col_dst_ip}</th>
-                <th className="p-3">{T.col_attack_category}</th>
-                <th className="p-3">{T.col_severity}</th>
-                <th className="p-3">{T.col_score}</th>
-                <th className="p-3">{T.col_action}</th>
-                <th className="p-3 text-right">{T.col_details}</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-800/60 text-slate-300">
-              {alerts.length > 0 ? (
-                alerts.map((a, idx) => (
-                  <tr key={a.alert_id || idx} className="hover:bg-slate-800/40 transition-colors">
-                    <td className="p-3 font-mono text-slate-400">{new Date(a.timestamp * 1000).toLocaleString()}</td>
-                    <td className="p-3 font-mono text-blue-400 font-medium">{a.src_ip}</td>
-                    <td className="p-3 font-mono">{a.dst_ip}</td>
-                    <td className="p-3 font-semibold">{a.attack_type}</td>
-                    <td className="p-3"><SeverityBadge severity={a.severity} /></td>
-                    <td className="p-3 font-mono font-bold">{(a.final_score * 100).toFixed(0)}%</td>
-                    <td className="p-3">
-                      <span className={`px-2 py-0.5 rounded text-[11px] font-semibold ${
-                        a.action_taken === 'BLOCKED' ? 'bg-red-500/20 text-red-400' : 'bg-amber-500/20 text-amber-400'
-                      }`}>
-                        {a.action_taken}
-                      </span>
-                    </td>
-                    <td className="p-3 text-right">
-                      <button
-                        onClick={() => setSelectedAlert(a)}
-                        className="p-1.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 transition-colors"
-                      >
-                        <Eye className="w-3.5 h-3.5" />
-                      </button>
-                    </td>
-                  </tr>
-                ))
-              ) : (
-                <tr>
-                  <td colSpan="8" className="p-6 text-center text-slate-500">{T.no_alerts_filter}</td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-        </div>
-
-        <div className="mt-4 flex items-center justify-between text-xs text-slate-400 border-t border-slate-800 pt-3">
-          <span>{t('alerts_pagination_info', { page, totalPages, total })}</span>
-          <div className="flex gap-2">
-            <button
-              disabled={page <= 1}
-              onClick={() => setPage(p => p - 1)}
-              className="px-3 py-1 rounded bg-slate-800 hover:bg-slate-700 disabled:opacity-50 transition-colors"
-            >
-              {T.alerts_prev}
-            </button>
-            <button
-              disabled={page * 25 >= total}
-              onClick={() => setPage(p => p + 1)}
-              className="px-3 py-1 rounded bg-slate-800 hover:bg-slate-700 disabled:opacity-50 transition-colors"
-            >
-              {T.alerts_next}
-            </button>
+          <div className="w-40">
+            <label className="label">{T.alerts_filter_severity}</label>
+            <Select value={severity} onChange={(event) => update({ severity: event.target.value })}>
+              <option value="">{T.filter_all}</option>
+              {['CRITICAL', 'HIGH', 'MEDIUM', 'LOW'].map((s) => (
+                <option key={s} value={s}>{T[`severity_${s}`]}</option>
+              ))}
+            </Select>
           </div>
-        </div>
-      </div>
+          <div className="w-48">
+            <label className="label">{T.alerts_filter_attack}</label>
+            <Input value={draftAttack} onChange={(event) => setDraftAttack(event.target.value)} placeholder="PortScan" />
+          </div>
+          <div className="w-48">
+            <label className="label">{T.alerts_filter_ip}</label>
+            <Input value={draftIp} onChange={(event) => setDraftIp(event.target.value)} placeholder="192.168.88.66" className="font-mono" />
+          </div>
+          <Button type="submit" icon={Search}>{T.search}</Button>
+        </form>
 
-      <AlertDetailModal
-        alert={selectedAlert}
-        onClose={() => setSelectedAlert(null)}
-        onBlock={requestBlock}
-        onFeedback={handleFeedback}
-      />
+        <DataTable
+          columns={columns}
+          rows={rows}
+          rowKey={(a) => a.alert_id}
+          loading={loading}
+          error={error}
+          onRetry={load}
+          onRowClick={setSelected}
+          empty={<EmptyState icon={AlertTriangle} title={T.alerts_empty} />}
+        />
+        {total > 0 && <Pagination page={page} limit={LIMIT} total={total} onPage={(p) => update({ page: String(p) })} />}
+      </Card>
 
-      <ConfirmDialog
-        isOpen={!!pendingBlockIp}
-        title={T.confirm_block_title}
-        body={t('confirm_block_body', { ip: pendingBlockIp || '' })}
-        confirmLabel={T.confirm_block_yes}
-        onConfirm={confirmBlock}
-        onCancel={() => setPendingBlockIp(null)}
-        danger={true}
+      <AlertDetail
+        alert={selected}
+        onClose={() => setSelected(null)}
+        onChanged={() => {
+          load();
+        }}
       />
-    </div>
+    </>
   );
 }
 

@@ -43,6 +43,10 @@ class SignatureResult:
     max_severity: str = "NONE"
     attack_types: List[str] = field(default_factory=list)
     signature_score: float = 0.0
+    # True when at least one cross-flow behavioural finding contributed.
+    behavioral: bool = False
+    # False when the finding concerns a victim and the source may be spoofed.
+    source_reliable: bool = True
 
 
 class SignatureEngine:

@@ -33,6 +33,11 @@ class AppContainer:
     ips_module: Optional[Any] = None
     aggregator: Optional[Any] = None
     capture_module: Optional[Any] = None
+    pipeline: Optional[Any] = None
+
+    def set_pipeline(self, pipeline: Any) -> None:
+        self.pipeline = pipeline
+        logger.debug("AppContainer.pipeline terpasang.")
 
     def set_config(self, config: "Config") -> None:
         self.config = config

@@ -781,12 +781,11 @@ def model_init(force, model_dir, fallback_only, dataset_path):
         from sagedral_ml.detection.ml_engine import MLEngine, resolve_model_artifact_dir
 
         if not fallback_only and dataset_path:
-            click.echo(f"Training production models from dataset: {dataset_path} ...")
+            click.echo(f"Training models from dataset: {dataset_path} ...")
             from sagedral_ml.scripts.train_model import train_models
             train_models(
                 dataset_path=dataset_path,
                 output_dir=resolved_dir,
-                version="1.0.0-production",
             )
 
         engine = MLEngine(
@@ -814,12 +813,16 @@ def model_init(force, model_dir, fallback_only, dataset_path):
                     click.echo(f"  anomaly_f1        : {float(f1)*100:.1f}%")
                 if cls_acc is not None:
                     click.echo(f"  classifier_accuracy : {float(cls_acc)*100:.1f}%")
+            click.echo(f"  source            : {engine.model_source}")
             if "rulebased" in engine.version:
                 _cli_warn("rule-based fallback active. Install lightgbm+scikit-learn for trained models.")
-            elif "fallback" in engine.version:
-                _cli_warn("synthetic data fallback active. Train on real dataset for production accuracy.")
+            elif engine.is_synthetic:
+                _cli_warn(
+                    "model trained on SYNTHETIC data. Train with CICIDS2017 and a lab "
+                    "baseline (sagedral-ml train / model baseline-collect) before production."
+                )
             else:
-                _cli_ok("Production LightGBM model pipeline active and verified.")
+                _cli_ok("LightGBM model trained on real data is active.")
             sys.exit(0)
         else:
             _cli_error("Could not initialize ML models. Check logs above.")
@@ -844,11 +847,20 @@ def model_info():
                 classifier_threshold=float(cfg.get("ml", "classifier_threshold", 0.6)),
                 enabled=cfg.get("ml", "enabled", True),
             )
+            metadata = engine.model_metadata or {}
             offline_info = {
                 "enabled": cfg.get("ml", "enabled", True),
                 "loaded": engine.model_loaded,
                 "model_dir": resolved_dir,
                 "model_version": engine.version,
+                "source": engine.model_source,
+                "is_synthetic": engine.is_synthetic,
+                "split_strategy": metadata.get("split_strategy"),
+                "holdout_day": metadata.get("holdout_day"),
+                "anomaly_accuracy": metadata.get("anomaly_accuracy"),
+                "anomaly_f1": metadata.get("anomaly_f1"),
+                "anomaly_false_positive_rate": metadata.get("anomaly_false_positive_rate"),
+                "classifier_accuracy": metadata.get("classifier_accuracy"),
                 "local": True,
             }
         except Exception as e:
@@ -878,16 +890,52 @@ def model_info():
         _cli_error(f"Model info failed: {e}")
 
 
+@model.command("baseline-collect")
+@click.option("--output", "output_path", required=True, type=click.Path(dir_okay=False), help="CSV to write (canonical feature names + label)")
+@click.option("--pcap", "pcap_path", default=None, type=click.Path(exists=True, dir_okay=False), help="Read packets from a pcap instead of capturing live")
+@click.option("--interface", default=None, help="Interface for live capture (needs root/CAP_NET_RAW)")
+@click.option("--duration", default=600, type=click.IntRange(10, 86400), help="Live capture duration in seconds")
+@click.option("--bpf-filter", default="", help="Optional BPF filter for live capture")
+@click.option("--attack", "attack_rules", multiple=True, help="IP_OR_CIDR=Label[@start-end] marks flows from that source as an attack class; repeatable")
+@click.option("--append", is_flag=True, default=False, help="Append to an existing CSV")
+def model_baseline_collect(output_path, pcap_path, interface, duration, bpf_filter, attack_rules, append):
+    """Record lab traffic as labelled flows for training (NORMAL unless --attack matches)."""
+    from sagedral_ml.data import baseline
+
+    try:
+        rules = [baseline.AttackRule.parse(text) for text in attack_rules]
+    except Exception as exc:
+        _cli_error(f"Invalid --attack rule: {exc}")
+        return
+    flow_config = get_config().get("feature_extraction", {}) or {}
+    try:
+        if pcap_path:
+            rows = baseline.collect_from_pcap(pcap_path, rules, flow_config)
+        elif interface:
+            rows = baseline.collect_live(interface, duration, rules, bpf_filter, flow_config)
+        else:
+            _cli_error("Provide --pcap FILE or --interface NAME")
+            return
+    except PermissionError as exc:
+        _cli_error(f"Capture needs root or CAP_NET_RAW: {exc}")
+        return
+    written = baseline.write_rows(output_path, rows, append=append)
+    _cli_ok(f"Wrote {written} flow(s) to {output_path}")
+    click.echo(json.dumps(baseline.summarize(rows), indent=2))
+
+
 @main.command()
-@click.option("--dataset", "dataset_path", required=True, type=click.Path(exists=True, file_okay=True, dir_okay=True), help="CSV file or directory tree containing CICIDS CSV files")
+@click.option("--dataset", "dataset_paths", required=True, multiple=True, type=click.Path(exists=True, file_okay=True, dir_okay=True), help="CSV file or directory (CICIDS2017 MachineLearningCSV / GeneratedLabelledFlows, or a baseline CSV); repeat to combine")
 @click.option("--save-dir", default=None, type=click.Path(file_okay=False), help="Directory to write trained model artifacts (default: ml.model_dir)")
-@click.option("--train-test-split", default=0.2, type=click.FloatRange(0.05, 0.5), help="Validation fraction (0.05-0.5)")
-@click.option("--max-rows-per-class", default=100000, type=int, help="Deterministic per-class cap (0 disables; high RAM)")
+@click.option("--train-test-split", default=0.2, type=click.FloatRange(0.05, 0.5), help="Validation fraction (0.05-0.5) when --holdout-day is not used")
+@click.option("--max-rows-per-class", default=100000, type=int, help="Deterministic per-class cap (0 disables; high RAM). Lower it on machines with less than 16 GB RAM")
+@click.option("--holdout-day", default=None, help="Keep CICIDS2017 files whose name contains this token (e.g. Friday) out of training and test on them")
+@click.option("--source", default=None, type=click.Choice(["cicids2017", "baseline", "dataset"]), help="Recorded data source (auto-detected when omitted)")
 @click.option("--hot-reload", is_flag=True, default=False, help="After training, notify running API to reload models via restart hint")
-def train(dataset_path, save_dir, train_test_split, hot_reload, max_rows_per_class):
+def train(dataset_paths, save_dir, train_test_split, max_rows_per_class, holdout_day, source, hot_reload):
     """Train LightGBM anomaly detector & attack classifier from dataset CSV."""
     try:
-        dataset_path = os.path.abspath(dataset_path)
+        datasets = [os.path.abspath(path) for path in dataset_paths]
         if not save_dir:
             save_dir = get_config().get(
                 "ml", "model_dir", "/var/lib/sagedral-ml/models"
@@ -895,8 +943,9 @@ def train(dataset_path, save_dir, train_test_split, hot_reload, max_rows_per_cla
         save_dir = os.path.abspath(save_dir)
         os.makedirs(save_dir, exist_ok=True)
 
-        click.echo(f"Dataset    : {dataset_path}")
+        click.echo(f"Dataset    : {', '.join(datasets)}")
         click.echo(f"Save dir   : {save_dir}")
+        click.echo(f"Holdout    : {holdout_day or 'stratified random split'}")
         click.echo(f"Hot reload : {hot_reload}")
 
         try:
@@ -906,15 +955,18 @@ def train(dataset_path, save_dir, train_test_split, hot_reload, max_rows_per_cla
             return
 
         try:
-            train_models(
-                dataset_path=dataset_path,
+            result = train_models(
+                dataset_path=datasets[0] if len(datasets) == 1 else datasets,
                 output_dir=save_dir,
                 validation_split=train_test_split,
                 max_rows_per_class=max_rows_per_class,
+                holdout_day=holdout_day,
+                source=source,
             )
         except Exception as e:
             _cli_error(f"Training pipeline failed: {e}")
             return
+        click.echo(json.dumps(result, indent=2))
 
         from sagedral_ml.detection.ml_engine import resolve_model_artifact_dir
         artifact_dir = resolve_model_artifact_dir(save_dir)

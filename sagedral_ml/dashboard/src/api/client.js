@@ -1,79 +1,93 @@
 import axios from 'axios';
-
-const getToken = () => localStorage.getItem('sagedral_token');
-
-const clearAuthAndRedirect = () => {
-  localStorage.removeItem('sagedral_token');
-  if (typeof window !== 'undefined' && window.location.pathname !== '/login') {
-    window.location.href = '/login';
-  }
-};
+import { getToken, clearSession } from '../auth/session';
 
 const api = axios.create({
   baseURL: '/api/v1',
-  timeout: 10000,
-  headers: {
-    'Content-Type': 'application/json',
-  },
+  timeout: 15000,
+  headers: { 'Content-Type': 'application/json' },
 });
 
-api.interceptors.request.use(
-  (config) => {
-    const token = getToken();
-    if (token) {
-      config.headers.Authorization = `Bearer ${token}`;
-    }
-    return config;
-  },
-  (error) => Promise.reject(error)
-);
+api.interceptors.request.use((config) => {
+  const token = getToken();
+  if (token) config.headers.Authorization = `Bearer ${token}`;
+  return config;
+});
 
 api.interceptors.response.use(
   (response) => response,
   (error) => {
-    if (error.response?.status === 401) {
-      clearAuthAndRedirect();
+    // An expired or revoked token ends the session everywhere.
+    if (error.response?.status === 401 && !String(error.config?.url || '').includes('/auth/')) {
+      clearSession('expired');
     }
     return Promise.reject(error);
   }
 );
 
-export const login = (data) => api.post('/auth/login', data).then(res => res.data);
-export const logout = () => api.post('/auth/logout').then(res => res.data);
-export const getStatus = () => api.get('/status/details').then(res => res.data);
-export const getAlerts = (params) => api.get('/alerts', { params }).then(res => res.data);
-export const getBlockedIPs = () => api.get('/blocked-ips').then(res => res.data);
-export const blockIP = (data) => api.post('/blocked-ips', data).then(res => res.data);
-export const unblockIP = (ip) => api.delete(`/blocked-ips/${ip}`).then(res => res.data);
-export const getTrafficStats = (params) => api.get('/traffic/stats', { params }).then(res => res.data);
-export const getConfig = () => api.get('/config').then(res => res.data);
-export const updateConfig = (data) => api.put('/config', { config: data }).then(res => res.data);
-export const getModelInfo = () => api.get('/model/info').then(res => res.data);
-export const getCaptureStats = () => api.get('/capture/stats').then(res => res.data);
-export const createRule = (data) => api.post('/rules', data).then(res => res.data);
-export const getWhitelist = () => api.get('/blocked-ips/whitelist').then(res => res.data);
-export const addWhitelist = (data) => api.post('/blocked-ips/whitelist', data).then(res => res.data);
-export const removeWhitelist = (entry) => api.delete(`/blocked-ips/whitelist/${encodeURIComponent(entry)}`).then(res => res.data);
-export const submitAlertFeedback = (alertId, data) => api.post(`/alerts/${alertId}/feedback`, data).then(res => res.data);
-export const closeAlert = (alertId) => api.post(`/alerts/${alertId}/close`).then(res => res.data);
-export const deleteAlert = (alertId) => api.delete(`/alerts/${alertId}`).then(res => res.data);
-export const getAuditLogs = (params) => api.get('/audit-logs', { params }).then(res => res.data);
-export const getUsers = () => api.get('/users').then(res => res.data);
-export const createUser = (data) => api.post('/users', data).then(res => res.data);
-export const updateUser = (userId, data) => api.put(`/users/${userId}`, data).then(res => res.data);
-export const deleteUser = (userId) => api.delete(`/users/${userId}`).then(res => res.data);
-export const getModelDrift = () => api.get('/model/drift').then(res => res.data);
+const data = (promise) => promise.then((res) => res.data);
 
+// Auth and profile
+export const login = (username, password) => {
+  const form = new URLSearchParams();
+  form.set('username', username);
+  form.set('password', password);
+  return data(api.post('/auth/login', form, { headers: { 'Content-Type': 'application/x-www-form-urlencoded' } }));
+};
+export const logout = () => data(api.post('/auth/logout'));
+export const getMe = () => data(api.get('/auth/me'));
+export const updateMe = (payload) => data(api.put('/auth/me', payload));
+export const changePassword = (payload) => data(api.post('/auth/change-password', payload));
+
+// Status and statistics
+export const getStatus = () => data(api.get('/status/details'));
+export const getCaptureStats = () => data(api.get('/capture/stats'));
+export const getSummary = (params) => data(api.get('/stats/summary', { params }));
+export const getTrafficStats = (params) => data(api.get('/traffic/stats', { params }));
+
+// Alerts
+export const getAlerts = (params) => data(api.get('/alerts', { params }));
+export const submitAlertFeedback = (alertId, payload) => data(api.post(`/alerts/${encodeURIComponent(alertId)}/feedback`, payload));
+export const closeAlert = (alertId) => data(api.post(`/alerts/${encodeURIComponent(alertId)}/close`));
 export const downloadAlertsCSV = async (params = {}) => {
   const response = await api.get('/alerts/export.csv', { params, responseType: 'blob' });
   const url = URL.createObjectURL(response.data);
   const link = document.createElement('a');
   link.href = url;
-  link.download = `sagedral-alerts-${Date.now()}.csv`;
+  link.download = `sagedral-alerts-${new Date().toISOString().slice(0, 10)}.csv`;
   document.body.appendChild(link);
   link.click();
   link.remove();
   URL.revokeObjectURL(url);
 };
+
+// Blocking and whitelist
+export const getBlockedIPs = () => data(api.get('/blocked-ips'));
+export const blockIP = (payload) => data(api.post('/blocked-ips', payload));
+export const unblockIP = (ip) =>
+  String(ip).includes('/')
+    ? data(api.delete(`/blocked-ips/networks/${String(ip).split('/').map(encodeURIComponent).join('/')}`))
+    : data(api.delete(`/blocked-ips/${encodeURIComponent(ip)}`));
+export const getWhitelist = () => data(api.get('/whitelist'));
+export const addWhitelist = (payload) => data(api.post('/whitelist', payload));
+export const removeWhitelist = (entry) => data(api.delete(`/whitelist/${encodeURIComponent(entry)}`));
+
+// Configuration
+export const getConfig = () => data(api.get('/config'));
+export const getConfigSchema = () => data(api.get('/config/schema'));
+export const updateConfig = (config) => data(api.put('/config', { config }));
+
+// Model
+export const getModelInfo = () => data(api.get('/model/info'));
+export const getModelDrift = () => data(api.get('/model/drift'));
+export const reloadModel = () => data(api.post('/model/reload'));
+
+// Users and audit
+export const getUsers = (params) => data(api.get('/users', { params }));
+export const createUser = (payload) => data(api.post('/users', payload));
+export const updateUser = (userId, payload) => data(api.put(`/users/${userId}`, payload));
+export const deleteUser = (userId) => data(api.delete(`/users/${userId}`));
+export const resetUserPassword = (userId, payload) => data(api.post(`/users/${userId}/reset-password`, payload));
+export const unlockUser = (userId) => data(api.post(`/users/${userId}/unlock`));
+export const getAuditLogs = (params) => data(api.get('/audit-logs', { params }));
 
 export default api;

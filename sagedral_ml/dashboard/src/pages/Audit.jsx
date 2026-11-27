@@ -1,71 +1,98 @@
-import React, { useEffect, useState } from 'react';
-import { RefreshCw, ScrollText } from 'lucide-react';
-import toast from 'react-hot-toast';
+import React, { useCallback, useEffect, useState } from 'react';
+import { RefreshCw, ScrollText, Search } from 'lucide-react';
 import { getAuditLogs } from '../api/client';
+import { Badge, Button, Card, DataTable, EmptyState, Input, PageHeader, Pagination } from '../components/ui';
 import { useTranslation } from '../i18n/hook';
+import { apiErrorMessage } from '../lib/errors';
+import { formatDateTime } from '../lib/format';
+
+const LIMIT = 50;
+const DANGER_ACTIONS = /DELETE|BLOCK|RESET|FAILED|LOCKED|login_failed|account_locked/i;
 
 export function Audit() {
   const { T } = useTranslation();
   const [rows, setRows] = useState([]);
+  const [total, setTotal] = useState(0);
+  const [page, setPage] = useState(1);
+  const [username, setUsername] = useState('');
+  const [action, setAction] = useState('');
+  const [applied, setApplied] = useState({ username: '', action: '' });
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState(null);
 
-  const load = async () => {
+  const load = useCallback(async () => {
     setLoading(true);
     try {
-      const response = await getAuditLogs({ limit: 200 });
-      setRows(response.data || []);
-    } catch {
-      toast.error(T.audit_fetch_fail);
+      const result = await getAuditLogs({
+        page,
+        limit: LIMIT,
+        username: applied.username || undefined,
+        action_type: applied.action || undefined,
+      });
+      setRows(result.data || []);
+      setTotal(result.total || 0);
+      setError(null);
+    } catch (err) {
+      setError(apiErrorMessage(err, 'load_error'));
     } finally {
       setLoading(false);
     }
-  };
+  }, [page, applied]);
 
   useEffect(() => {
     load();
-  }, []);
+  }, [load]);
+
+  const columns = [
+    { key: 'time', header: T.col_time, render: (r) => <span className="mono text-muted whitespace-nowrap">{formatDateTime(r.timestamp)}</span> },
+    { key: 'user', header: T.col_audit_user, render: (r) => r.username || <span className="text-muted">{T.audit_system}</span> },
+    { key: 'action', header: T.col_audit_action, render: (r) => <Badge tone={DANGER_ACTIONS.test(r.action_type) ? 'warn' : 'neutral'} className="mono">{r.action_type}</Badge> },
+    {
+      key: 'target',
+      header: T.col_audit_target,
+      render: (r) => (r.target_entity ? <span className="mono text-muted">{r.target_entity}{r.target_id ? `:${r.target_id}` : ''}</span> : T.empty_dash),
+    },
+    { key: 'ip', header: T.col_audit_ip, render: (r) => <span className="mono text-muted">{r.ip_address || T.empty_dash}</span> },
+  ];
 
   return (
-    <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-bold text-slate-100 flex items-center gap-2">
-            <ScrollText className="w-6 h-6 text-blue-400" />
-            {T.audit_title}
-          </h1>
-          <p className="text-xs text-slate-400 mt-1">{T.audit_subtitle}</p>
-        </div>
-        <button onClick={load} className="p-2 rounded-lg bg-slate-800 text-slate-300">
-          <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
-        </button>
-      </div>
-      <div className="glass-card overflow-x-auto">
-        <table className="w-full text-left text-xs">
-          <thead className="bg-slate-950/60 text-slate-400 uppercase">
-            <tr>
-              <th className="p-3">{T.col_time}</th>
-              <th className="p-3">{T.audit_user}</th>
-              <th className="p-3">{T.audit_event}</th>
-              <th className="p-3">{T.audit_target}</th>
-              <th className="p-3">{T.audit_ip}</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-slate-800">
-            {rows.length ? rows.map((row) => (
-              <tr key={row.id} className="text-slate-300">
-                <td className="p-3 font-mono">{new Date(row.timestamp * 1000).toLocaleString()}</td>
-                <td className="p-3">{row.username || 'sistema'}</td>
-                <td className="p-3 font-semibold text-blue-400">{row.action_type}</td>
-                <td className="p-3 font-mono">{row.target_entity || '—'}:{row.target_id || '—'}</td>
-                <td className="p-3 font-mono">{row.ip_address || '—'}</td>
-              </tr>
-            )) : (
-              <tr><td colSpan="5" className="p-6 text-center text-slate-500">{T.audit_empty}</td></tr>
-            )}
-          </tbody>
-        </table>
-      </div>
-    </div>
+    <>
+      <PageHeader
+        title={T.audit_title}
+        subtitle={T.audit_subtitle}
+        actions={<Button icon={RefreshCw} onClick={load} loading={loading} aria-label={T.refresh} />}
+      />
+      <Card flush>
+        <form
+          className="flex flex-wrap items-end gap-3 p-4 border-b border-line"
+          onSubmit={(event) => {
+            event.preventDefault();
+            setPage(1);
+            setApplied({ username: username.trim(), action: action.trim() });
+          }}
+        >
+          <div className="w-48">
+            <label className="label">{T.audit_filter_user}</label>
+            <Input value={username} onChange={(e) => setUsername(e.target.value)} />
+          </div>
+          <div className="w-56">
+            <label className="label">{T.audit_filter_action}</label>
+            <Input value={action} onChange={(e) => setAction(e.target.value)} placeholder="BLOCK_IP" className="font-mono" />
+          </div>
+          <Button type="submit" icon={Search}>{T.search}</Button>
+        </form>
+        <DataTable
+          columns={columns}
+          rows={rows}
+          rowKey={(r) => r.id}
+          loading={loading}
+          error={error}
+          onRetry={load}
+          empty={<EmptyState icon={ScrollText} title={T.audit_empty} />}
+        />
+        {total > LIMIT && <Pagination page={page} limit={LIMIT} total={total} onPage={setPage} />}
+      </Card>
+    </>
   );
 }
 

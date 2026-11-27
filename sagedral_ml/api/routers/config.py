@@ -23,6 +23,17 @@ async def get_system_config(_user=Depends(get_current_user)):
     return config.to_safe_dict()
 
 
+@router.get("/schema", dependencies=[Depends(get_current_user)])
+async def get_config_schema(_user=Depends(get_current_user)):
+    """Which keys apply live and which need a service restart."""
+    from sagedral_ml.core.runtime import RUNTIME_KEYS
+
+    return {
+        "requires_restart": sorted(Config.requires_restart_keys),
+        "runtime": list(RUNTIME_KEYS),
+    }
+
+
 @router.put("", dependencies=[Depends(require_roles(ROLE_ADMIN))])
 @limiter.limit("5/minute")
 async def update_system_config(
@@ -107,9 +118,15 @@ async def update_system_config(
             detail={"changed_keys": sorted(changes.keys())},
         )
 
+    from sagedral_ml.core.container import global_container
+    from sagedral_ml.core.runtime import apply_runtime_config
+
+    applied_live = apply_runtime_config(config, global_container)
+
     return {
         "success": True,
         "message": "Configuration updated and saved to TOML successfully.",
         "requires_restart": requires_restart,
+        "applied_live": applied_live,
         "saved_to_disk": save_ok,
     }
