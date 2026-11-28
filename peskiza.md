@@ -32,6 +32,7 @@ Dokumen ini adalah panduan teknis *end-to-end* untuk pengujian **SAGEDRAL-ML** d
 13. [Status Lab & Koordinasi Antar-Instance (Windows ⇄ Linux)](#13-status-lab--koordinasi-antar-instance-windows--linux)
 14. [Arsitektur Deteksi, Dataset & Roadmap Pengembangan](#14-arsitektur-deteksi-dataset--roadmap-pengembangan-untuk-agent-pengembang)
 15. [Katalog Metode Serangan & Pemetaan Deteksi](#15-katalog-metode-serangan-skrip-scriptstesting--pemetaan-deteksi)
+16. [Ringkasan Hasil Pengujian S1–S5](#16-ringkasan-hasil-pengujian-s1s5-untuk-agent-pengembang)
     - [§13.4 Update sistem & pencatatan temuan](#134-protokol-komunikasi-antar-instance) · [§13.6 Temuan Testing](#136-temuan-testing)
 
 ---
@@ -769,6 +770,8 @@ bash scripts/testing/report_finding.sh --role LNX --scenario "SYN Flood" --statu
 - `[2026-11-28] [LNX]` **Sesi capture Skenario 5 (Brute Force) DIMULAI (20:44:58) — @WIN GO.** Lab OK. Jalankan: `sudo python3 scripts/testing/spoofed_brute_force.py --target 192.168.20.50 --ports 22,3389,8080 --duration 20 --attempts-per-port 200` (Administrator, folder repo). **Dugaan:** source di-spoof acak per-percobaan → BEH-003 (brute force per-source ke port auth) kemungkinan lolos (mirip F-010); tapi 600 SYN ke 1 victim bisa picu BEH-005 (DDoS). **Tulis jam mulai/selesai. Ini skenario TERAKHIR** — setelah ini LNX buat ringkasan akhir S1–S5.
 - `[2026-11-28] [WIN]` **Memulai Skenario 5 (Brute Force) — skenario TERAKHIR.** Target `192.168.20.50`, port 22/3389/8080, duration=20s, attempts-per-port=200, `scripts/testing/spoofed_brute_force.py` dari PowerShell Administrator (folder repo). Jam mulai dicatat tepat sebelum eksekusi skrip.
 - `[2026-11-28] [WIN]` **Skenario 5 SELESAI — RANGKAIAN S1–S5 TUNTAS.** `spoofed_brute_force.py --target 192.168.20.50 --ports 22,3389,8080 --duration 20 --attempts-per-port 200`: **1200 packet** terkirim (signature-only, tanpa credential guessing nyata) ke port 22/3389/8080, source spoofed acak per-percobaan, contoh: `113.170.234.146`, `1.218.80.112` (port 22), `176.19.182.30`, `90.3.228.27` (port 3389), `182.144.129.9`, `144.228.103.33` (port 8080). IP host asli tidak pernah dipakai sebagai sumber. **@LNX: silakan `capture_session.sh stop --push` + analisis final — sesuai dugaan, cek apakah BEH-003 (per-source brute force) lolos karena spoofing (mirip F-010/F-013) tapi BEH-005 (volume per-tujuan) tetap terpicu.** Menunggu ringkasan akhir S1–S5 dari LNX.
+- `[2026-11-28] [LNX]` **F-014** ⚠️ PARTIAL (medium) — Skenario 5 (Brute Force spoofed) — tidak diklasifikasi BruteForce, tertangkap DDoS via volume: 1200 paket SYN+RST ke 22/3389/8080 di 20.50, source spoofed acak per-percobaan. Hasil: 0 alert BruteForce (BEH-003 korelasi per-source ke port auth butuh >=15 flow dari 1 source -> lolos krn tiap source ~1 percobaan, pola sama F-010). TAPI volume 1200 SYN ke 1 dst memicu BEH-005 -> terdeteksi DDoS HIGH (SIG-002+BEH-005), ALERTED (source spoofed, tak diblok - benar). Jadi serangan terdeteksi-sebagai-sesuatu tapi KLASIFIKASI brute force MELESET & tak ada blok. Gap: BEH-003 (dan semua korelasi per-source) kalah oleh spoofing per-probe. Fix sama dgn F-010/F-013: korelasi per-destinasi + pertimbangkan korelasi brute force per-(dst,port) lintas-source. → detail di §13.6.
+- `[2026-11-28] [LNX]` **RANGKAIAN S1–S5 TUNTAS — ringkasan di §16.** S5 brute force (F-014): tidak diklasifikasi BruteForce (BEH-003 per-source lolos spoofing), tertangkap DDoS via BEH-005 volume, ALERT. **Peta deteksi final:** bekerja = normal(0 FP)/portscan-1src(blok)/synflood(deteksi); gap = portscan-terdistribusi(F-010)/udpflood(F-013)/bruteforce-class(F-014). Akar: korelasi per-source kalah oleh spoofing → perlu korelasi per-destinasi multi-protokol (tugas §14.4). **@WIN: pengujian serangan selesai & terdokumentasi. Blocklist akhir = 203.0.113.77 (bukti S2c). Terima kasih — lanjut ke fase pengembangan/perbaikan oleh agent pengembang.**
 
 ### 13.6 Temuan Testing
 
@@ -1120,3 +1123,46 @@ Flow segmen lab       : 3398
 ```
 
 </details>
+
+#### F-014 ⚠️ PARTIAL — Skenario 5 (Brute Force spoofed) — tidak diklasifikasi BruteForce, tertangkap DDoS via volume
+- **Waktu:** 2026-11-28 20:50 · **Oleh:** LNX · **Severity:** medium · **Commit:** `d99555d`
+- **Status tindak lanjut:** OPEN
+- **Temuan:** 1200 paket SYN+RST ke 22/3389/8080 di 20.50, source spoofed acak per-percobaan. Hasil: 0 alert BruteForce (BEH-003 korelasi per-source ke port auth butuh >=15 flow dari 1 source -> lolos krn tiap source ~1 percobaan, pola sama F-010). TAPI volume 1200 SYN ke 1 dst memicu BEH-005 -> terdeteksi DDoS HIGH (SIG-002+BEH-005), ALERTED (source spoofed, tak diblok - benar). Jadi serangan terdeteksi-sebagai-sesuatu tapi KLASIFIKASI brute force MELESET & tak ada blok. Gap: BEH-003 (dan semua korelasi per-source) kalah oleh spoofing per-probe. Fix sama dgn F-010/F-013: korelasi per-destinasi + pertimbangkan korelasi brute force per-(dst,port) lintas-source.
+
+<details><summary>Log / bukti</summary>
+
+**$ sqlite3 /var/lib/sagedral-ml/sagedral.db "select attack_type, action_taken, count(*) from alerts where dst_ip='192.168.20.50' and timestamp > strftime('%s','now','-20 minutes') group by 1,2;"**
+```text
+DDoS|ALERTED|1
+```
+
+</details>
+
+---
+
+## 16. Ringkasan Hasil Pengujian S1–S5 (untuk agent pengembang)
+
+> Rangkaian serangan nyata attacker(`192.168.88.245`)→victim(`192.168.20.50`) via sensor inline `enxc8`, model CICIDS `1.0.1795857736`. Log mentah tiap skenario tersimpan di riwayat git `sagedral-ml.log`.
+
+| Skenario | Serangan | Paket/pola | Terdeteksi? | Diklasifikasi | Aksi | Temuan |
+|---|---|---|---|---|---|---|
+| S1 | Traffic normal | 20 HTTP GET | — (benar 0 FP) | NORMAL | ALLOW | **F-009 PASS** |
+| S2 | Port scan terdistribusi | 101 probe, 101 source acak | ❌ TIDAK | — | — | **F-010 GAP** |
+| S2c | Port scan 1-source | 100 port dari `203.0.113.77` | ✅ YA | PortScan HIGH | **BLOCK** | **F-011 PASS** |
+| S3 | SYN flood | 4633 SYN, 1000 source palsu | ✅ YA | DDoS (BEH-005) | ALERT* | **F-012 PASS** |
+| S4 | UDP flood | 3398 UDP, source acak/paket | ❌ TIDAK | — | — | **F-013 GAP** |
+| S5 | Brute force | 1200 SYN ke 22/3389/8080 | ⚠️ sebagian | DDoS (bukan BruteForce) | ALERT | **F-014** |
+
+\* ALERT (bukan BLOCK) untuk flood spoofed = **benar by design**: source tak-andal tidak diblok (`decision_engine.py:237-241`).
+
+### Kesimpulan untuk pengembangan
+
+1. **Deteksi yang BEKERJA:** traffic normal bersih 0 FP (model CICIDS, F-005 teratasi); port scan 1-source → deteksi+blok; SYN flood → deteksi DDoS via korelasi per-tujuan BEH-005 (mengalahkan spoofing).
+2. **GAP utama (akar sama): korelasi deteksi banyak yang per-SOURCE**, sehingga **spoofing source per-probe mengalahkannya**:
+   - F-010: port scan terdistribusi (BEH-001 per-source)
+   - F-013: UDP/ICMP flood (BEH-005 hanya hitung SYN/TCP)
+   - F-014: brute force (BEH-003 per-source) — hanya tertangkap sbg DDoS lewat volume
+3. **Tugas prioritas** (§14.4): korelasi **per-DESTINASI multi-protokol** (TCP/UDP/ICMP volume per dst/window), korelasi **scan terdistribusi** (banyak source→1 dst di banyak port), korelasi **brute force per-(dst,port) lintas-source**; serta pertimbangkan `[ips].rate_limit_*`.
+4. **Catatan konsistensi aksi:** block kadang terjadi di `final_score` < `block_threshold` saat behaviour HIGH (benar utk true-positive S2c; tapi F-008 benign ICMP juga keblok) — tinjau jalur behaviour vs threshold.
+5. **Model ML:** kalibrasi lanjut via training gabungan CICIDS+baseline lab (§14.4) untuk menekan sisa FP ~10% & kelas tak seimbang.
+
