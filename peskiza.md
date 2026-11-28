@@ -1219,7 +1219,7 @@ Normal FP 1.1% · DDoS 99.7% · PortScan 99.8% · BruteForce 99.5% · DoS_Slowlo
 
 ## 17. Analisis Web UI / Dashboard & Roadmap Pengembangan (dari pemilik, 2026-11-28)
 
-> Analisis full-codebase atas keluhan pemilik: tak ada popup alert, PSI drift tinggi, blocked-IP kosong, grafik realtime waktu berubah-ubah, DB PostgreSQL+Docker one-install, redesign UI ala SentinelOne (anti-slop), konsistensi data↔UI. Dashboard = React (Vite+Tailwind+Recharts+react-hot-toast) di `sagedral_ml/dashboard/`, build statis disajikan dari `sagedral_ml/static/` oleh FastAPI (`api/main.py` SPAStaticFiles). Backend FastAPI + WebSocket `/ws/alerts`.
+> Analisis full-codebase atas keluhan pemilik: tak ada popup alert, PSI drift tinggi, blocked-IP kosong, grafik realtime waktu berubah-ubah, DB PostgreSQL native one-install, redesign UI ala SentinelOne (anti-slop), konsistensi data↔UI. Dashboard = React (Vite+Tailwind+Recharts+react-hot-toast) di `sagedral_ml/dashboard/`, build statis disajikan dari `sagedral_ml/static/` oleh FastAPI (`api/main.py` SPAStaticFiles). Backend FastAPI + WebSocket `/ws/alerts`.
 
 > [!NOTE]
 > **Status handoff (keputusan pemilik 2026-11-28):** §17 ini adalah **PLAN pengembangan untuk agent lain** — JANGAN dikerjakan di sesi uji LNX. Satu-satunya yang sudah diterapkan = fix realtime backend (§17.D ✅, atas persetujuan pemilik). Sisanya (notifikasi persisten, riwayat blokir, PostgreSQL native, redesign UI SentinelOne) = tugas agent pengembang. PostgreSQL **native (apt), BUKAN Docker**.
