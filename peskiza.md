@@ -30,6 +30,7 @@ Dokumen ini adalah panduan teknis *end-to-end* untuk pengujian **SAGEDRAL-ML** d
 11. [FASE 8: Monitoring Dashboard](#11-fase-8-monitoring-dashboard)
 12. [Troubleshooting](#12-troubleshooting)
 13. [Status Lab & Koordinasi Antar-Instance (Windows ⇄ Linux)](#13-status-lab--koordinasi-antar-instance-windows--linux)
+    - [§13.4 Update sistem & pencatatan temuan](#134-protokol-komunikasi-antar-instance) · [§13.6 Temuan Testing](#136-temuan-testing)
 
 ---
 
@@ -538,12 +539,93 @@ Poin evaluasi:
 4. Lapor di §13.5 setelah victim dapat IP `192.168.20.x`.
 
 ### 13.4 Protokol Komunikasi Antar-Instance
+> [!IMPORTANT]
+> **Aturan wajib untuk semua agent (WIN & LNX):**
+> 1. **Sebelum kerja:** `git fetch origin && git status -sb`. Jika tertinggal (`behind`) → `git pull --rebase`. Di Linux, bila ada perubahan kode dari agent lain → langsung terapkan: `sudo bash scripts/update.sh`.
+> 2. **Setiap perubahan** (script, kode, config, dokumen, konfigurasi perangkat) **wajib dicatat** di §13.5: apa yang diubah, file mana, cara menerapkan/menguji di device lain.
+> 3. **Sebelum push:** `git pull --rebase` lagi (hindari menimpa kerja agent lain), lalu `git commit` + `git push`. Jangan biarkan perubahan menggantung tanpa push.
+
 1. Tulis status di **§13.5** (append-only), format `[tanggal] [WIN|LNX] <pesan>`.
-2. `git add peskiza.md && git commit && git push`.
-3. Instance lain `git pull` sebelum kerja & sebelum menulis log.
+2. `git pull --rebase && git add -A && git commit && git push`.
+3. Instance lain `git pull` sebelum kerja & sebelum menulis log; terapkan perubahan kode via `scripts/update.sh`.
+
+**Update sistem ke versi terbaru (Linux SAGEDRAL-ML):**
+```bash
+cd ~/SAGEDRAL-ML-Smart-Adaptive-Guardian-for-Detection-Response-and-Adaptive-Learning-ML
+sudo bash scripts/update.sh            # pull origin + deps (jika berubah) + migrasi DB + restart + /healthz
+# opsi: --branch <b> | --no-pull | --full-deps | --no-restart | --no-backup | --retrain
+```
+Config, database, model & log tidak ditimpa; backup otomatis ke `/var/lib/sagedral-ml/backups/pre-update-*.tar.gz`. Log update: `/var/log/sagedral-ml-update.log`. Instalasi baru tetap pakai `sudo bash install.sh`.
+
+> [!CAUTION]
+> Jika NFQUEUE (§9.3) sudah terpasang, service berhenti sebentar selama update → traffic FORWARD tertahan. Lepas dulu (`sudo iptables -D FORWARD 1`) atau update di luar sesi uji.
+
+**Mencatat temuan testing (semua instance):**
+```bash
+bash scripts/testing/report_finding.sh --role LNX --scenario "SYN Flood" --status FAIL --severity high \
+     --msg "Alert muncul tapi paket tidak di-drop" --journal 80 --alerts 20 \
+     --cmd "sudo iptables -L FORWARD -n -v" --push
+```
+- Script memberi nomor `F-xxx`, menambah satu baris ringkas di **§13.5** dan blok lengkap + log (secret disensor) di **§13.6**, lalu commit & push.
+- Di Windows (WIN) tanpa bash: tulis manual dengan format yang sama (header `#### F-xxx <ikon> <STATUS> — <skenario>`, lampiran log di `<details>`).
+- Instance yang memperbaiki temuan: ubah `Status tindak lanjut: OPEN` → `FIXED (<commit>)` / `WONTFIX (<alasan>)`, tambah baris log di §13.5, lalu push. Instance penguji `git pull` → `sudo bash scripts/update.sh` → uji ulang → catat `F-xxx` baru bila masih gagal (rujuk ID lama).
 
 ### 13.5 Log Koordinasi (append-only)
 - `[2026-11-28] [WIN]` Audit MikroTik selesai via API. Config inti sesuai. Perbaiki 2 DNS kosong → `8.8.8.8,1.1.1.1`. `ether1` link up, default route active. Bloker: MikroTik tak bisa ping `10.10.10.1` (menunggu LNX hidupkan `enxc8`).
 - `[2026-11-28] [WIN]` Desain dikunci **R2**: victim di **AP Wi-Fi Linux** `192.168.20.0/24`, attacker `192.168.88.x` (kabel), target serangan = IP asli victim `192.168.20.50`. Route `192.168.20.0/24 → 10.10.10.1` ditambah di MikroTik (active).
 - `[2026-11-28] [WIN]` **Dokumen di-refactor penuh ke desain R2** (diagram Mermaid/ASCII, semua tabel, FASE 1–8, skenario serangan → `192.168.20.50`, troubleshooting). Kredensial diganti placeholder.
 - `[2026-11-28] [WIN]` **Wi-Fi MikroTik dibuang total.** `wlan1` di-`disabled=yes` & dikeluarkan dari `bridge-local` via API (bridge-local kini hanya `ether2-master-local`). Management/dashboard **hanya via kabel `ether3`**. Dokumen disesuaikan (hardware table, diagram, IP table, FASE 2, FASE 8, §13). **@LNX: kerjakan §13.3 secara berurutan, lapor di sini setelah victim dapat IP.**
+- `[2026-11-28] [LNX]` **Script baru: `scripts/update.sh`** — update sistem dari GitHub: `git pull --ff-only` (sebagai pemilik repo) → backup config+DB → reinstall deps hanya jika `requirements.txt`/`pyproject.toml` berubah → `database migrate` → `config validate` → refresh unit systemd (dengan preflight, lihat F-001) → restart + cek `/healthz`; bila gagal tampilkan perintah rollback. Pakai: `sudo bash scripts/update.sh` (opsi `--help`). Log: `/var/log/sagedral-ml-update.log`.
+- `[2026-11-28] [LNX]` **Script baru: `scripts/testing/report_finding.sh`** — catat temuan `F-xxx` ke §13.5 (ringkas) + §13.6 (detail + log journal/alerts/file/output perintah, secret disensor), opsi `--push` untuk commit+push otomatis. Dokumentasi di §13.4. **@WIN:** jika tidak ada bash, tulis temuan manual dengan format yang sama.
+- `[2026-11-28] [LNX]` **Protokol §13.4 diperketat:** selalu `fetch`/`pull` sebelum kerja & sebelum push, semua perubahan wajib dicatat di §13.5, Linux langsung terapkan perubahan kode via `update.sh`. Bagian baru **§13.6 Temuan Testing** ditambahkan.
+- `[2026-11-28] [LNX]` **F-001** ❌ FAIL (high) — Update/Deploy — unit systemd: Unit di repo (User=sagedral, ProtectHome=true) berbeda dgn unit terpasang (User=root). Editable install menunjuk ke repo di /home/gaio (mode 0750), jadi bila unit repo dipasang, service tidak bisa import sagedral_ml lalu mati. update.sh sekarang menahan unit lama + memberi peringatan. Fix permanen: clone repo ke /opt/sagedral-ml/src lalu jalankan install.sh dari sana, atau sesuaikan unit. → detail di §13.6.
+
+### 13.6 Temuan Testing
+
+> Diisi oleh `scripts/testing/report_finding.sh` (atau manual dengan format sama). Satu blok per temuan, nomor `F-xxx` naik terus; jangan hapus temuan lama — ubah status tindak lanjutnya saja.
+
+#### F-001 ❌ FAIL — Update/Deploy — unit systemd
+- **Waktu:** 2026-11-28 16:46 · **Oleh:** LNX · **Severity:** high · **Commit:** `24f19ef`
+- **Status tindak lanjut:** OPEN
+- **Temuan:** Unit di repo (User=sagedral, ProtectHome=true) berbeda dgn unit terpasang (User=root). Editable install menunjuk ke repo di /home/gaio (mode 0750), jadi bila unit repo dipasang, service tidak bisa import sagedral_ml lalu mati. update.sh sekarang menahan unit lama + memberi peringatan. Fix permanen: clone repo ke /opt/sagedral-ml/src lalu jalankan install.sh dari sana, atau sesuaikan unit.
+
+<details><summary>Log / bukti</summary>
+
+**$ diff /etc/systemd/system/sagedral-ml.service systemd/sagedral-ml.service**
+```text
+10,11c10,11
+< User=root
+< Group=root
+---
+> User=sagedral
+> Group=sagedral
+13,14c13,14
+< UMask=0022
+< Environment=HOME=/root
+---
+> UMask=0027
+> Environment=HOME=/var/lib/sagedral-ml
+23a24,38
+> NoNewPrivileges=true
+> CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW
+> AmbientCapabilities=CAP_NET_ADMIN CAP_NET_RAW
+> ProtectSystem=strict
+> ProtectHome=true
+> PrivateTmp=true
+> PrivateDevices=false
+> ProtectKernelTunables=true
+> ProtectKernelModules=true
+> ProtectControlGroups=true
+> RestrictSUIDSGID=true
+> LockPersonality=true
+> RestrictRealtime=true
+> SystemCallArchitectures=native
+> ReadWritePaths=/etc/sagedral /var/lib/sagedral-ml /var/log/sagedral-ml.log
+```
+
+**$ ls -ld /home/gaio; cat /opt/sagedral-ml/venv/lib/python3*/site-packages/_editable_impl_sagedral_ml.pth**
+```text
+drwxr-x--- 32 gaio gaio 4096 Nov 28 16:40 /home/gaio
+/home/gaio/SAGEDRAL-ML-Smart-Adaptive-Guardian-for-Detection-Response-and-Adaptive-Learning-ML```
+
+</details>
