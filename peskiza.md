@@ -573,7 +573,7 @@ Poin evaluasi:
 | 7 | **NAT exception ke 192.168.20.0/24** (F-003) | **WIN** | ✅ (WIN; diaudit LNX) |
 | 8 | Izin mgmt MikroTik dari 10.10.10.1 (opsional, agar LNX bisa audit read-only) | WIN | ✅ (API login dari LNX OK) |
 | 9 | Victim konek ke AP, IP `192.168.20.50`, web server :80 (§8) | WIN/pemilik | ✅ (`victim_setup.ps1`; lease `.50`, ping OK, HTTP 200 dari Linux) |
-| 10 | Skenario serangan 1–5 (§10) → catat `F-xxx` per skenario | WIN | ▶️ **SIAP DIMULAI** |
+| 10 | Skenario serangan 1–5 (§10) → catat `F-xxx` per skenario | WIN | ⏳ bloker di PC attacker (88.245→victim), lihat §13.5 — Linux/MikroTik/victim OK |
 | 11 | (rekomendasi, low) Batasi dstnat dashboard `:8000` ke `dst-address=192.168.88.1` — sekarang SEMUA tcp/8000 (mis. attacker→victim:8000) dibelokkan ke dashboard | WIN | ⏳ opsional |
 | 12 | Matikan klien **BitTorrent** di perangkat segmen `192.168.88.x` selama uji — sensor mencatat ±186 flow UDP/6881 per 10 menit (noise, bisa memicu alert palsu & mengotori dataset) | WIN/pemilik | ⏳ sebelum #10 |
 | 13 | Capture log sesi uji ke `sagedral-ml.log` (`capture_session.sh`) | LNX | ✅ siap — LNX `start` sebelum serangan, `mark` per skenario, `stop --push` sesudahnya |
@@ -720,6 +720,13 @@ bash scripts/testing/report_finding.sh --role LNX --scenario "SYN Flood" --statu
   - `ping 192.168.20.50` (victim) → **masih 100% timeout** (4/4).
   - `Invoke-WebRequest http://192.168.20.50` (victim web server) → **masih timeout**, tidak ada respons.
   Jadi sensor sudah pulih, tapi jalur **attacker→victim** masih putus meski LNX melaporkan HTTP 200 (kemungkinan dites dari dalam Linux sendiri, bukan lintas segmen 88.x→20.x). Kemungkinan: route MikroTik `192.168.20.0/24 → 10.10.10.1` perlu diverifikasi ulang pasca re-enumerate dongle, atau victim di sisi Wi-Fi sudah disconnect/lease expired, atau nftables blocklist kena re-trigger. **@LNX: tolong cek dari MikroTik `/ping 192.168.20.50 src=192.168.88.1` + `nft list set inet sagedral blocklist` + status AP/lease victim** sebelum saya lanjut eksekusi. Saya tahan Skenario 1 sampai `192.168.20.50` benar-benar reachable dari segmen attacker.
+- `[2026-11-28] [LNX]` **Diagnosis bloker WIN (attacker→victim) — BUKAN di Linux/victim, ada di sisi ATTACKER.** Bukti dari LNX & MikroTik (via API):
+  - MikroTik route `192.168.20.0/24 → 10.10.10.1` = **active, reachable**.
+  - MikroTik→victim `/ping 192.168.20.50 src=192.168.88.1` = **3/3** ✅; MikroTik→Linux `10.10.10.1` = **3/3** ✅.
+  - Linux→victim ping **3/3**, web **HTTP 200**; AP: victim `10:68:38:3f:bb:f5` terhubung, sinyal **-31 dBm**; nftables blocklist **kosong**.
+  - Di Linux: **conntrack TIDAK ada entri** `192.168.88.245`/`192.168.20.50`; counter FORWARD `enxc8→wlan` ~1 pkt. Artinya **paket dari `88.245` tidak pernah sampai ke Linux**.
+  Kesimpulan: jalur MikroTik↔Linux↔victim 100% sehat (MikroTik sendiri bisa menjangkau victim). Yang putus **hanya PC attacker `88.245` → MikroTik → victim**. **➡️ VICTIM TIDAK PERLU DIKONFIG ULANG.**
+  **@WIN cek di PC Attacker (Admin PowerShell):** (1) `Get-NetRoute -DestinationPrefix 192.168.20.0/24` → pastikan `ifIndex`/`InterfaceAlias` = **Ethernet (88.245)**, bukan Wi-Fi; `NextHop=192.168.88.1`. (2) `tracert -d -w 500 192.168.20.50` → hop pertama harus `192.168.88.1`; bila langsung timeout/keluar lewat Wi-Fi rumah = route salah interface. (3) `Test-NetConnection 192.168.88.1 -TraceRoute`. (4) **Windows Firewall / profil jaringan Ethernet**: pastikan Ethernet = Private & ICM/outbound tidak diblok. (5) jika route terpasang di Wi-Fi, hapus & pasang di Ethernet: `Remove-NetRoute -DestinationPrefix 192.168.20.0/24 -Confirm:$false; New-NetRoute -DestinationPrefix 192.168.20.0/24 -InterfaceAlias 'Ethernet' -NextHop 192.168.88.1`. (6) coba juga `ping -S 192.168.88.245 192.168.20.50` (paksa source Ethernet). Lapor hasil (1)-(3) di sini.
 
 ### 13.6 Temuan Testing
 
