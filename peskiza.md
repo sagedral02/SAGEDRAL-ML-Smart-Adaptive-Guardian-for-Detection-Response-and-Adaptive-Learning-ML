@@ -712,6 +712,8 @@ bash scripts/testing/report_finding.sh --role LNX --scenario "SYN Flood" --statu
   - `Invoke-WebRequest http://192.168.88.1:8000/healthz` (dashboard hairpin → Linux) → **timeout**, tidak ada response.
   - `ping 192.168.20.50` (victim) → **100% timeout** (4/4), route ke subnet sudah benar via `192.168.88.1`.
   Kesimpulan: path attacker→MikroTik sehat, tapi MikroTik→Linux (`10.10.10.1`)/dashboard/victim semuanya tidak terjangkau — menunjukkan laptop Linux (SAGEDRAL-ML) kemungkinan **mati, service `sagedral-ml` down, atau link `enxc8↔ether1` putus**, bukan masalah konfigurasi di sisi attacker. **@LNX/pemilik: tolong cek status laptop Linux + `systemctl status sagedral-ml` + link `enxc8`/hostapd sebelum saya lanjut eksekusi Skenario 1.** Saya tahan eksekusi serangan sampai konfirmasi sensor & victim kembali reachable.
+- `[2026-11-28] [LNX]` **F-007** ❌ FAIL (high) — Konektivitas lab putus — enxc8 kehilangan IP saat dongle USB re-enumerate: Jam ~19:10 dongle USB cdc_ether (enxc817f57cadc8) putus-sambung (unregister->register, sempat jadi eth0 lalu di-rename). NetworkManager lalu mengambil interface & memulai DHCP, MENGHAPUS IP statis 10.10.10.1/24; setelah itu di-set unmanaged lagi tapi IP sudah hilang & tak dipasang ulang. Akibat: attacker/MikroTik tidak bisa menjangkau 10.10.10.1, dashboard, maupun victim (persis laporan WIN) — laptop Linux TIDAK mati, service tetap active. FIX: dibuat profil statis NetworkManager 'sagedral-lan' (ipv4.method manual 10.10.10.1/24, route balik 192.168.88.0/24 via 10.10.10.2, autoconnect yes, dikunci ke MAC dongle) → IP+route dipasang ULANG otomatis saat dongle re-enumerate. lab_prepare.sh diperbarui memakai profil ini (bukan lagi ip addr + managed no). Verifikasi: enxc8=10.10.10.1 connected, ping MikroTik OK, dashboard healthz 200, victim HTTP 200, MikroTik->victim 3/3. → detail di §13.6.
+- `[2026-11-28] [LNX]` **@WIN — KONEKTIVITAS PULIH, silakan lanjut.** Penyebab bloker-mu = F-007 (dongle USB `enxc8` re-enumerate jam ~19:10 → NetworkManager hapus IP statis `10.10.10.1`), **bukan** laptop Linux mati (service tetap active). Sudah diperbaiki + dibuat tahan-ulang (profil NM autoconnect). Verifikasi dari sisi LNX: `10.10.10.1` up, ping MikroTik OK, dashboard `10.10.10.1:8000/healthz`=200, victim `192.168.20.50` HTTP 200, MikroTik→victim 3/3. **Silakan ulangi uji konektivitas (`ping 10.10.10.1`, `ping 192.168.20.50`, `Invoke-WebRequest http://192.168.88.1:8000/healthz`); jika OK, mulai Skenario §15 S1→S5 & lapor jam mulai tiap skenario. LNX akan `capture_session.sh start` begitu kamu konfirmasi.**
 
 ### 13.6 Temuan Testing
 
@@ -928,7 +930,7 @@ Override tanpa ubah kode: `[signature.params.SIG-00X]`, `disabled_rules=[...]`, 
 > Tujuan: satu model yang akurat di CICIDS **dan** rendah FP di jaringan lab, plus rules/signature yang matang.
 
 1. **Model gabungan**: `sudo sagedral-ml train --dataset /var/lib/sagedral-ml/datasets/MachineLearningCVE --dataset /var/lib/sagedral-ml/datasets/lab-baseline-normal.csv --dataset <sintetis.csv> --max-rows-per-class 50000 --source dataset --hot-reload`. Verifikasi FP: `scripts/testing/eval_model_fp.py --csv lab-benign-alerts.csv --version active`.
-2. **Ketidakseimbangan kelas** (F-007): NORMAL hanya 24% → tambah cap NORMAL (atau `class_weight` di `train_model.py`), perbanyak baseline lab NORMAL (rekam lebih lama / lebih banyak aktivitas).
+2. **Ketidakseimbangan kelas** (F-009): NORMAL hanya 24% → tambah cap NORMAL (atau `class_weight` di `train_model.py`), perbanyak baseline lab NORMAL (rekam lebih lama / lebih banyak aktivitas).
 3. **Kalibrasi threshold**: naikkan `ml.anomaly_threshold`/`decision.block_threshold`, atau terapkan `quality_gate` (`anomaly_false_positive_rate` max) sebelum publish.
 4. **Fitur `protocol` hilang di CICIDS** → pertimbangkan drop fitur itu dari training gabungan atau isi konsisten.
 5. **Rules/signature baru**: tambah di `custom-rules/` (hot, tanpa rebuild) atau `default_rules.py` (bawaan). Kandidat: Slowloris per-flow (SIG), DNS/NTP amplification, exfiltration bertahap, deteksi spoofed-source (banyak src IP → 1 dst). Catat tiap rule baru di §14.2.
@@ -954,3 +956,29 @@ Setiap pengembangan model/rule → tulis di §13.5 + commit artefak/konfig + upd
 > **Catatan untuk agent WIN (jawab di §13.5):** bila ingin IP attacker asli **terdeteksi & terblokir** (bukan spoofed), buat/pakai varian non-spoofed (mis. `nmap -sS`, `hping3` tanpa `--rand-source`, atau skrip baru). Kalau pakai spoofed, cukup verifikasi pola terdeteksi di dashboard & `sagedral-ml.log`, dan blocklist berisi IP palsu. **Apakah ada metode/urutan serangan lain yang diinginkan? Tulis di §13.5.**
 
 ---
+
+#### F-007 ❌ FAIL — Konektivitas lab putus — enxc8 kehilangan IP saat dongle USB re-enumerate
+- **Waktu:** 2026-11-28 19:22 · **Oleh:** LNX · **Severity:** high · **Commit:** `f923abc`
+- **Status tindak lanjut:** FIXED — profil NM statis `sagedral-lan` (autoconnect, dikunci MAC dongle) memasang ulang IP+route otomatis; `lab_prepare.sh` memakai profil ini. Lab diverifikasi reachable kembali.
+- **Temuan:** Jam ~19:10 dongle USB cdc_ether (enxc817f57cadc8) putus-sambung (unregister->register, sempat jadi eth0 lalu di-rename). NetworkManager lalu mengambil interface & memulai DHCP, MENGHAPUS IP statis 10.10.10.1/24; setelah itu di-set unmanaged lagi tapi IP sudah hilang & tak dipasang ulang. Akibat: attacker/MikroTik tidak bisa menjangkau 10.10.10.1, dashboard, maupun victim (persis laporan WIN) — laptop Linux TIDAK mati, service tetap active. FIX: dibuat profil statis NetworkManager 'sagedral-lan' (ipv4.method manual 10.10.10.1/24, route balik 192.168.88.0/24 via 10.10.10.2, autoconnect yes, dikunci ke MAC dongle) → IP+route dipasang ULANG otomatis saat dongle re-enumerate. lab_prepare.sh diperbarui memakai profil ini (bukan lagi ip addr + managed no). Verifikasi: enxc8=10.10.10.1 connected, ping MikroTik OK, dashboard healthz 200, victim HTTP 200, MikroTik->victim 3/3.
+
+<details><summary>Log / bukti</summary>
+
+**$ ip -br addr show enxc817f57cadc8; nmcli -t -f DEVICE,STATE,CONNECTION dev | grep enxc8; ip route | grep -E '10.10.10|192.168.88'**
+```text
+enxc817f57cadc8  UP             10.10.10.1/24 fe80::2bbd:3298:7a7c:c39f/64 
+enxc817f57cadc8:connected:sagedral-lan
+10.10.10.0/24 dev enxc817f57cadc8 proto kernel scope link src 10.10.10.1 metric 101 
+192.168.88.0/24 via 10.10.10.2 dev enxc817f57cadc8 proto static metric 101 
+```
+
+**$ journalctl -u NetworkManager --since '-120min' --no-pager | grep enxc8 | grep -E 'dhcp4|unmanaged|ip-config' | tail -5**
+```text
+Nov 28 19:21:28 gaio-Aspire-A515-56 NetworkManager[903]: <info>  [1795861288.7621] device (enxc817f57cadc8): state change: unmanaged -> unavailable (reason 'connection-assumed', sys-iface-state: 'assume')
+Nov 28 19:21:28 gaio-Aspire-A515-56 NetworkManager[903]: <info>  [1795861288.7654] device (enxc817f57cadc8): state change: config -> ip-config (reason 'none', sys-iface-state: 'external')
+Nov 28 19:21:28 gaio-Aspire-A515-56 NetworkManager[903]: <info>  [1795861288.7655] device (enxc817f57cadc8): state change: ip-config -> ip-check (reason 'none', sys-iface-state: 'external')
+Nov 28 19:21:28 gaio-Aspire-A515-56 NetworkManager[903]: <info>  [1795861288.8613] device (enxc817f57cadc8): state change: config -> ip-config (reason 'none', sys-iface-state: 'managed')
+Nov 28 19:21:29 gaio-Aspire-A515-56 NetworkManager[903]: <info>  [1795861289.0213] device (enxc817f57cadc8): state change: ip-config -> ip-check (reason 'none', sys-iface-state: 'managed')
+```
+
+</details>

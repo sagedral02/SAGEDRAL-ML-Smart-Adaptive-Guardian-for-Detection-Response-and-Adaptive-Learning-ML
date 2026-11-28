@@ -55,10 +55,27 @@ if [[ "${ACTION}" == "up" ]]; then
 
     step "LAN ${LAN:-<tidak ada>} -> MikroTik"
     if [[ -n "${LAN}" && -e "/sys/class/net/${LAN}" ]]; then
-        command -v nmcli >/dev/null && nmcli dev set "${LAN}" managed no 2>/dev/null
-        ip addr replace "${LAN_IP}" dev "${LAN}"
-        ip link set "${LAN}" up
-        ip route replace "${ATTACKER_NET}" via "${MIKROTIK_IP}" dev "${LAN}"
+        if command -v nmcli >/dev/null; then
+            # Profil statis NM (autoconnect) supaya IP + route balik dipasang ULANG
+            # otomatis saat dongle USB putus-sambung / re-enumerate (F-007).
+            MAC="$(cat "/sys/class/net/${LAN}/address" 2>/dev/null)"
+            if ! nmcli -g connection.id connection show sagedral-lan >/dev/null 2>&1; then
+                nmcli connection add type ethernet con-name sagedral-lan ifname "${LAN}" \
+                    ipv4.method manual ipv4.addresses "${LAN_IP}" ipv6.method link-local \
+                    connection.autoconnect yes connection.autoconnect-priority 100 \
+                    ${MAC:+802-3-ethernet.mac-address "${MAC}"} >/dev/null 2>&1
+            fi
+            nmcli connection modify sagedral-lan ipv4.method manual ipv4.addresses "${LAN_IP}" \
+                connection.interface-name "${LAN}" ipv4.routes "${ATTACKER_NET} ${MIKROTIK_IP}" \
+                connection.autoconnect yes >/dev/null 2>&1
+            nmcli device set "${LAN}" managed yes >/dev/null 2>&1
+            nmcli connection up sagedral-lan >/dev/null 2>&1 \
+                || { ip addr replace "${LAN_IP}" dev "${LAN}"; ip link set "${LAN}" up; ip route replace "${ATTACKER_NET}" via "${MIKROTIK_IP}" dev "${LAN}"; }
+        else
+            ip addr replace "${LAN_IP}" dev "${LAN}"
+            ip link set "${LAN}" up
+            ip route replace "${ATTACKER_NET}" via "${MIKROTIK_IP}" dev "${LAN}"
+        fi
     else
         warn "Dongle LAN tidak terdeteksi — colok ulang dongle USB lalu jalankan 'up' lagi."
     fi
