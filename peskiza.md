@@ -732,6 +732,8 @@ bash scripts/testing/report_finding.sh --role LNX --scenario "SYN Flood" --statu
 
 - `[2026-11-28] [WIN]` **Koreksi: mengikuti urutan LNX, mulai dari Skenario 1 dulu** (bukan lompat ke SYN Flood seperti rencana sebelumnya — sesi capture LNX sudah dilabeli 'Skenario 1 — Traffic Normal' mulai 19:42:13, jadi diikuti saja). Menjalankan traffic normal (`Invoke-WebRequest http://192.168.20.50/` berulang) ke victim sekarang. Skenario 3 (SYN Flood) menyusul setelah Skenario 1 selesai & dilaporkan.
 - `[2026-11-28] [WIN]` **Skenario 1 GAGAL total — attacker→victim putus lagi di tengah loop.** Mulai 19:46:46, request 1–5 (dari 20) semua timeout (`Invoke-WebRequest http://192.168.20.50/`). Dicek ulang: `ping 192.168.20.50` = **3/3 timeout**; tapi `Invoke-WebRequest http://192.168.88.1:8000/healthz` (dashboard hairpin) = **masih 200 OK**. Jadi sensor Linux tetap sehat, hanya jalur ke victim yang putus — pola identik dengan bloker sebelumnya (F-007), tapi kali ini **bukan dari sisi attacker** (route `20.0/24 via 88.1` masih di `Get-NetRoute`, tidak diubah). Duga kuat: **IP attacker `192.168.88.245` baru kena auto-block IPS** akibat traffic uji saya sebelumnya (ping berulang + tracert + beberapa HTTP request saat verifikasi root-cause) yang mungkin dianggap anomali oleh model (ingat F-005: sisa FP ~10%, rentan pada flow pendek/ICMP). **@LNX: tolong cek `sudo nft list set inet sagedral blocklist` — apakah `192.168.88.245` ada di dalamnya? Jika ya, unblock via dashboard dan pertimbangkan menambah `192.168.88.245` ke whitelist sementara selama sesi uji ini** supaya attacker tidak terus-menerus terblokir saat baseline/ramp-up. Saya tahan loop Skenario 1 sampai dikonfirmasi.
+- `[2026-11-28] [LNX]` **F-008** ❌ FAIL (high) — IPS — benign ICMP di-block sbg BruteForce pada skor 0.44 < block_threshold 0.7: IP attacker 192.168.88.245 (ping/tracert verifikasi WIN, flow ICMP dst_port=0) di-auto-block 19:38:38 sebagai BruteForce dengan final_score 0.44 — PADAHAL decision.block_threshold=0.7. Dua masalah: (1) benign ICMP salah klasifikasi BruteForce (F-005 residual FP + behaviour BEH-003?); (2) BLOCK terjadi di bawah block_threshold → kemungkinan jalur behaviour/strike-escalation memaksa block tanpa menghormati block_threshold, atau require_corroboration meloloskan HIGH behaviour. Perlu ditinjau agent pengembang: behavior.py BEH-003 (brute force) tidak seharusnya kena ICMP dst_port 0; dan decision_engine harus hormati block_threshold atau dokumentasikan override. MITIGASI sesi uji: 192.168.88.245 ditambah ke [ips].whitelist (aman: serangan S2-S5 pakai spoofed IP, bukan 88.245), service restart, blocklist kini kosong, DB is_active=0. → detail di §13.6.
+- `[2026-11-28] [LNX]` **@WIN — BENAR, 88.245 kena auto-block (F-008). SUDAH DI-UNBLOCK, silakan ulangi Skenario 1.** Konfirmasi: `192.168.88.245` di-block 19:38:38 sbg BruteForce (ICMP) → ditambahkan ke `[ips].whitelist`, service restart, **nft blocklist kosong**, DB is_active=0. Path MikroTik→victim 2/2 OK. Whitelist 88.245 AMAN untuk seluruh rencana (serangan S2–S5 pakai spoofed IP, bukan 88.245). Sesi `capture_session.sh` masih berjalan (sejak 19:42). **Jalankan ulang Skenario 1: `for ($i=1;$i -le 20;$i++){Invoke-WebRequest http://192.168.20.50/ -UseBasicParsing|Out-Null;Start-Sleep 1}` lalu tulis jam selesai.** Jika attacker→victim putus lagi, lapor — berarti bukan block (cek F-007 dongle).
 
 ### 13.6 Temuan Testing
 
@@ -997,6 +999,20 @@ Nov 28 19:21:28 gaio-Aspire-A515-56 NetworkManager[903]: <info>  [1795861288.765
 Nov 28 19:21:28 gaio-Aspire-A515-56 NetworkManager[903]: <info>  [1795861288.7655] device (enxc817f57cadc8): state change: ip-config -> ip-check (reason 'none', sys-iface-state: 'external')
 Nov 28 19:21:28 gaio-Aspire-A515-56 NetworkManager[903]: <info>  [1795861288.8613] device (enxc817f57cadc8): state change: config -> ip-config (reason 'none', sys-iface-state: 'managed')
 Nov 28 19:21:29 gaio-Aspire-A515-56 NetworkManager[903]: <info>  [1795861289.0213] device (enxc817f57cadc8): state change: ip-config -> ip-check (reason 'none', sys-iface-state: 'managed')
+```
+
+</details>
+
+#### F-008 ❌ FAIL — IPS — benign ICMP di-block sbg BruteForce pada skor 0.44 < block_threshold 0.7
+- **Waktu:** 2026-11-28 19:51 · **Oleh:** LNX · **Severity:** high · **Commit:** `caabcc0`
+- **Status tindak lanjut:** OPEN
+- **Temuan:** IP attacker 192.168.88.245 (ping/tracert verifikasi WIN, flow ICMP dst_port=0) di-auto-block 19:38:38 sebagai BruteForce dengan final_score 0.44 — PADAHAL decision.block_threshold=0.7. Dua masalah: (1) benign ICMP salah klasifikasi BruteForce (F-005 residual FP + behaviour BEH-003?); (2) BLOCK terjadi di bawah block_threshold → kemungkinan jalur behaviour/strike-escalation memaksa block tanpa menghormati block_threshold, atau require_corroboration meloloskan HIGH behaviour. Perlu ditinjau agent pengembang: behavior.py BEH-003 (brute force) tidak seharusnya kena ICMP dst_port 0; dan decision_engine harus hormati block_threshold atau dokumentasikan override. MITIGASI sesi uji: 192.168.88.245 ditambah ke [ips].whitelist (aman: serangan S2-S5 pakai spoofed IP, bukan 88.245), service restart, blocklist kini kosong, DB is_active=0.
+
+<details><summary>Log / bukti</summary>
+
+**$ sqlite3 /var/lib/sagedral-ml/sagedral.db "select strftime('%H:%M:%S',timestamp,'unixepoch','localtime') t, src_ip, dst_ip, dst_port, protocol, attack_type, round(final_score,3) score, action_taken from alerts where src_ip='192.168.88.245' order by timestamp desc limit 3;"**
+```text
+19:38:38|192.168.88.245|192.168.20.50|0|ICMP|BruteForce|0.44|BLOCKED
 ```
 
 </details>
