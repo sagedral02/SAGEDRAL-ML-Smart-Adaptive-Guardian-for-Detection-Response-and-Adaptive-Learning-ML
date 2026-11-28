@@ -13,6 +13,13 @@
 #   sudo bash scripts/update.sh --no-restart   # jangan restart service
 #   sudo bash scripts/update.sh --no-backup    # lewati backup pre-update
 #   sudo bash scripts/update.sh --retrain      # latih ulang model setelah update
+#   sudo bash scripts/update.sh --auto         # mode timer: diam bila tidak ada commit baru
+#
+# Auto-update (selaras otomatis dengan push agent lain):
+#   sudo bash scripts/update.sh --install-timer    # cek GitHub tiap 5 menit
+#   sudo bash scripts/update.sh --remove-timer
+#   sudo touch /etc/sagedral/auto-update.pause     # tahan auto-update saat sesi uji
+#   sudo rm    /etc/sagedral/auto-update.pause     # lanjutkan
 # ==============================================================================
 set -euo pipefail
 
@@ -22,7 +29,7 @@ warn()  { echo -e "${YELLOW}[WARN]${NC} $1"; }
 error() { echo -e "${RED}[ERROR]${NC} $1"; exit 1; }
 
 BRANCH=""
-DO_PULL=1; FULL_DEPS=0; DO_RESTART=1; DO_BACKUP=1; DO_RETRAIN=0
+DO_PULL=1; FULL_DEPS=0; DO_RESTART=1; DO_BACKUP=1; DO_RETRAIN=0; AUTO=0; TIMER=""
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --branch)     BRANCH="${2:?--branch butuh nama branch}"; shift 2 ;;
@@ -31,7 +38,10 @@ while [[ $# -gt 0 ]]; do
         --no-restart) DO_RESTART=0; shift ;;
         --no-backup)  DO_BACKUP=0; shift ;;
         --retrain)    DO_RETRAIN=1; shift ;;
-        -h|--help)    sed -n '2,17p' "$0"; exit 0 ;;
+        --auto)       AUTO=1; shift ;;
+        --install-timer) TIMER=install; shift ;;
+        --remove-timer)  TIMER=remove; shift ;;
+        -h|--help)    sed -n '2,24p' "$0"; exit 0 ;;
         *) error "Opsi tidak dikenal: $1 (lihat --help)" ;;
     esac
 done
@@ -46,13 +56,25 @@ UNIT_SRC="${PROJECT_DIR}/systemd/sagedral-ml.service"
 UNIT_DST=/etc/systemd/system/sagedral-ml.service
 UPDATE_LOG=/var/log/sagedral-ml-update.log
 TS="$(date '+%Y%m%d-%H%M%S')"
+PAUSE_FILE=/etc/sagedral/auto-update.pause
 
-# Semua output juga disimpan ke log update.
-exec > >(tee -a "${UPDATE_LOG}") 2>&1
-echo ""
-echo "================================================"
-echo "  SAGEDRAL-ML Updater — $(date '+%Y-%m-%d %H:%M:%S')"
-echo "================================================"
+# ------------------------------------------------------- timer management
+if [[ "${TIMER}" == "install" ]]; then
+    sed "s|@PROJECT_DIR@|${PROJECT_DIR}|g" "${PROJECT_DIR}/systemd/sagedral-ml-update.service" \
+        > /etc/systemd/system/sagedral-ml-update.service
+    cp "${PROJECT_DIR}/systemd/sagedral-ml-update.timer" /etc/systemd/system/sagedral-ml-update.timer
+    systemctl daemon-reload
+    systemctl enable --now sagedral-ml-update.timer
+    info "Auto-update aktif. Jadwal: $(systemctl list-timers sagedral-ml-update.timer --no-pager | sed -n 2p)"
+    info "Log: journalctl -u sagedral-ml-update -f   |   pause: sudo touch ${PAUSE_FILE}"
+    exit 0
+elif [[ "${TIMER}" == "remove" ]]; then
+    systemctl disable --now sagedral-ml-update.timer 2>/dev/null || true
+    rm -f /etc/systemd/system/sagedral-ml-update.{service,timer}
+    systemctl daemon-reload
+    info "Auto-update dinonaktifkan."
+    exit 0
+fi
 
 [[ -x "${VENV_PYTHON}" ]] || error "Instalasi tidak ditemukan di ${INSTALL_ROOT}. Jalankan dulu: sudo bash install.sh"
 [[ -d "${PROJECT_DIR}/.git" ]] || error "${PROJECT_DIR} bukan git repository."
@@ -63,10 +85,36 @@ REPO_OWNER="$(stat -c '%U' "${PROJECT_DIR}")"
 as_owner() { if [[ "${REPO_OWNER}" == "root" ]]; then "$@"; else sudo -u "${REPO_OWNER}" -H "$@"; fi; }
 git_() { as_owner git -C "${PROJECT_DIR}" "$@"; }
 
+# ---------------------------------------------------- auto mode pre-check
+# Tanpa commit baru di origin: keluar diam-diam (tidak ada backup/restart).
+if [[ ${AUTO} -eq 1 ]]; then
+    [[ -f "${PAUSE_FILE}" ]] && { echo "auto-update di-pause (${PAUSE_FILE})"; exit 0; }
+    A_BRANCH="${BRANCH:-$(git_ rev-parse --abbrev-ref HEAD)}"
+    git_ fetch -q --prune origin "${A_BRANCH}" || { echo "fetch gagal (offline?)"; exit 0; }
+    BEHIND="$(git_ rev-list --count "HEAD..origin/${A_BRANCH}")"
+    [[ "${BEHIND}" -eq 0 ]] && exit 0
+    if [[ -n "$(git_ status --porcelain --untracked-files=no)" ]]; then
+        echo "origin/${A_BRANCH} punya ${BEHIND} commit baru, tapi ada perubahan lokal belum di-commit -> skip."; exit 0
+    fi
+    if [[ "$(git_ rev-list --count "origin/${A_BRANCH}..HEAD")" -gt 0 ]]; then
+        echo "Lokal punya commit belum di-push & origin punya ${BEHIND} commit baru -> rebase."
+        PRE_REV="$(git_ rev-parse HEAD)"
+        git_ rebase -q "origin/${A_BRANCH}" || { git_ rebase --abort; echo "Rebase konflik -> skip, selesaikan manual."; exit 1; }
+        DO_PULL=0
+    fi
+fi
+
+# Semua output juga disimpan ke log update.
+exec > >(tee -a "${UPDATE_LOG}") 2>&1
+echo ""
+echo "================================================"
+echo "  SAGEDRAL-ML Updater — $(date '+%Y-%m-%d %H:%M:%S')"
+echo "================================================"
+
 systemd_ok() { [[ -d /run/systemd/system ]]; }
 svc_active() { systemd_ok && systemctl is-active --quiet sagedral-ml; }
 
-OLD_REV="$(git_ rev-parse HEAD)"
+OLD_REV="${PRE_REV:-$(git_ rev-parse HEAD)}"
 info "Versi terpasang: $(git_ log -1 --format='%h %s' "${OLD_REV}")"
 
 # ------------------------------------------------------------------ 1. Pull

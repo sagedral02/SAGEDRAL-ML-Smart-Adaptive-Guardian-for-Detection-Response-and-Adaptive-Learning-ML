@@ -70,7 +70,7 @@ flowchart LR
         WAN_NIC["enp1s0 WAN<br/>192.168.0.x (DHCP)"]
         LAN_NIC["enxc8 → MikroTik<br/>10.10.10.1/24"]
         VWIFI["wlan0 AP Victim<br/>192.168.20.1/24<br/>SSID SAGEDRAL-VICTIM"]
-        CORE["IP Forward + NAT (hanya out enp1s0)<br/>IPS NFQUEUE (capture enxc8)<br/>Route 88.0/24 ⇄ 20.0/24 ⇄ Internet"]
+        CORE["IP Forward + NAT (hanya out enp1s0)<br/>IPS nftables blocklist (capture enxc8)<br/>Route 88.0/24 ⇄ 20.0/24 ⇄ Internet"]
         WAN_NIC --- CORE
         CORE --- LAN_NIC
         CORE --- VWIFI
@@ -115,7 +115,7 @@ flowchart LR
     |                                                                          |
     |  - net.ipv4.ip_forward = 1                                               |
     |  - NAT MASQUERADE HANYA -o enp1s0  (antar-LAN TIDAK di-NAT)              |
-    |  - IPS NFQUEUE di FORWARD, capture di enxc8                              |
+    |  - IPS: capture af_packet di enxc8, blok via nftables (input+forward)   |
     |  - Route: 192.168.88.0/24 via 10.10.10.2 ; 192.168.20.0/24 lokal        |
     +------+--------------------------------------------------+----------------+
            | Kabel 2 (enxc8)                                  | Wi-Fi AP (wlan0)
@@ -161,7 +161,7 @@ flowchart LR
 ## 4. FASE 1: Jalur Internet Gateway di Linux (`enp1s0` & `enxc8`)
 
 > [!CAUTION]
-> **Jangan** aktifkan NFQUEUE/blocking IPS pada fase ini. Pastikan routing & NAT dasar stabil 100% dulu.
+> **Jangan** jalankan service IPS pada fase ini. Pastikan routing & NAT dasar stabil 100% dulu.
 
 ### 1.1 Pastikan nama interface
 ```bash
@@ -405,13 +405,24 @@ sudo systemctl restart sagedral-ml
 sudo systemctl status sagedral-ml --no-pager -l
 ```
 
-### 6.3 Pasang NFQUEUE (blocking aktif)
-> [!IMPORTANT]
-> Hanya **setelah** service aktif. NFQUEUE di FORWARD menangkap paket yang di-*route* antar segmen (attacker↔victim) maupun ke internet.
+### 6.3 ~~Pasang NFQUEUE~~ — JANGAN (lihat F-002)
+> [!CAUTION]
+> SAGEDRAL-ML **tidak punya consumer NFQUEUE** (`ips.mode = "nfqueue"` tidak dipakai kode). Rule `-j NFQUEUE` tanpa listener = **semua traffic FORWARD ter-drop**.
+> Cara kerja sebenarnya: capture pasif `af_packet` di `enxc8` → deteksi → IP penyerang dimasukkan ke set nftables `inet sagedral blocklist` (hook `input` + `forward`) → paket berikutnya di-drop. Tidak perlu langkah tambahan.
 ```bash
-sudo iptables -I FORWARD 1 -j NFQUEUE --queue-num 0
-# Nonaktifkan sementara: sudo iptables -D FORWARD 1
+sudo nft list table inet sagedral          # lihat blocklist aktif
+sudo iptables -S FORWARD | grep NFQUEUE    # harus KOSONG; bila ada: sudo iptables -D FORWARD -j NFQUEUE --queue-num 0
 ```
+
+### 6.4 Persiapan otomatis (FASE 1 + FASE 4)
+```bash
+sudo bash scripts/testing/lab_prepare.sh check   # cek kesiapan saja
+sudo bash scripts/testing/lab_prepare.sh up      # terapkan: IP enxc8, route 88.0/24, NAT hanya -o enp1s0,
+                                                 # chain FORWARD SAGEDRAL-LAB, hostapd + dnsmasq AP victim
+```
+- Nama interface nyata di laptop ini: `enxc8` = **`enxc817f57cadc8`**, `wlan0` = **`wlp2s0`** (auto-deteksi; override `LAN=… WLAN=…`).
+- Password Wi-Fi AP dibuat acak & disimpan di `/etc/sagedral/lab-ap.psk` (root, 0600) — **tidak** di repo.
+- Policy FORWARD = DROP (efek Docker) → script memasang chain `SAGEDRAL-LAB` yang mengizinkan `enxc8⇄wlan`, `enxc8→enp1s0`, `wlan→enp1s0`.
 
 ---
 
@@ -487,7 +498,8 @@ Poin evaluasi:
 - `ip route` di Linux punya `192.168.88.0/24 via 10.10.10.2`.
 
 ### 4. Internet mati saat service dijalankan
-- NFQUEUE aktif tapi service down. Lepas sementara: `sudo iptables -D FORWARD 1`, perbaiki config, restart service, pasang ulang.
+- Cek `sudo iptables -S FORWARD | grep NFQUEUE` — bila ada, hapus (F-002).
+- Cek blocklist: `sudo nft list set inet sagedral blocklist` — IP infrastruktur (`10.10.10.2`, `192.168.88.1`) tidak boleh ada (F-003).
 
 ### 5. Dashboard tak terbuka
 - `host = "0.0.0.0"` di `config.toml`.
@@ -535,7 +547,7 @@ Poin evaluasi:
 **➡️ Urutan tugas instance LNX:**
 1. **FASE 1** (§4): hidupkan `enxc8 @ 10.10.10.1/24`, forwarding, NAT **hanya** `-o enp1s0`, route `192.168.88.0/24 via 10.10.10.2`. Verifikasi `ping 10.10.10.2`.
 2. **FASE 4** (§7): `iw list` cek AP mode → `hostapd` (SSID `SAGEDRAL-VICTIM`) + `dnsmasq` (DHCP `192.168.20.x`) + `wlan0 = 192.168.20.1/24`.
-3. **FASE 6** (§9): config `enxc8`, jalankan service, pasang NFQUEUE.
+3. **FASE 6** (§9): config `enxc8`, jalankan service. **Tanpa NFQUEUE** (§9.3 / F-002). Persiapan otomatis: `sudo bash scripts/testing/lab_prepare.sh up` (§9.4).
 4. Lapor di §13.5 setelah victim dapat IP `192.168.20.x`.
 
 ### 13.4 Protokol Komunikasi Antar-Instance
@@ -555,10 +567,19 @@ cd ~/SAGEDRAL-ML-Smart-Adaptive-Guardian-for-Detection-Response-and-Adaptive-Lea
 sudo bash scripts/update.sh            # pull origin + deps (jika berubah) + migrasi DB + restart + /healthz
 # opsi: --branch <b> | --no-pull | --full-deps | --no-restart | --no-backup | --retrain
 ```
+**Auto-update (Linux selalu selaras dengan push agent lain):**
+```bash
+sudo bash scripts/update.sh --install-timer   # timer systemd: cek origin tiap 5 menit -> update.sh --auto
+sudo touch /etc/sagedral/auto-update.pause    # TAHAN auto-update selama sesi serangan berlangsung
+sudo rm /etc/sagedral/auto-update.pause       # lanjutkan
+journalctl -u sagedral-ml-update -f           # pantau; sudo bash scripts/update.sh --remove-timer untuk mematikan
+```
+`--auto` diam bila tidak ada commit baru; bila ada → backup, deps (jika berubah), migrasi, restart, `/healthz`. Lewati bila ada perubahan lokal belum di-commit; bila lokal punya commit belum di-push → rebase dulu (konflik = skip). **Agent lain: cukup push ke `main`, Linux akan menerapkan dalam ≤5 menit** (setelah timer dipasang).
+
 Config, database, model & log tidak ditimpa; backup otomatis ke `/var/lib/sagedral-ml/backups/pre-update-*.tar.gz`. Log update: `/var/log/sagedral-ml-update.log`. Instalasi baru tetap pakai `sudo bash install.sh`.
 
 > [!CAUTION]
-> Jika NFQUEUE (§9.3) sudah terpasang, service berhenti sebentar selama update → traffic FORWARD tertahan. Lepas dulu (`sudo iptables -D FORWARD 1`) atau update di luar sesi uji.
+> Update menghentikan service sebentar (deteksi & blocking berhenti selama restart; traffic tetap mengalir). Lakukan di luar sesi uji.
 
 **Mencatat temuan testing (semua instance):**
 ```bash
@@ -579,6 +600,13 @@ bash scripts/testing/report_finding.sh --role LNX --scenario "SYN Flood" --statu
 - `[2026-11-28] [LNX]` **Script baru: `scripts/testing/report_finding.sh`** — catat temuan `F-xxx` ke §13.5 (ringkas) + §13.6 (detail + log journal/alerts/file/output perintah, secret disensor), opsi `--push` untuk commit+push otomatis. Dokumentasi di §13.4. **@WIN:** jika tidak ada bash, tulis temuan manual dengan format yang sama.
 - `[2026-11-28] [LNX]` **Protokol §13.4 diperketat:** selalu `fetch`/`pull` sebelum kerja & sebelum push, semua perubahan wajib dicatat di §13.5, Linux langsung terapkan perubahan kode via `update.sh`. Bagian baru **§13.6 Temuan Testing** ditambahkan.
 - `[2026-11-28] [LNX]` **F-001** ❌ FAIL (high) — Update/Deploy — unit systemd: Unit di repo (User=sagedral, ProtectHome=true) berbeda dgn unit terpasang (User=root). Editable install menunjuk ke repo di /home/gaio (mode 0750), jadi bila unit repo dipasang, service tidak bisa import sagedral_ml lalu mati. update.sh sekarang menahan unit lama + memberi peringatan. Fix permanen: clone repo ke /opt/sagedral-ml/src lalu jalankan install.sh dari sana, atau sesuaikan unit. → detail di §13.6.
+- `[2026-11-28] [LNX]` **F-002** ❌ FAIL (critical) — IPS — NFQUEUE (FASE 6.3): Kode tidak punya consumer NFQUEUE (tidak ada netfilterqueue; ips.mode='nfqueue' tidak dipakai). Rule 'iptables -I FORWARD 1 -j NFQUEUE' dari §9.3 akan men-drop SEMUA traffic forward. Blocking nyata = set nftables inet sagedral (input+forward). §9.3 sudah dikoreksi: JANGAN pasang NFQUEUE. Opsional untuk dev: implement consumer NFQUEUE atau hapus opsi mode. → detail di §13.6.
+- `[2026-11-28] [LNX]` **F-003** ❌ FAIL (critical) — R2 — NAT MikroTik menyamarkan IP attacker: MikroTik srcnat masquerade out-interface=ether1-gateway berlaku juga untuk traffic ke 192.168.20.0/24, jadi sensor melihat sumber 10.10.10.2 (bukan 192.168.88.x). Akibatnya 10.10.10.2 (MikroTik) masuk blocklist -> Linux tak bisa ping MikroTik, seluruh segmen attacker+dashboard terblokir. @WIN: tambahkan pengecualian NAT di MikroTik: /ip firewall nat add chain=srcnat dst-address=192.168.20.0/24 action=accept place-before=0 comment='R2: no NAT ke victim'. Setelah itu unblock 10.10.10.2 via dashboard (Blocked IPs) dan pertimbangkan whitelist 10.10.10.2, 192.168.88.1, 192.168.20.1 di [ips].whitelist. → detail di §13.6.
+- `[2026-11-28] [LNX]` **F-004** ℹ️ INFO (high) — Lab Linux — dnsmasq DHCP di WAN: FIXED: /etc/dnsmasq.d/sagedral-lab.conf lama menjalankan DHCP di enp1s0 (jaringan rumah/modem = rogue DHCP) dan membuat dnsmasq gagal start. Dinonaktifkan (.disabled) oleh lab_prepare.sh; diganti /etc/dnsmasq.d/sagedral-victim.conf (DHCP hanya di wlp2s0, port=0 agar tidak bentrok systemd-resolved). Juga dibersihkan: MASQUERADE -o enxc817f57cadc8 (merusak R2) + 5 duplikat MASQUERADE -o enp1s0. → detail di §13.6.
+- `[2026-11-28] [LNX]` **Sistem Linux di-update** via `sudo bash scripts/update.sh --no-pull` → backup, migrasi DB OK, config VALID, unit systemd lama dipertahankan (F-001), service ACTIVE & `/healthz` OK.
+- `[2026-11-28] [LNX]` **Script baru: `scripts/testing/lab_prepare.sh`** (`check` / `up`) — otomatisasi FASE 1 + FASE 4: IP `enxc817f57cadc8`=10.10.10.1/24, route 88.0/24, NAT hanya `-o enp1s0`, chain FORWARD `SAGEDRAL-LAB` (policy Docker = DROP), hostapd + dnsmasq AP victim di `wlp2s0`. Dijalankan `up`: forwarding/IP/route/firewall/dnsmasq OK; **sisa bloker:** hostapd & iw belum terinstal (apt terkunci `unattended-upgrades`), MikroTik tidak reply (F-003). Dokumen §9.3 dikoreksi (F-002) & §9.4 ditambah.
+- `[2026-11-28] [LNX]` **Auto-update:** `update.sh --auto` + `--install-timer` (unit `systemd/sagedral-ml-update.{service,timer}`, tiap 5 menit) + pause file `/etc/sagedral/auto-update.pause`. Lihat §13.4. Timer **belum dipasang** (menunggu persetujuan pemilik).
+- `[2026-11-28] [LNX]` **@WIN — tindakan diperlukan:** (1) F-003: tambahkan NAT exception di MikroTik `chain=srcnat dst-address=192.168.20.0/24 action=accept place-before=0`; (2) setelah itu kabari di sini agar LNX unblock `10.10.10.2`.
 
 ### 13.6 Temuan Testing
 
@@ -627,5 +655,66 @@ bash scripts/testing/report_finding.sh --role LNX --scenario "SYN Flood" --statu
 ```text
 drwxr-x--- 32 gaio gaio 4096 Nov 28 16:40 /home/gaio
 /home/gaio/SAGEDRAL-ML-Smart-Adaptive-Guardian-for-Detection-Response-and-Adaptive-Learning-ML```
+
+</details>
+
+#### F-002 ❌ FAIL — IPS — NFQUEUE (FASE 6.3)
+- **Waktu:** 2026-11-28 17:01 · **Oleh:** LNX · **Severity:** critical · **Commit:** `affc09d`
+- **Status tindak lanjut:** OPEN
+- **Temuan:** Kode tidak punya consumer NFQUEUE (tidak ada netfilterqueue; ips.mode='nfqueue' tidak dipakai). Rule 'iptables -I FORWARD 1 -j NFQUEUE' dari §9.3 akan men-drop SEMUA traffic forward. Blocking nyata = set nftables inet sagedral (input+forward). §9.3 sudah dikoreksi: JANGAN pasang NFQUEUE. Opsional untuk dev: implement consumer NFQUEUE atau hapus opsi mode.
+
+<details><summary>Log / bukti</summary>
+
+**$ grep -rniE 'netfilterqueue|nfqueue' --include=*.py sagedral_ml || echo '(tidak ada referensi NFQUEUE di kode)'**
+```text
+(tidak ada referensi NFQUEUE di kode)
+```
+
+</details>
+
+#### F-003 ❌ FAIL — R2 — NAT MikroTik menyamarkan IP attacker
+- **Waktu:** 2026-11-28 17:01 · **Oleh:** LNX · **Severity:** critical · **Commit:** `affc09d`
+- **Status tindak lanjut:** OPEN
+- **Temuan:** MikroTik srcnat masquerade out-interface=ether1-gateway berlaku juga untuk traffic ke 192.168.20.0/24, jadi sensor melihat sumber 10.10.10.2 (bukan 192.168.88.x). Akibatnya 10.10.10.2 (MikroTik) masuk blocklist -> Linux tak bisa ping MikroTik, seluruh segmen attacker+dashboard terblokir. @WIN: tambahkan pengecualian NAT di MikroTik: /ip firewall nat add chain=srcnat dst-address=192.168.20.0/24 action=accept place-before=0 comment='R2: no NAT ke victim'. Setelah itu unblock 10.10.10.2 via dashboard (Blocked IPs) dan pertimbangkan whitelist 10.10.10.2, 192.168.88.1, 192.168.20.1 di [ips].whitelist.
+
+<details><summary>Log / bukti</summary>
+
+**file: /tmp/claude-1000/-home-gaio-SAGEDRAL-ML-Smart-Adaptive-Guardian-for-Detection-Response-and-Adaptive-Learning-ML/e1516386-d7b1-4ad4-bdc4-f76d68b86969/scratchpad/bl.txt**
+```text
+table inet sagedral {
+	set blocklist {
+		type ipv4_addr
+		elements = { 10.10.10.2 }
+	}
+}
+```
+
+**$ ping -c2 -W1 10.10.10.2 | tail -2**
+```text
+2 packets transmitted, 0 received, 100% packet loss, time 1058ms
+
+```
+
+</details>
+
+#### F-004 ℹ️ INFO — Lab Linux — dnsmasq DHCP di WAN
+- **Waktu:** 2026-11-28 17:01 · **Oleh:** LNX · **Severity:** high · **Commit:** `affc09d`
+- **Status tindak lanjut:** OPEN
+- **Temuan:** FIXED: /etc/dnsmasq.d/sagedral-lab.conf lama menjalankan DHCP di enp1s0 (jaringan rumah/modem = rogue DHCP) dan membuat dnsmasq gagal start. Dinonaktifkan (.disabled) oleh lab_prepare.sh; diganti /etc/dnsmasq.d/sagedral-victim.conf (DHCP hanya di wlp2s0, port=0 agar tidak bentrok systemd-resolved). Juga dibersihkan: MASQUERADE -o enxc817f57cadc8 (merusak R2) + 5 duplikat MASQUERADE -o enp1s0.
+
+<details><summary>Log / bukti</summary>
+
+**$ systemctl is-active dnsmasq; cat /etc/dnsmasq.d/sagedral-victim.conf**
+```text
+active
+# Dibuat oleh scripts/testing/lab_prepare.sh — DHCP hanya untuk AP victim
+interface=wlp2s0
+bind-interfaces
+except-interface=lo
+port=0
+dhcp-range=192.168.20.50,192.168.20.200,255.255.255.0,12h
+dhcp-option=3,192.168.20.1
+dhcp-option=6,8.8.8.8,1.1.1.1
+```
 
 </details>

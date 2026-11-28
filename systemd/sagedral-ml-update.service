@@ -1,0 +1,11 @@
+[Unit]
+Description=SAGEDRAL-ML auto-update (sinkron dengan GitHub)
+Documentation=file://@PROJECT_DIR@/peskiza.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash @PROJECT_DIR@/scripts/update.sh --auto
+TimeoutStartSec=1800
+Nice=10
