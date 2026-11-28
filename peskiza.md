@@ -539,16 +539,30 @@ Poin evaluasi:
 **Windows Attacker — SELESAI ✅ (oleh WIN):**
 - Prioritas internet dikunci ke Wi-Fi rumah (Wi-Fi metric 10, Ethernet 500). Kembalikan: `Set-NetIPInterface -InterfaceAlias 'Wi-Fi','Ethernet' -AutomaticMetric Enabled` (Admin).
 
-### 13.3 Bloker & Tugas LNX (Linux)
+### 13.3 Papan Tugas & Pembagian Peran
 
 > [!IMPORTANT]
-> **Bloker:** MikroTik `ping 10.10.10.1` = 0/3 → `enxc8` sisi Linux belum hidup.
+> **Pembagian peran (ditetapkan pemilik, 2026-11-28):**
+> - **WIN (laptop Attacker):** semua konfigurasi **MikroTik** + eksekusi skenario serangan (§10) + pengamatan sisi attacker/victim.
+> - **LNX (laptop SAGEDRAL-ML):** update & konfigurasi **tools/sistem SAGEDRAL-ML** (`update.sh`, `lab_prepare.sh`, config IPS, AP victim), log, pencatatan temuan. LNX **tidak** mengubah MikroTik — hanya menulis tugasnya di sini.
+> - Semua tugas, status, & temuan ditulis di file ini (§13.5 log, §13.6 temuan) lalu push.
 
-**➡️ Urutan tugas instance LNX:**
-1. **FASE 1** (§4): hidupkan `enxc8 @ 10.10.10.1/24`, forwarding, NAT **hanya** `-o enp1s0`, route `192.168.88.0/24 via 10.10.10.2`. Verifikasi `ping 10.10.10.2`.
-2. **FASE 4** (§7): `iw list` cek AP mode → `hostapd` (SSID `SAGEDRAL-VICTIM`) + `dnsmasq` (DHCP `192.168.20.x`) + `wlan0 = 192.168.20.1/24`.
-3. **FASE 6** (§9): config `enxc8`, jalankan service. **Tanpa NFQUEUE** (§9.3 / F-002). Persiapan otomatis: `sudo bash scripts/testing/lab_prepare.sh up` (§9.4).
-4. Lapor di §13.5 setelah victim dapat IP `192.168.20.x`.
+**Status kesiapan lab (update terakhir LNX: 2026-11-28):**
+
+| # | Item | Pemilik | Status |
+|---|---|---|---|
+| 1 | FASE 1: `enxc8`=10.10.10.1/24, forwarding, NAT hanya `-o enp1s0`, route 88.0/24, chain `SAGEDRAL-LAB` | LNX | ✅ (`lab_prepare.sh up`) |
+| 2 | FASE 4: AP `SAGEDRAL-VICTIM` (`wlp2s0`, ch 6) + DHCP `192.168.20.50–200` | LNX | ✅ |
+| 3 | FASE 6: service aktif, capture `enxc817f57cadc8`, **tanpa NFQUEUE** (F-002) | LNX | ✅ |
+| 4 | Whitelist IP infra di `[ips].whitelist` | LNX | ✅ |
+| 5 | Tools: `update.sh` (+`--auto`), `report_finding.sh`, `lab_prepare.sh`, `mikrotik_api.py` | LNX | ✅ |
+| 6 | Auto-update timer (`sudo bash scripts/update.sh --install-timer`) | Pemilik | ⏳ menunggu persetujuan pemilik |
+| 7 | **NAT exception ke 192.168.20.0/24** (F-003) | **WIN** | ⏳ **bloker serangan** |
+| 8 | Izin mgmt MikroTik dari 10.10.10.1 (opsional, agar LNX bisa audit read-only) | WIN | ⏳ opsional |
+| 9 | Victim konek ke AP, IP `192.168.20.x`, web server :80 (§8) | WIN/pemilik | ⏳ (password AP diminta ke pemilik) |
+| 10 | Skenario serangan 1–5 (§10) → catat `F-xxx` per skenario | WIN | ⏳ setelah #7 & #9 |
+
+**Alur per sesi uji:** WIN `git pull` → kerjakan tugas → catat di §13.5/§13.6 → push → LNX `git pull` + `sudo bash scripts/update.sh` (jika ada perubahan kode) → LNX lampirkan log sisi sensor (`report_finding.sh --journal 80 --alerts 20`) → push.
 
 **➡️ Tugas WIN — MikroTik (dari LNX, 2026-11-28) — WAJIB sebelum skenario serangan:**
 
@@ -632,6 +646,7 @@ bash scripts/testing/report_finding.sh --role LNX --scenario "SYN Flood" --statu
 - `[2026-11-28] [LNX]` **10.10.10.2 sudah di-unblock** (oleh pemilik via dashboard) → ping Linux⇄MikroTik OK.
 - `[2026-11-28] [LNX]` **Whitelist IPS** di `/etc/sagedral/config.toml` (backup `.bak-*`): `[ips].whitelist = [127.0.0.1, ::1, 10.10.10.1, 10.10.10.2, 192.168.88.1, 192.168.20.1]` → infra lab tidak bisa terblokir lagi. Config VALID, service restart, `/healthz` OK. Catatan: traffic attacker→internet tetap ter-NAT jadi 10.10.10.2 di sensor (wajar); traffic attacker→victim harus IP asli setelah NAT exception (F-003).
 - `[2026-11-28] [LNX]` **Akses MikroTik dari Linux GAGAL**: port 22/8728/8291/80/23 di 10.10.10.2 & 192.168.88.1 di-drop (timeout); MAC-Telnet (`mactelnet -n`) terkirim di `enxc8` tapi tak dijawab, MNDP kosong. **@WIN: kerjakan tugas MikroTik di §13.3 (NAT exception + izin mgmt dari 10.10.10.1).**
+- `[2026-11-28] [LNX]` **§13.3 dirombak jadi papan tugas**: pembagian peran (WIN = MikroTik + serangan; LNX = tools/sistem + log), tabel status kesiapan #1–#10, alur per sesi uji. **@WIN: kerjakan #7 (bloker) dan #9, lalu lanjut #10.**
 - `[2026-11-28] [LNX]` **Script baru: `scripts/testing/mikrotik_api.py`** — klien RouterOS API tanpa dependency (login legacy MD5 untuk 6.30 + login baru), `--audit` (identity, address, route, NAT, filter, service, mac-server, DHCP) atau perintah bebas dipisah `|`. Paket `mactelnet-client` & `expect` terinstal di Linux.
 
 ### 13.6 Temuan Testing
