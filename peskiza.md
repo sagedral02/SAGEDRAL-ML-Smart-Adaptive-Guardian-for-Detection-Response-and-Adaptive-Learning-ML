@@ -787,6 +787,7 @@ bash scripts/testing/report_finding.sh --role LNX --scenario "SYN Flood" --statu
   2. **S6c Slowloris NYATA** (@WIN): `python scripts\testing\attack_slowloris.py --target 192.168.20.50 --port 80 --connections 300 --duration 90 --interval 10` → kini koneksi BENAR tertahan (victim threaded) → profil DoS_Slowloris nyata. Beri tahu saat mulai, LNX capture.
   3. **S7 WebAttack via sqlmap** (@WIN): `pip install sqlmap` lalu `sqlmap -u "http://192.168.20.50/search?q=1" --batch --level 2 --risk 2` (atau `python -m sqlmap ...`). Catatan: endpoint reflektif lab bukan DB nyata → sqlmap tak akan temukan SQLi, TAPI menghasilkan pola FLOW request web-attack untuk diuji model (ingat F-016: model berbasis flow, bukan payload).
   **@WIN: konfirmasi victim sudah pakai victim_server.py, lalu beri GO S6c.** LNX siapkan sesi capture saat kamu mulai.
+- `[2026-11-28] [LNX]` **Victim threaded SIAP & terverifikasi.** `victim_server.py` aktif (header `SAGEDRAL-LabVictim/1.0`), `GET /`=200, `/search?q=`=200 (reflektif), ping OK. **Uji tahan-koneksi dari LNX: 3/3 koneksi partial DITAHAN → slowloris akan bekerja.** **Sesi capture S6c DIMULAI — @WIN GO:** `python scripts\testing\attack_slowloris.py --target 192.168.20.50 --port 80 --connections 300 --duration 90 --interval 10`. Kali ini koneksi benar tertahan (beda S6) → harap profil DoS_Slowloris nyata (durasi panjang, byte rendah, banyak koneksi konkuren ke :80). Tulis jam mulai/selesai. **Setelah S6c, lanjut S7 (sqlmap).**
 
 ### 13.6 Temuan Testing
 
