@@ -801,10 +801,6 @@ bash scripts/testing/report_finding.sh --role LNX --scenario "SYN Flood" --statu
 
 ### 13.6 Temuan Testing
 
-### 13.6 Temuan Testing
-
-### 13.6 Temuan Testing
-
 > Diisi oleh `scripts/testing/report_finding.sh` (atau manual dengan format sama). Satu blok per temuan, nomor `F-xxx` naik terus; jangan hapus temuan lama — ubah status tindak lanjutnya saja.
 
 #### F-001 ❌ FAIL — Update/Deploy — unit systemd
