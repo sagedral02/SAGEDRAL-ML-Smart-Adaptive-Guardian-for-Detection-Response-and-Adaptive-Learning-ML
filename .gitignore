@@ -79,3 +79,6 @@ ENV/
 
 # Local dashboard preview data
 .devdata/
+
+# Log sesi testing untuk dianalisis agent lain (scripts/testing/capture_session.sh)
+!/sagedral-ml.log

@@ -1,0 +1,254 @@
+# SAGEDRAL-ML — LOG SESI TESTING (dibuat otomatis oleh scripts/testing/capture_session.sh)
+# Untuk agent lain: baca RINGKASAN & ALERT dulu, lalu ERROR/WARNING. Temuan dicatat di peskiza.md §13.6.
+Label      : Uji tool capture v2
+Rentang    : 2026-11-28 18:06:26  ->  2026-11-28 18:07:35  (1 menit)  [stop]
+Host       : gaio-Aspire-A515-56   Commit: 633ecff (docs(peskiza): victim ready, R2 path verified end-to-end, start scenar)
+Sensor     : capture=enxc817f57cadc8  service=active  health={"ok":true,"unhealthy_modules":[]}
+Sniffer    : 2026-11-28 17:34:00,879 [INFO] sagedral_ml.capture.sniffer: AF_PACKET PACKET_RX_RING started on enxc817f57cadc8 (4096 frames).
+Slice log  : offset 1821981 B
+PERINGATAN : 1 alert di DB bertimestamp > waktu sekarang (jam sistem pernah melompat) — dikecualikan dari rentang.
+
+
+==============================================================================
+## 1. TIMELINE MARKER (jam mulai/selesai tiap skenario)
+==============================================================================
+2026-11-28 18:06:26	START: Uji tool capture v2
+2026-11-28 18:06:26	ping uji 88.1 -> 20.50
+2026-11-28 18:07:35	STOP
+
+
+==============================================================================
+## 2. RINGKASAN
+==============================================================================
+Total alert           : 3
+Alert dari/ke lab     : 1
+Baris log aplikasi    : 27
+Flow selesai (total)  : 26
+Flow segmen lab       : 1
+ERROR / WARNING       : 0 / 1
+Traceback             : 0
+
+--- Alert per attack_type / action
+attack_type      action_taken  severity  n  avg_score  max_score
+---------------  ------------  --------  -  ---------  ---------
+Botnet           ALERTED       HIGH      1  0.6        0.6      
+PortScan         ALERTED       HIGH      1  0.6        0.6      
+Unknown_Anomaly  ALERTED       CRITICAL  1  0.8        0.8      
+
+--- Alert per sumber -> tujuan (top 20)
+src_ip        dst_ip         n  types            actions
+------------  -------------  -  ---------------  -------
+10.10.10.1    10.10.10.2     1  Botnet           ALERTED
+10.10.10.2    192.168.0.1    1  Unknown_Anomaly  ALERTED
+192.168.88.1  192.168.20.50  1  PortScan         ALERTED
+
+
+==============================================================================
+## 3. ALERT DETAIL (DB, urut waktu, max 500)
+==============================================================================
+t         src_ip        sp     dst_ip         dp    pr    attack_type      sev       score  ml     action   signature  
+--------  ------------  -----  -------------  ----  ----  ---------------  --------  -----  -----  -------  -----------
+18:06:28  10.10.10.1    55034  10.10.10.2     8728  TCP   Botnet           HIGH      0.6    0.999  ALERTED  []         
+18:07:07  10.10.10.2    64863  192.168.0.1    53    TCP   Unknown_Anomaly  CRITICAL  0.8    0.999  ALERTED  ["BEH-001"]
+18:07:32  192.168.88.1  0      192.168.20.50  0     ICMP  PortScan         HIGH      0.6    0.999  ALERTED  []         
+
+
+==============================================================================
+## 4. BLOKIR (DB blocked_ips + nftables)
+==============================================================================
+
+	set blocklist {
+		type ipv4_addr
+	}
+
+	set blocknets {
+		type ipv4_addr
+		flags interval
+	}
+
+
+==============================================================================
+## 5. ERROR / CRITICAL / TRACEBACK (log aplikasi, dengan konteks)
+==============================================================================
+
+--- journal (stderr service) error
+-- No entries --
+
+
+==============================================================================
+## 6. WARNING (dikelompokkan)
+==============================================================================
+      1 [WARNING] sagedral_ml.ips.response: IP 10.10.10.2 is whitelisted! Block action aborted.
+
+
+==============================================================================
+## 7. KEPUTUSAN DETEKSI & IPS (detection/decision/ips/pipeline)
+==============================================================================
+2026-11-28 18:07:07,697 [WARNING] sagedral_ml.ips.response: IP 10.10.10.2 is whitelisted! Block action aborted.
+
+
+==============================================================================
+## 8. FLOW SEGMEN LAB (192.168.88.x / 192.168.20.x, max 4000 baris terakhir)
+==============================================================================
+2026-11-28 18:07:32,763 [INFO] sagedral_ml.features.extractor: Flow timed out (64.1s) and queued: ('192.168.88.1', '192.168.20.50', 0, 0, 1) (pkts=6)
+
+
+==============================================================================
+## 9. NOISE (flow non-lab per port tujuan, top 15)
+==============================================================================
+       13 6881/udp
+        8 53/udp
+        2 0/icmp
+        1 2151/udp
+        1 1024/udp
+
+
+==============================================================================
+## 10. STATE SISTEM SAAT COLLECT
+==============================================================================
+--- config aktif ([capture] [ml] [decision] [ips])
+[capture]
+interface = "enxc817f57cadc8"
+bpf_filter = ""
+promiscuous = true
+queue_maxsize = 10000
+backend = "af_packet"
+watchdog_idle_seconds = 30
+
+[ml]
+enabled = true
+anomaly_threshold = 0.7
+classifier_threshold = 0.6
+model_dir = "/var/lib/sagedral-ml/models"
+retrain_on_startup = false
+batch_size = 32
+batch_timeout_ms = 50
+drift_enabled = true
+drift_window_size = 100
+drift_psi_threshold = 0.25
+feedback_retrain_minimum = 20
+feedback_retrain_interval_hours = 24
+adaptive_learning_enabled = true
+adaptive_min_accuracy = 0.7
+adaptive_min_f1 = 0.65
+adaptive_min_classifier_accuracy = 0.65
+
+[decision]
+alert_threshold = 0.5
+block_threshold = 0.7
+weight_signature = 0.4
+weight_ml = 0.6
+dedup_window = 300
+
+[ips]
+enabled = true
+mode = "nfqueue"
+block_action = "drop"
+preferred_backend = "nftables"
+auto_unblock_after = 3600
+whitelist = ["127.0.0.1", "::1", "10.10.10.1", "10.10.10.2", "192.168.88.1", "192.168.20.1"]   # infra lab R2: Linux, MikroTik WAN/LAN, gateway victim
+strike_escalation_enabled = true
+rate_limit_enabled = false
+rate_limit_connections = 100
+rate_limit_window_seconds = 60
+rate_limit_block_seconds = 300
+
+
+--- lab_prepare check
+  [OK]   ip_forward=1
+  [OK]   WAN enp1s0 punya IP
+  [OK]   LAN enxc817f57cadc8 = 10.10.10.1/24
+  [OK]   ping MikroTik 10.10.10.2
+  [OK]   route 192.168.88.0/24 via 10.10.10.2
+  [OK]   Wi-Fi wlp2s0 mendukung mode AP
+  [OK]   wlp2s0 = 192.168.20.1/24
+  [OK]   hostapd aktif (SSID SAGEDRAL-VICTIM)
+  [OK]   dnsmasq aktif
+  [OK]   victim terhubung ke AP (1 station)
+  [OK]   victim 192.168.20.50 = victim (10:68:38:3f:bb:f5)
+  [OK]   DHCP hanya di wlp2s0
+  [OK]   chain SAGEDRAL-LAB terpasang di FORWARD
+  [OK]   service sagedral-ml aktif
+  [OK]   capture.interface = enxc817f57cadc8
+Lab SIAP untuk testing.
+
+--- service
+NRestarts=0
+ExecMainStartTimestamp=Sat 2026-11-28 17:33:57 +09
+MemoryCurrent=233512960
+CPUUsageNSec=147483396000
+ActiveState=active
+SubState=running
+
+--- iptables FORWARD / SAGEDRAL-LAB counters
+Chain FORWARD (policy DROP 0 packets, 0 bytes)
+num   pkts bytes target     prot opt in     out     source               destination         
+1     287K  160M SAGEDRAL-LAB  0    --  *      *       0.0.0.0/0            0.0.0.0/0           
+2    11688 3539K DOCKER-USER  0    --  *      *       0.0.0.0/0            0.0.0.0/0           
+3    11688 3539K DOCKER-FORWARD  0    --  *      *       0.0.0.0/0            0.0.0.0/0           
+4     4822 1219K ACCEPT     0    --  enxc817f57cadc8 enp1s0  0.0.0.0/0            0.0.0.0/0           
+5     5067 2213K ACCEPT     0    --  enp1s0 enxc817f57cadc8  0.0.0.0/0            0.0.0.0/0            state RELATED,ESTABLISHED
+Chain SAGEDRAL-LAB (1 references)
+ pkts bytes target     prot opt in     out     source               destination         
+ 164K   92M ACCEPT     0    --  *      *       0.0.0.0/0            0.0.0.0/0            ctstate RELATED,ESTABLISHED
+ 3208  307K ACCEPT     0    --  enxc817f57cadc8 enp1s0  0.0.0.0/0            0.0.0.0/0           
+    3   168 ACCEPT     0    --  enxc817f57cadc8 wlp2s0  0.0.0.0/0            0.0.0.0/0           
+    0     0 ACCEPT     0    --  wlp2s0 enxc817f57cadc8  0.0.0.0/0            0.0.0.0/0           
+  458  193K ACCEPT     0    --  wlp2s0 enp1s0  0.0.0.0/0            0.0.0.0/0           
+
+--- nft counters (drop)
+	chain input {
+		ip saddr @blocklist drop
+		ip6 saddr @blocklist6 drop
+		ip saddr @blocknets drop
+		ip6 saddr @blocknets6 drop
+	chain forward {
+		ip saddr @blocklist drop
+		ip6 saddr @blocklist6 drop
+		ip saddr @blocknets drop
+		ip6 saddr @blocknets6 drop
+	chain output {
+		ip daddr @blocklist drop
+		ip6 daddr @blocklist6 drop
+
+--- victim AP
+Station 10:68:38:3f:bb:f5 (on wlp2s0)
+	rx bytes:	1793468
+	tx bytes:	26493776
+	signal:  	-28 [-44, -28] dBm
+	last ack signal:-28 dBm
+	avg ack signal:	-28 dBm
+	connected time:	562 seconds
+0 10:68:38:3f:bb:f5 192.168.20.50 victim 01:10:68:38:3f:bb:f5
+
+
+==============================================================================
+## 11. LOG MENTAH TERAKHIR (400 baris)
+==============================================================================
+2026-11-28 18:06:27,106 [INFO] sagedral_ml.features.extractor: Flow timed out (61.8s) and queued: ('10.10.10.2', '79.177.142.27', 6881, 2151, 17) (pkts=2)
+2026-11-28 18:06:32,287 [INFO] sagedral_ml.features.extractor: Flow timed out (62.8s) and queued: ('10.10.10.2', '8.8.8.8', 54328, 53, 17) (pkts=2)
+2026-11-28 18:06:32,287 [INFO] sagedral_ml.features.extractor: Flow timed out (61.9s) and queued: ('77.34.84.216', '10.10.10.2', 34678, 6881, 17) (pkts=2)
+2026-11-28 18:06:32,288 [INFO] sagedral_ml.features.extractor: Flow timed out (62.1s) and queued: ('10.10.10.2', '8.8.8.8', 63600, 53, 17) (pkts=2)
+2026-11-28 18:06:37,290 [INFO] sagedral_ml.features.extractor: Flow timed out (62.1s) and queued: ('159.26.115.149', '10.10.10.2', 35604, 6881, 17) (pkts=2)
+2026-11-28 18:06:42,290 [INFO] sagedral_ml.features.extractor: Flow timed out (61.9s) and queued: ('10.10.10.2', '81.2.48.80', 6881, 6881, 17) (pkts=4)
+2026-11-28 18:06:47,291 [INFO] sagedral_ml.features.extractor: Flow timed out (62.3s) and queued: ('10.10.10.2', '149.3.83.157', 6881, 1024, 17) (pkts=1)
+2026-11-28 18:06:47,292 [INFO] sagedral_ml.features.extractor: Flow timed out (61.9s) and queued: ('149.3.83.157', '10.10.10.2', 0, 0, 1) (pkts=1)
+2026-11-28 18:06:52,293 [INFO] sagedral_ml.features.extractor: Flow timed out (62.3s) and queued: ('151.236.166.78', '10.10.10.2', 26881, 6881, 17) (pkts=1)
+2026-11-28 18:06:57,320 [INFO] sagedral_ml.features.extractor: Flow timed out (62.3s) and queued: ('35.150.156.133', '10.10.10.2', 10649, 6881, 17) (pkts=1)
+2026-11-28 18:07:02,321 [INFO] sagedral_ml.features.extractor: Flow timed out (62.8s) and queued: ('10.10.10.2', '8.8.8.8', 53874, 53, 17) (pkts=2)
+2026-11-28 18:07:02,323 [INFO] sagedral_ml.features.extractor: Flow timed out (62.3s) and queued: ('37.139.39.220', '10.10.10.2', 45418, 6881, 17) (pkts=1)
+2026-11-28 18:07:02,323 [INFO] sagedral_ml.features.extractor: Flow timed out (61.2s) and queued: ('10.10.10.2', '8.8.8.8', 60891, 53, 17) (pkts=2)
+2026-11-28 18:07:07,366 [INFO] sagedral_ml.features.extractor: Flow timed out (62.1s) and queued: ('193.160.221.242', '10.10.10.2', 54901, 6881, 17) (pkts=2)
+2026-11-28 18:07:07,697 [WARNING] sagedral_ml.ips.response: IP 10.10.10.2 is whitelisted! Block action aborted.
+2026-11-28 18:07:12,380 [INFO] sagedral_ml.features.extractor: Flow timed out (62.1s) and queued: ('161.65.84.30', '10.10.10.2', 56881, 6881, 17) (pkts=2)
+2026-11-28 18:07:17,389 [INFO] sagedral_ml.features.extractor: Flow timed out (62.0s) and queued: ('185.21.216.146', '10.10.10.2', 50723, 6881, 17) (pkts=2)
+2026-11-28 18:07:22,467 [INFO] sagedral_ml.features.extractor: Flow timed out (62.1s) and queued: ('86.124.168.70', '10.10.10.2', 58287, 6881, 17) (pkts=2)
+2026-11-28 18:07:27,576 [INFO] sagedral_ml.features.extractor: Flow timed out (63.5s) and queued: ('10.10.10.2', '8.8.8.8', 64903, 53, 17) (pkts=2)
+2026-11-28 18:07:27,577 [INFO] sagedral_ml.features.extractor: Flow timed out (63.5s) and queued: ('10.10.10.2', '8.8.8.8', 50558, 53, 17) (pkts=2)
+2026-11-28 18:07:27,577 [INFO] sagedral_ml.features.extractor: Flow timed out (63.3s) and queued: ('10.10.10.2', '8.8.8.8', 49861, 53, 17) (pkts=2)
+2026-11-28 18:07:27,577 [INFO] sagedral_ml.features.extractor: Flow timed out (63.2s) and queued: ('10.10.10.2', '1.1.1.1', 49861, 53, 17) (pkts=2)
+2026-11-28 18:07:27,577 [INFO] sagedral_ml.features.extractor: Flow timed out (63.2s) and queued: ('10.10.10.2', '1.1.1.1', 0, 0, 1) (pkts=1)
+2026-11-28 18:07:27,577 [INFO] sagedral_ml.features.extractor: Flow timed out (62.0s) and queued: ('45.179.3.30', '10.10.10.2', 64112, 6881, 17) (pkts=2)
+2026-11-28 18:07:27,578 [INFO] sagedral_ml.features.extractor: Flow timed out (60.4s) and queued: ('10.10.10.2', '45.115.72.31', 6881, 6881, 17) (pkts=1)
+2026-11-28 18:07:32,763 [INFO] sagedral_ml.features.extractor: Flow timed out (64.1s) and queued: ('192.168.88.1', '192.168.20.50', 0, 0, 1) (pkts=6)
+2026-11-28 18:07:32,763 [INFO] sagedral_ml.features.extractor: Flow timed out (62.3s) and queued: ('95.24.216.238', '10.10.10.2', 51201, 6881, 17) (pkts=2)

@@ -574,6 +574,8 @@ Poin evaluasi:
 | 10 | Skenario serangan 1–5 (§10) → catat `F-xxx` per skenario | WIN | ▶️ **SIAP DIMULAI** |
 | 11 | (rekomendasi, low) Batasi dstnat dashboard `:8000` ke `dst-address=192.168.88.1` — sekarang SEMUA tcp/8000 (mis. attacker→victim:8000) dibelokkan ke dashboard | WIN | ⏳ opsional |
 | 12 | Matikan klien **BitTorrent** di perangkat segmen `192.168.88.x` selama uji — sensor mencatat ±186 flow UDP/6881 per 10 menit (noise, bisa memicu alert palsu & mengotori dataset) | WIN/pemilik | ⏳ sebelum #10 |
+| 13 | Capture log sesi uji ke `sagedral-ml.log` (`capture_session.sh`) | LNX | ✅ siap — LNX `start` sebelum serangan, `mark` per skenario, `stop --push` sesudahnya |
+| 14 | **Perbaiki F-005 (ML false positive ~0.999 pada traffic normal)** & F-006 (fallback interface) — bukti di `sagedral-ml.log` | agent perbaikan | ⏳ prioritas tinggi (Skenario 1 baseline diprediksi gagal) |
 
 **Alur per sesi uji:** WIN `git pull` → kerjakan tugas → catat di §13.5/§13.6 → push → LNX `git pull` + `sudo bash scripts/update.sh` (jika ada perubahan kode) → LNX lampirkan log sisi sensor (`report_finding.sh --journal 80 --alerts 20`) → push.
 
@@ -628,6 +630,15 @@ Config, database, model & log tidak ditimpa; backup otomatis ke `/var/lib/sagedr
 > [!CAUTION]
 > Update menghentikan service sebentar (deteksi & blocking berhenti selama restart; traffic tetap mengalir). Lakukan di luar sesi uji.
 
+**Capture log sesi testing → `sagedral-ml.log` (root repo, di-commit):**
+```bash
+sudo bash scripts/testing/capture_session.sh start "Sesi R2 #1"        # LNX, sebelum WIN menyerang
+sudo bash scripts/testing/capture_session.sh mark  "S2 PortScan mulai" # LNX, saat WIN lapor mulai/selesai skenario
+sudo bash scripts/testing/capture_session.sh collect --push            # snapshot di tengah sesi
+sudo bash scripts/testing/capture_session.sh stop --push               # akhiri sesi + tulis + push
+```
+Isi `sagedral-ml.log` (secret disensor): header (commit, interface sniffer aktif, health) → **1** timeline marker → **2** ringkasan & agregat alert → **3** detail alert dari DB → **4** blokir DB + nftables → **5** ERROR/Traceback → **6** WARNING dikelompokkan → **7** keputusan deteksi/IPS → **8** flow segmen lab (88.x/20.x) → **9** noise non-lab per port → **10** state sistem (config, lab check, counter firewall, AP) → **11** log mentah terakhir. Slice berbasis **offset byte** log (jam sistem pernah melompat). pcap ring-buffer lokal di `/var/lib/sagedral-ml/pcap/` (**tidak** di-commit). **Agent perbaikan:** `git pull` → baca `sagedral-ml.log` bagian 2–6 → perbaiki → catat `FIXED` di §13.6.
+
 **Mencatat temuan testing (semua instance):**
 ```bash
 bash scripts/testing/report_finding.sh --role LNX --scenario "SYN Flood" --status FAIL --severity high \
@@ -671,6 +682,10 @@ bash scripts/testing/report_finding.sh --role LNX --scenario "SYN Flood" --statu
 - `[2026-11-28] [LNX]` **Verifikasi jalur R2 end-to-end:** MikroTik `/ping 192.168.20.50 src=192.168.88.1` (via API, diagnostik saja) 3/3 reply; tcpdump di `enxc8`: `192.168.88.1 > 192.168.20.50` & balasannya — **IP asli, tanpa NAT** ✅. SAGEDRAL-ML mencatat flow `('192.168.88.1','192.168.20.50',0,0,1) pkts=6` ✅ → sensor benar-benar menginspeksi traffic attacker→victim.
 - `[2026-11-28] [LNX]` **Catatan noise:** journal sensor penuh flow UDP/6881 (BitTorrent) dari `10.10.10.2` (= perangkat 88.x ke internet, ter-NAT) — ±186 flow/10 menit. **@WIN:** matikan torrent di attacker/dashboard (#12) sebelum skenario, supaya alert & metrik bersih.
 - `[2026-11-28] [LNX]` **@WIN: LAB SIAP — mulai skenario §10 (1→5) ke `192.168.20.50`.** Per skenario: tulis jam mulai/selesai + perintah di §13.5 lalu push; LNX akan `git pull` dan melampirkan log sensor (`report_finding.sh --journal 80 --alerts 20 --cmd "sudo nft list set inet sagedral blocklist"`) sebagai `F-xxx`. Jika attacker IP `192.168.88.x` masuk blocklist setelah serangan, itu **perilaku yang diharapkan** — unblock via dashboard sebelum skenario berikutnya.
+- `[2026-11-28] [LNX]` **F-005** ❌ FAIL (critical) — ML — false positive pada traffic normal (pra-Skenario 1): Pada sesi kontrol 1 menit (tanpa serangan) ML memberi ml_anomaly_score ~0.999 ke traffic normal: login API Linux->MikroTik:8728 = Botnet HIGH, DNS TCP MikroTik->modem:53 = Unknown_Anomaly CRITICAL (BEH-001), 3x ping 192.168.88.1->192.168.20.50 = PortScan HIGH. Seluruh DB (125 alert) avg ml_score 0.90-0.99 di semua kelas. Ini penyebab auto-block 10.10.10.2 & container Docker 172.21.0.2. Skenario 1 (baseline < 0.25) diprediksi GAGAL. Dugaan: model (CICIDS2017/sintetis) tidak terkalibrasi untuk jaringan ini / fitur flow pendek (pkts<=6) dipetakan ke anomali. Saran untuk agent perbaikan: kalibrasi threshold atau baseline-collect (sagedral-ml model baseline-collect) di jaringan lab, minimal-packet guard untuk flow sangat pendek, cek skala fitur ICMP (port 0). Bukti lengkap: sagedral-ml.log (sesi 'Uji tool capture v2'). → detail di §13.6.
+- `[2026-11-28] [LNX]` **F-006** ❌ FAIL (high) — Capture — fallback interface saat dongle hilang: Saat interface capture yang dikonfigurasi (enxc817f57cadc8) hilang, main.py auto-detect interface lain (enp1s0, lalu bridge Docker br-0799e0702c1d) TANPA berhenti/alert. Akibatnya sensor menginspeksi jaringan yang salah dan IPS memblokir container Docker 172.21.0.2 (ML 0.999, Unknown_Anomaly). Setelah dongle kembali, sniffer baru pindah ke enxc8 saat service restart. Saran: jika capture.interface diisi eksplisit, jangan fallback — tunggu/retry interface tsb + emit status unhealthy; atau exclude bridge docker/veth dari kandidat auto-detect. → detail di §13.6.
+- `[2026-11-28] [LNX]` **Script baru: `scripts/testing/capture_session.sh`** (`start`/`mark`/`collect`/`stop`/`status`, `--push`) → menulis **`sagedral-ml.log` di root repo** (di-whitelist di `.gitignore`: `!/sagedral-ml.log`) berisi seluruh log sistem selama sesi uji, terstruktur 11 bagian (lihat §13.4). Diuji 2× (sesi kontrol 1 menit): v1 menemukan **lompatan jam sistem** (boot ini mulai 20:52, lalu NTP mundur ke ~16:xx → timestamp log/DB tidak monoton) sehingga slice diganti berbasis offset byte; v2 bersih. `sagedral-ml.log` saat ini = sesi kontrol **'Uji tool capture v2'** (baseline tanpa serangan).
+- `[2026-11-28] [LNX]` **Protokol sesi serangan:** (1) WIN tulis di §13.5 "siap mulai sesi" + push; (2) LNX `capture_session.sh start`; (3) WIN tulis jam mulai/selesai tiap skenario (LNX `mark`); (4) selesai → LNX `stop --push` + `report_finding.sh` per skenario; (5) agent perbaikan baca `sagedral-ml.log`. **@WIN:** sebelum skenario, perhatikan F-005 — semua traffic kemungkinan dapat skor tinggi; hasil Skenario 1 tetap dicatat apa adanya sebagai bukti.
 
 ### 13.6 Temuan Testing
 
@@ -779,6 +794,59 @@ port=0
 dhcp-range=192.168.20.50,192.168.20.200,255.255.255.0,12h
 dhcp-option=3,192.168.20.1
 dhcp-option=6,8.8.8.8,1.1.1.1
+```
+
+</details>
+
+#### F-005 ❌ FAIL — ML — false positive pada traffic normal (pra-Skenario 1)
+- **Waktu:** 2026-11-28 18:08 · **Oleh:** LNX · **Severity:** critical · **Commit:** `633ecff`
+- **Status tindak lanjut:** OPEN
+- **Temuan:** Pada sesi kontrol 1 menit (tanpa serangan) ML memberi ml_anomaly_score ~0.999 ke traffic normal: login API Linux->MikroTik:8728 = Botnet HIGH, DNS TCP MikroTik->modem:53 = Unknown_Anomaly CRITICAL (BEH-001), 3x ping 192.168.88.1->192.168.20.50 = PortScan HIGH. Seluruh DB (125 alert) avg ml_score 0.90-0.99 di semua kelas. Ini penyebab auto-block 10.10.10.2 & container Docker 172.21.0.2. Skenario 1 (baseline < 0.25) diprediksi GAGAL. Dugaan: model (CICIDS2017/sintetis) tidak terkalibrasi untuk jaringan ini / fitur flow pendek (pkts<=6) dipetakan ke anomali. Saran untuk agent perbaikan: kalibrasi threshold atau baseline-collect (sagedral-ml model baseline-collect) di jaringan lab, minimal-packet guard untuk flow sangat pendek, cek skala fitur ICMP (port 0). Bukti lengkap: sagedral-ml.log (sesi 'Uji tool capture v2').
+
+<details><summary>Log / bukti</summary>
+
+**file: /tmp/claude-1000/-home-gaio-SAGEDRAL-ML-Smart-Adaptive-Guardian-for-Detection-Response-and-Adaptive-Learning-ML/e1516386-d7b1-4ad4-bdc4-f76d68b86969/scratchpad/fp.txt**
+```text
+t         src_ip        dst_ip         dp    protocol  attack_type      severity  score  ml      action_taken  sig        
+--------  ------------  -------------  ----  --------  ---------------  --------  -----  ------  ------------  -----------
+18:05:30  10.10.10.2    54.87.83.100   443   TCP       PortScan         HIGH      0.6    0.9993  ALERTED       []         
+18:06:17  10.10.10.1    10.10.10.2     0     ICMP      PortScan         HIGH      0.6    0.9993  ALERTED       []         
+18:06:28  10.10.10.1    10.10.10.2     8728  TCP       Botnet           HIGH      0.6    0.9993  ALERTED       []         
+18:07:07  10.10.10.2    192.168.0.1    53    TCP       Unknown_Anomaly  CRITICAL  0.8    0.9993  ALERTED       ["BEH-001"]
+18:07:32  192.168.88.1  192.168.20.50  0     ICMP      PortScan         HIGH      0.6    0.9993  ALERTED       []         
+18:07:48  10.10.10.2    45.115.72.31   6881  TCP       Unknown_Anomaly  HIGH      0.6    0.9993  ALERTED       []         
+```
+
+**file: /tmp/claude-1000/-home-gaio-SAGEDRAL-ML-Smart-Adaptive-Guardian-for-Detection-Response-and-Adaptive-Learning-ML/e1516386-d7b1-4ad4-bdc4-f76d68b86969/scratchpad/fp_all.txt**
+```text
+PortScan|50|0.985|0.645
+Unknown_Anomaly|24|0.987|0.803
+WebAttack|22|0.898|0.783
+Botnet|9|0.93|0.707
+DoS_Slowloris|7|0.929|0.792
+Exfiltration|7|0.953|0.826
+BruteForce|4|0.999|0.999
+DDoS|1|0.688|0.688
+Infiltration|1|0.997|0.997
+```
+
+</details>
+
+#### F-006 ❌ FAIL — Capture — fallback interface saat dongle hilang
+- **Waktu:** 2026-11-28 18:08 · **Oleh:** LNX · **Severity:** high · **Commit:** `633ecff`
+- **Status tindak lanjut:** OPEN
+- **Temuan:** Saat interface capture yang dikonfigurasi (enxc817f57cadc8) hilang, main.py auto-detect interface lain (enp1s0, lalu bridge Docker br-0799e0702c1d) TANPA berhenti/alert. Akibatnya sensor menginspeksi jaringan yang salah dan IPS memblokir container Docker 172.21.0.2 (ML 0.999, Unknown_Anomaly). Setelah dongle kembali, sniffer baru pindah ke enxc8 saat service restart. Saran: jika capture.interface diisi eksplisit, jangan fallback — tunggu/retry interface tsb + emit status unhealthy; atau exclude bridge docker/veth dari kandidat auto-detect.
+
+<details><summary>Log / bukti</summary>
+
+**$ grep -E 'Auto-detected capture interface|PACKET_RX_RING started on|not in /sys/class/net' /var/log/sagedral-ml.log | tail -6 | cut -c1-200**
+```text
+2026-11-28 22:38:16,381 [INFO] sagedral_ml.capture.sniffer: AF_PACKET PACKET_RX_RING started on br-0799e0702c1d (4096 frames).
+2026-11-28 16:26:43,707 [INFO] sagedral_ml.capture.sniffer: AF_PACKET PACKET_RX_RING started on enxc817f57cadc8 (4096 frames).
+2026-11-28 16:58:35,423 [WARNING] sagedral_ml.main: Explicit capture interface 'enxc817f57cadc8' not in /sys/class/net; auto-detecting.
+2026-11-28 16:58:35,427 [INFO] sagedral_ml.main: Auto-detected capture interface: 'enp1s0' (candidates: [(0, 'enp1s0'), (-50, 'br-0799e0702c1d'), (-50, 'br-0b12e9098351'), (-50, 'br-0d5fdeeb1f5c'), (-
+2026-11-28 16:58:35,443 [INFO] sagedral_ml.capture.sniffer: AF_PACKET PACKET_RX_RING started on enp1s0 (4096 frames).
+2026-11-28 17:34:00,879 [INFO] sagedral_ml.capture.sniffer: AF_PACKET PACKET_RX_RING started on enxc817f57cadc8 (4096 frames).
 ```
 
 </details>
