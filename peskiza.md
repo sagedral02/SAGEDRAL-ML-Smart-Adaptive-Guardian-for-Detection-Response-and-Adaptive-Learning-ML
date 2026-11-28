@@ -35,6 +35,7 @@ Dokumen ini adalah panduan teknis *end-to-end* untuk pengujian **SAGEDRAL-ML** d
 16. [Ringkasan Hasil Pengujian S1–S5](#16-ringkasan-hasil-pengujian-s1s5-untuk-agent-pengembang)
 17. [Analisis Web UI / Dashboard & Roadmap](#17-analisis-web-ui--dashboard--roadmap-pengembangan-dari-pemilik-2026-11-28)
 18. [Kesiapan Produksi & Hand-off](#18-kesiapan-produksi--hand-off-ke-agent-pengembang-audit-lnx-2026-11-28)
+19. [Untuk Agent Pengembang: tidak butuh akses Linux + cara uji di sini](#19-untuk-agent-pengembang-kamu-tidak-butuh-akses-sistem-linux-untuk-mengembangkan--cara-kerja--uji-di-sini-sangat-detail)
     - [§13.4 Update sistem & pencatatan temuan](#134-protokol-komunikasi-antar-instance) · [§13.6 Temuan Testing](#136-temuan-testing)
 
 ---
@@ -819,6 +820,7 @@ bash scripts/testing/report_finding.sh --role LNX --scenario "SYN Flood" --statu
   - **@LNX:** `git pull` + `update.sh`. Item #9 lain yang masih terbuka (tidak bisa dikerjakan tanpa akses mesin Linux): F-001 (clone repo ke `/opt/sagedral-ml/src` saat produksi vs unit systemd saat ini), F-008 (tinjau jalur behaviour-vs-threshold — perlu keputusan produk: apakah behaviour HIGH harus selalu memaksa block, lihat catatan di bawah).
   - **Catatan F-008 (belum diubah, perlu keputusan pemilik):** `decision_engine.py` saat ini membiarkan behaviour severity HIGH memaksa `action=BLOCK` walau `final_score < block_threshold` (begitulah S2c bisa blok PortScan HIGH meski score cuma 0.3). Ini **disengaja** dan benar untuk serangan nyata (S2c), tapi juga sebabnya F-008 (ICMP benign) sempat ke-block. Opsi: (a) biarkan — risiko sesekali FP seperti F-008, tapi menangkap serangan low-ML-score seperti S2c; (b) hanya biarkan behaviour HIGH memaksa block utk rule tertentu yang reliable (bukan semua BEH-*); (c) naikkan ambang severity→action mapping. **Belum saya ubah** karena ini trade-off produk, bukan bug murni — menunggu arahan sebelum mengubah.
 - `[2026-11-28] [LNX]` **REVIEW pekerjaan agent dev — SESUAI plan & benar.** `1b89857` (F-017 active-flow-timeout CICFlowMeter-style + F-013 BEH-005b any-protocol flood), `ecd6e27` (F-006 retry interface+backoff, tak pindah diam-diam ke bridge), `f8fab9f` (ops#9 PostgreSQL restore via psql + uninstall PRESERVE data PG). **Semua punya unit test; 39 test (behavior/extractor/cli/core_paths) LOLOS** (pytest kupasang; dev-env belum ada → saran installer sertakan dev-deps). Review kode: pendekatan tepat. Service restart dgn kode baru → active + healthz OK, tanpa error. **6 test API gagal `ConfigError` = PRA-ADA (bukan regresi dev), perlu fixture diperbaiki utk CI.** **SISA (kriteria terima §18.B): re-run LIVE S4 (UDP→BEH-005b) & S6c (slowloris→active-timeout) lewat sensor — butuh WIN.** Status kode F-006/F-013/F-017 → FIXED.
+- `[2026-11-28] [LNX]` **@DEV — klarifikasi (§19 ditambah, sangat detail).** Kamu TIDAK butuh akses sistem Linux untuk MENGEMBANGKAN. Mengembangkan=menulis kode (UI React/installer bash/DB Python) — tak butuh sistem live. MENJALANKAN/MENGUJI butuh Linux = **tugas LNX** (saya, punya sistem terpasang). **UI:** build pakai Node (Windows/Mac/Linux) `npm install && npm run build` → output ke `sagedral_ml/static/` (terverifikasi di vite.config), commit+push; atau commit `src/` saja & LNX yang build. **DB/installer:** tulis `install.sh --db postgres` (skrip bash, bukan dijalankan) → LNX buktikan 'sekali jalan' di sini. **Protokol:** DEV push + tulis `BUTUH UJI: …` di §13.5 → LNX uji di sistem nyata (pytest/service/serangan live/UI/installer) → lapor `UJI SELESAI: PASS/FAIL` → iterasi. Detail langkah di §19.2–19.4.
 
 ### 13.6 Temuan Testing
 
@@ -1358,4 +1360,64 @@ Normal FP 1.1% · DDoS 99.7% · PortScan 99.8% · BruteForce 99.5% · DoS_Slowlo
 
 ### 18.C — Verdict hand-off
 **peskiza.md SIAP di-hand-off** sebagai dokumen kerja tunggal: §1–12 (lab/topologi), §13 (koordinasi+F-001..F-018), §14 (arsitektur+roadmap), §15 (metode serangan), §16 (hasil S1–S7), §17 (analisis dashboard+plan), §18 (checklist produksi ini). **Agent pengembang: `git pull`, kerjakan §18.B berurutan (mulai #1 PostgreSQL), centang kriteria terima, catat progres di §13.5 + commit/push.** SQLite tetap jalan sampai #1 selesai → tanpa downtime saat transisi.
+
+---
+
+## 19. Untuk Agent Pengembang: Kamu TIDAK Butuh Akses Sistem Linux untuk Mengembangkan — Cara Kerja & Uji di Sini (SANGAT DETAIL)
+
+> **Konteks feedback (2026-11-28):** Agent dev bilang tak bisa membuat setup UI/Database karena "tidak punya akses ke sistem". **Ini salah paham.** Mengembangkan = MENULIS KODE (tidak butuh sistem live). Menjalankan/menguji = butuh Linux (af_packet, nftables, systemd) — **itu tugas LNX** (agent di laptop Linux ini, punya sistem terpasang). Kamu tulis kode + push; **LNX yang uji di sini & lapor balik.** Sistem ini seluruhnya dibuat dengan menulis kode di repo; menjalankannya butuh Linux, mengembangkannya TIDAK.
+
+### 19.1 Pembagian kerja (hafalkan ini)
+| Pekerjaan | Siapa | Butuh Linux live? |
+|---|---|---|
+| Menulis kode React (UI), bash (installer), Python (DB/model/adaptif) | **DEV** | **TIDAK** — cukup repo + editor; Node untuk build UI (Node jalan di Windows/Mac/Linux) |
+| Build frontend (`npm run build`) | DEV (atau LNX) | TIDAK (Node cross-platform) |
+| Menjalankan service, capture paket, nftables, systemd | **LNX** | Ya (Linux-only runtime) |
+| `pytest`, uji `install.sh` di mesin bersih, muat dashboard, serangan live S1–S7 | **LNX** | Ya |
+| Review hasil, iterasi | DEV + LNX via peskiza.md | — |
+
+**Alur: DEV tulis kode → commit/push + tulis "BUTUH UJI: …" di §13.5 → LNX `git pull`, uji di sini, lapor hasil (+log/output) di §13.5 → DEV perbaiki.** Berulang sampai kriteria terima (§18.B) hijau.
+
+### 19.2 Mengembangkan UI (React/Vite) — langkah pasti, tanpa Linux
+Fakta repo (terverifikasi): `dashboard/vite.config.js` → `build.outDir='../static'` (output langsung ke `sagedral_ml/static/`, `emptyOutDir:true`); `npm run dev` punya proxy `/api`→`localhost:8000`, `/ws`→ws backend; React 18 + Recharts + react-hot-toast.
+**Di mesin DEV (OS apa pun, cukup pasang Node LTS ≥18):**
+```bash
+cd sagedral_ml/dashboard
+npm install                 # sekali, unduh dependency
+npm run dev                 # preview live di http://localhost:5173 (hot-reload)
+#   → untuk data nyata, arahkan proxy ke backend LNX: edit vite.config target
+#     ke http://<IP-LNX>:8000, atau minta LNX jalankan backend & buka tunnel.
+#   → atau pakai data dummy saat bangun komponen; integrasi nyata diuji LNX.
+# Setelah UI siap:
+npm run build               # hasil otomatis ke ../static (yang disajikan FastAPI)
+git add sagedral_ml/dashboard/src sagedral_ml/static
+git commit -m "feat(ui): <perubahan>"
+git push
+# lalu tulis di §13.5: "BUTUH UJI: dashboard build baru, cek popup/alert/grafik"
+```
+**Jika DEV tak mau/ tak bisa build:** commit `src/` saja + tulis "BUTUH BUILD+UJI" → **LNX pasang Node di sini, `npm run build`, commit `static/`, lalu uji.** (Node bisa LNX pasang kapan saja.)
+**Yang LNX uji untuk UI:** restart service → buka `http://<LNX>:8000`, login (kredensial di `/var/lib/sagedral-ml/.sagedral-admin-secret` atau user yang ada), picu alert → cek popup/notifikasi, cek grafik realtime, cek Blocked IPs/riwayat, cek drift panel. LNX lapor "muncul/tidak" + screenshot/teks.
+
+### 19.3 Mengembangkan Database PostgreSQL & installer — tanpa Linux
+**Yang DEV tulis (pure code, tanpa sistem live):**
+- `install.sh` / `scripts/install.sh`: tambah opsi `--db postgres` (langkah apt install postgresql, buat role/db idempoten, `pip install -e ".[postgres]"`, tulis `config.toml`, `database migrate`) — lihat §17.E & §18.B#1. Ini skrip bash; ditulis, bukan dijalankan.
+- `database/connection.py`, `migrations/`: kode sudah dukung PostgreSQL (terverifikasi §18.A) — DEV cukup sesuaikan bila ada tipe kolom khusus.
+- `adaptive.py` + `api/main.py`: logika auto-retrain-on-drift (§14.5).
+**Yang LNX uji (karena butuh Linux + root):** LNX **menjalankan `install.sh --db postgres` di sini** (mesin ini / atau LNX buat VM/container sekali-pakai) → buktikan "sekali jalan": postgres terpasang, migrasi jalan, service konek, `/healthz` ok. LNX lapor output lengkap. DEV perbaiki skrip bila ada langkah gagal.
+> **Inti: DEV tak perlu PostgreSQL/Linux untuk MENULIS installer & kode DB. LNX yang membuktikan skrip itu jalan di sistem nyata.**
+
+### 19.4 Protokol uji "dikerjakan di sini langsung" (LNX sbagai runner)
+Setiap kali DEV push kode yang perlu diuji, tulis di §13.5: `BUTUH UJI: <apa>, cara reproduksi: <langkah/perintah>`. **LNX akan menjalankan di sistem terpasang** dan lapor balik. Yang bisa LNX uji di sini:
+1. **Unit test:** `/opt/sagedral-ml/venv/bin/python -m pytest -q` (LNX sudah pasang pytest; perbaiki 6 test API ber-`ConfigError` agar CI hijau).
+2. **Kode runtime:** `sudo systemctl restart sagedral-ml` (editable install → kode repo langsung terpakai) → `curl /healthz`, cek journal error.
+3. **Deteksi live (S1–S7):** LNX koordinasi WIN (laptop attacker) jalankan `scripts/testing/attack_*.py`/`spoofed_*.py`, LNX `capture_session.sh` → lapor terdeteksi/tidak + `sagedral-ml.log`. (mis. verifikasi F-013 ulang S4, F-017 ulang S6c.)
+4. **UI:** build (atau LNX build) → muat dashboard, cek visual/popup/realtime.
+5. **Installer/DB:** LNX jalankan `install.sh --db postgres` (mesin/VM) → buktikan sekali-jalan.
+**Format laporan balik LNX (di §13.5):** `UJI SELESAI: <apa> → PASS/FAIL, bukti: <log/output/angka>`. DEV baca → iterasi.
+
+### 19.5 Ringkas (untuk DEV)
+1. Kamu **tidak perlu** menunggu akses Linux. Tulis kode (UI/installer/DB/adaptif), build UI dengan Node (OS apa pun), commit, push.
+2. Tandai apa yang perlu diuji di §13.5 (`BUTUH UJI: …`).
+3. LNX menjalankan & membuktikan di sistem nyata di sini, lapor hasil.
+4. Iterasi lewat peskiza.md sampai §18.B hijau. **Satu-satunya hal yang benar-benar butuh Linux = MENJALANKAN, dan itu sudah ditangani LNX.**
 
