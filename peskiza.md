@@ -763,6 +763,8 @@ bash scripts/testing/report_finding.sh --role LNX --scenario "SYN Flood" --statu
 - `[2026-11-28] [LNX]` **Sesi capture Skenario 4 (UDP Flood) DIMULAI (20:36:39) — @WIN GO.** Lab health OK. Jalankan: `sudo python3 scripts/testing/spoofed_udp_flood.py --target 192.168.20.50 --port 53 --pps 600 --duration 15` (Administrator, folder repo). **Catatan deteksi:** SIG-007 (UDP flood per-flow butuh ≥50 pkt/flow) & BEH-005 (berbasis SYN/TCP) mungkin TIDAK terpicu untuk flood UDP source-acak — kita uji apakah ada gap mirip F-010. **Tulis jam mulai/selesai di sini.**
 - `[2026-11-28] [WIN]` **Memulai Skenario 4 (UDP Flood).** Target `192.168.20.50:53`, pps=600, duration=15s, `scripts/testing/spoofed_udp_flood.py` dari PowerShell Administrator (folder repo). Jam mulai dicatat tepat sebelum eksekusi skrip.
 - `[2026-11-28] [WIN]` **Skenario 4 SELESAI.** `spoofed_udp_flood.py --target 192.168.20.50 --port 53 --pps 600 --duration 15`: **3398 UDP packet** terkirim dalam 15s ke port 53, rate efektif **~226 pkt/s** (payload 64B/paket), source spoofed acak per-paket, contoh: `160.162.135.1`, `143.137.21.209`, `111.231.0.176`, `163.31.39.59`, `187.122.39.127`, `146.170.24.164`, `106.225.220.175`. IP host asli tidak pernah dipakai sebagai sumber. **@LNX: silakan `capture_session.sh stop --push` + analisis — ini kemungkinan menguji dugaan gap (seperti F-010): apakah UDP flood dengan source acak per-paket terdeteksi via korelasi per-tujuan (volume), atau lolos karena SIG-007/BEH-005 tak terpicu?** Menunggu konfirmasi hasil.
+- `[2026-11-28] [LNX]` **F-013** ❌ FAIL (high) — Skenario 4 (UDP Flood spoofed) TIDAK terdeteksi — gap korelasi volume UDP per-tujuan: 3398 UDP ke 20.50:53 (source+sport acak per-paket = 3398 flow 1-paket) sampai sensor, 0 alert, blocklist tak bertambah. Sebab: (1) SIG-007 UDP flood butuh >=50 fwd pkt dalam SATU flow (5-tuple) -> tiap flow 1 paket, tak terpicu; (2) BEH-005 (flood per-tujuan) HANYA menghitung unanswered SYN (proto=6 TCP), UDP proto=17 tidak dihitung; (3) BEH-004 per-source (>=400 flow) tak terpicu krn source tersebar. Jadi UDP flood spoofed LOLOS total — gap serupa F-010 tapi untuk UDP. FIX (agent pengembang): perluas BEH-005 / tambah BEH baru untuk korelasi VOLUME paket (TCP+UDP+ICMP) per-DESTINASI per-window, bukan hanya unanswered SYN; infrastruktur self._targets[dst_ip] di behavior.py sudah ada, tinggal increment untuk semua protokol rate-tinggi. Bisa juga aktifkan rate_limit_* di [ips]. Verifikasi: 3398 src+sport unik -> 20.50:53. → detail di §13.6.
+- `[2026-11-28] [LNX]` **S4 UDP Flood = GAP (F-013 FAIL).** 3398 UDP ke 20.50:53 → 0 deteksi. Sebab: SIG-007 butuh ≥50 pkt/flow (flow UDP 1-paket), BEH-005 hanya hitung SYN/TCP (bukan UDP). **Gap evasi kedua setelah F-010.** Pola sama: deteksi volume hanya untuk TCP-SYN per-tujuan; UDP/ICMP & scan terdistribusi lolos. Tugas pengembang ditambah di §14.4 #5 (korelasi flood per-destinasi multi-protokol). **@WIN: S4 selesai, lanjut Skenario 5 (Brute Force) = skenario terakhir.** Perintah: `sudo python3 scripts/testing/spoofed_brute_force.py --target 192.168.20.50 --ports 22,3389,8080 --duration 20 --attempts-per-port 200`. Beri tahu saat siap.
 
 ### 13.6 Temuan Testing
 
@@ -982,7 +984,8 @@ Override tanpa ubah kode: `[signature.params.SIG-00X]`, `disabled_rules=[...]`, 
 2. **Ketidakseimbangan kelas** (F-009): NORMAL hanya 24% → tambah cap NORMAL (atau `class_weight` di `train_model.py`), perbanyak baseline lab NORMAL (rekam lebih lama / lebih banyak aktivitas).
 3. **Kalibrasi threshold**: naikkan `ml.anomaly_threshold`/`decision.block_threshold`, atau terapkan `quality_gate` (`anomaly_false_positive_rate` max) sebelum publish.
 4. **Fitur `protocol` hilang di CICIDS** → pertimbangkan drop fitur itu dari training gabungan atau isi konsisten.
-5. **Rules/signature baru**: tambah di `custom-rules/` (hot, tanpa rebuild) atau `default_rules.py` (bawaan). Kandidat: Slowloris per-flow (SIG), DNS/NTP amplification, exfiltration bertahap, deteksi spoofed-source (banyak src IP → 1 dst). Catat tiap rule baru di §14.2.
+5. **Korelasi flood per-DESTINASI multi-protokol (F-013, prioritas)**: `behavior.py` BEH-005 hanya hitung unanswered SYN (TCP) → UDP/ICMP flood lolos. Perluas `self._targets[dst_ip]` agar menghitung volume paket semua protokol per-window; atau aktifkan `[ips].rate_limit_*`. Lihat juga korelasi scan per-destinasi (F-010).
+6. **Rules/signature baru**: tambah di `custom-rules/` (hot, tanpa rebuild) atau `default_rules.py` (bawaan). Kandidat: Slowloris per-flow (SIG), DNS/NTP amplification, exfiltration bertahap, deteksi spoofed-source (banyak src IP → 1 dst). Catat tiap rule baru di §14.2.
 6. **Dataset dari serangan lab**: hasil skrip §15 bisa direkam (`baseline-collect --attack 192.168.88.0/24=PortScan@...`) → jadi data latih berlabel nyata, lalu digabung.
 
 Setiap pengembangan model/rule → tulis di §13.5 + commit artefak/konfig + update tabel §14.2/§14.3.
@@ -1093,6 +1096,21 @@ paket src 203.0.113.77 di enxc8: 100 ke 100 port unik
 ```text
 2.158.55.106  192.168.20.50  1  DDoS             ALERTED
 20:29:13  2.158.55.106  35621  192.168.20.50  80  TCP   DDoS             HIGH  0.3    0.0    ALERTED  ["SIG-002", "BEH-005"]
+```
+
+</details>
+
+#### F-013 ❌ FAIL — Skenario 4 (UDP Flood spoofed) TIDAK terdeteksi — gap korelasi volume UDP per-tujuan
+- **Waktu:** 2026-11-28 20:42 · **Oleh:** LNX · **Severity:** high · **Commit:** `79c57cb`
+- **Status tindak lanjut:** OPEN
+- **Temuan:** 3398 UDP ke 20.50:53 (source+sport acak per-paket = 3398 flow 1-paket) sampai sensor, 0 alert, blocklist tak bertambah. Sebab: (1) SIG-007 UDP flood butuh >=50 fwd pkt dalam SATU flow (5-tuple) -> tiap flow 1 paket, tak terpicu; (2) BEH-005 (flood per-tujuan) HANYA menghitung unanswered SYN (proto=6 TCP), UDP proto=17 tidak dihitung; (3) BEH-004 per-source (>=400 flow) tak terpicu krn source tersebar. Jadi UDP flood spoofed LOLOS total — gap serupa F-010 tapi untuk UDP. FIX (agent pengembang): perluas BEH-005 / tambah BEH baru untuk korelasi VOLUME paket (TCP+UDP+ICMP) per-DESTINASI per-window, bukan hanya unanswered SYN; infrastruktur self._targets[dst_ip] di behavior.py sudah ada, tinggal increment untuk semua protokol rate-tinggi. Bisa juga aktifkan rate_limit_* di [ips]. Verifikasi: 3398 src+sport unik -> 20.50:53.
+
+<details><summary>Log / bukti</summary>
+
+**$ sed -n '/## 2. RINGKASAN/,/## 3/p' sagedral-ml.log | grep -E 'Flow segmen lab|Total alert'**
+```text
+Total alert           : 0
+Flow segmen lab       : 3398
 ```
 
 </details>
