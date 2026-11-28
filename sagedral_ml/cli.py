@@ -461,6 +461,55 @@ def backup_list():
         _cli_error("Backup list failed: %s" % exc)
 
 
+def _restore_postgresql_dump(cfg, sql_dump_path: str) -> int:
+    """Restore a gzip'd ``pg_dump`` archive produced by
+    ``DatabaseBackupManager._run_postgresql_backup`` via ``psql``.
+
+    Returns 1 on success, 0 on failure (logged, not raised) so the caller's
+    ``restored`` counter and "no recognized backup files" messaging keep
+    working the same way the SQLite path does.
+    """
+    import gzip as _gzip
+    import subprocess as _subprocess
+
+    connection_string = str(
+        cfg.get("database", "connection_string", "") or ""
+    ).replace("+asyncpg", "")
+    if not connection_string:
+        _cli_warn(
+            "Found a PostgreSQL dump in the archive but database.connection_string "
+            "is not configured; cannot restore. Set [database] backend/connection_string "
+            "in config.toml first."
+        )
+        return 0
+    click.echo(
+        "  Restoring PostgreSQL database from %s (this REPLACES existing rows "
+        "for any matching primary keys; existing data is not dropped first)" % sql_dump_path
+    )
+    try:
+        with _gzip.open(sql_dump_path, "rb") as dump_f:
+            process = _subprocess.run(
+                ["psql", "--no-psqlrc", connection_string],
+                stdin=dump_f,
+                capture_output=True,
+                timeout=600,
+            )
+        if process.returncode != 0:
+            _cli_warn(
+                "psql restore reported errors: %s"
+                % process.stderr.decode("utf-8", errors="replace")[:2000]
+            )
+            return 0
+        click.echo("  Restored PostgreSQL database.")
+        return 1
+    except FileNotFoundError:
+        _cli_warn("`psql` not found on PATH; install postgresql-client to restore PostgreSQL backups.")
+        return 0
+    except Exception as exc:
+        _cli_warn("PostgreSQL restore failed: %s" % exc)
+        return 0
+
+
 @backup.command("restore")
 @click.option("--source", "source_path", required=True, type=click.Path(exists=True, dir_okay=False), help="Path to backup tar.gz archive")
 @click.option("--confirm", is_flag=True, default=False, help="Confirm destructive restore operation")
@@ -526,16 +575,47 @@ def backup_restore(source_path, confirm):
 
         restored = 0
         try:
-            extracted_db = os.path.join(extract_dir, "database", os.path.basename(db_path))
-            if os.path.exists(extracted_db):
+            db_backend = str(cfg.get("database", "backend", "sqlite") or "sqlite").lower()
+            database_dir = os.path.join(extract_dir, "database")
+            # The archive may contain either a SQLite file copy or a
+            # gzip'd pg_dump (database/sagedral-<ts>.sql.gz) — see
+            # DatabaseBackupManager.run_full_backup(). Restore the one that
+            # matches what's actually in the archive, not just the
+            # currently-configured backend, so a backup taken under one
+            # backend can still be inspected/restored after a migration.
+            sql_dump = None
+            sqlite_copy = None
+            if os.path.isdir(database_dir):
+                for name in os.listdir(database_dir):
+                    full = os.path.join(database_dir, name)
+                    if name.endswith(".sql.gz"):
+                        sql_dump = full
+                    elif name == os.path.basename(db_path) or name.endswith(".db.gz") or name.endswith(".db"):
+                        sqlite_copy = full
+
+            if sql_dump is not None:
+                restored += _restore_postgresql_dump(cfg, sql_dump)
+            elif sqlite_copy is not None:
                 os.makedirs(os.path.dirname(db_path) or ".", exist_ok=True)
                 if os.path.exists(db_path):
                     bak = f"{db_path}.before-restore-{int(time.time())}"
                     shutil.copy2(db_path, bak)
                     click.echo(f"  Existing DB backed up: {bak}")
-                shutil.copy2(extracted_db, db_path)
+                # sqlite_copy may itself be gzip'd (legacy managed-backup
+                # path produces .db.gz); DatabaseBackupManager always
+                # compresses, so decompress on the way back in.
+                if sqlite_copy.endswith(".gz"):
+                    import gzip as _gzip
+                    with _gzip.open(sqlite_copy, "rb") as src_f, open(db_path, "wb") as dst_f:
+                        shutil.copyfileobj(src_f, dst_f)
+                else:
+                    shutil.copy2(sqlite_copy, db_path)
                 restored += 1
                 click.echo(f"  Restored database -> {db_path}")
+            elif db_backend == "postgresql":
+                _cli_warn(
+                    "Archive has no database/*.sql.gz entry; cannot restore PostgreSQL data."
+                )
 
             extracted_models = os.path.join(extract_dir, "models")
             if os.path.isdir(extracted_models):

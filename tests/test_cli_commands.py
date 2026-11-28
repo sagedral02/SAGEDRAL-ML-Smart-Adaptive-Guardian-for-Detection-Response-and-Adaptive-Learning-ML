@@ -205,6 +205,50 @@ def test_backup_create_list_and_restore(tmp_path, monkeypatch):
     assert "Restored models" in restored.output
 
 
+def test_backup_restore_postgresql_dump_invokes_psql(tmp_path, monkeypatch):
+    """Item #9 (uninstall/backup PostgreSQL branch): an archive containing a
+    database/*.sql.gz entry (produced by DatabaseBackupManager under
+    backend=postgresql) must be restored via `psql`, not silently ignored
+    like before this fix.
+    """
+    import gzip
+
+    data = copy.deepcopy(get_config().to_dict())
+    data["database"]["backend"] = "postgresql"
+    data["database"]["connection_string"] = "postgresql://sagedral:pw@127.0.0.1:5432/sagedral"
+    data["general"]["data_dir"] = str(tmp_path / "data")
+    monkeypatch.setattr(cli, "get_config", lambda: Config(data))
+    monkeypatch.setattr(cli, "DEFAULT_CONFIG_PATH", tmp_path / "etc" / "config.toml")
+
+    archive = tmp_path / "pg_backup.tar.gz"
+    with tarfile.open(archive, "w:gz") as tar:
+        dump_path = tmp_path / "sagedral-20261128.sql.gz"
+        with gzip.open(dump_path, "wb") as gz:
+            gz.write(b"-- fake pg_dump output\n")
+        tar.add(str(dump_path), arcname="database/sagedral-20261128.sql.gz")
+
+    calls = []
+
+    class FakeCompleted:
+        returncode = 0
+        stderr = b""
+
+    def fake_run(cmd, stdin=None, capture_output=None, timeout=None):
+        calls.append(cmd)
+        return FakeCompleted()
+
+    # cli.py imports subprocess lazily inside the restore helper; patch the
+    # module attribute it actually resolves at call time.
+    import subprocess as real_subprocess
+    monkeypatch.setattr(real_subprocess, "run", fake_run)
+
+    result = run("backup", "restore", "--source", str(archive), "--confirm")
+    assert result.exit_code == 0, result.output
+    assert "Restored PostgreSQL database" in result.output
+    assert calls and calls[0][0] == "psql"
+    assert data["database"]["connection_string"] in calls[0]
+
+
 def test_backup_restore_rejects_traversal(tmp_path, monkeypatch):
     data = copy.deepcopy(get_config().to_dict())
     data["general"]["data_dir"] = str(tmp_path / "data")
