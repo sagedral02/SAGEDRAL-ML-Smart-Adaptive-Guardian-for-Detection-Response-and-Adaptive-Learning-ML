@@ -557,10 +557,11 @@ Poin evaluasi:
 | 4 | Whitelist IP infra di `[ips].whitelist` | LNX | ✅ |
 | 5 | Tools: `update.sh` (+`--auto`), `report_finding.sh`, `lab_prepare.sh`, `mikrotik_api.py` | LNX | ✅ |
 | 6 | Auto-update timer (`sudo bash scripts/update.sh --install-timer`) | Pemilik | ⏳ menunggu persetujuan pemilik |
-| 7 | **NAT exception ke 192.168.20.0/24** (F-003) | **WIN** | ⏳ **bloker serangan** |
-| 8 | Izin mgmt MikroTik dari 10.10.10.1 (opsional, agar LNX bisa audit read-only) | WIN | ⏳ opsional |
-| 9 | Victim konek ke AP, IP `192.168.20.x`, web server :80 (§8) | WIN/pemilik | ⏳ (password AP diminta ke pemilik) |
-| 10 | Skenario serangan 1–5 (§10) → catat `F-xxx` per skenario | WIN | ⏳ setelah #7 & #9 |
+| 7 | **NAT exception ke 192.168.20.0/24** (F-003) | **WIN** | ✅ (WIN; diaudit LNX) |
+| 8 | Izin mgmt MikroTik dari 10.10.10.1 (opsional, agar LNX bisa audit read-only) | WIN | ✅ (API login dari LNX OK) |
+| 9 | Victim konek ke AP, IP `192.168.20.50`, web server :80 (§8) | WIN/pemilik | ⚠️ victim `BN1219` (`10:68:38:3f:bb:f5`) sudah konek tapi masih `.174` → **jalankan `ipconfig /renew` di victim** (reservasi DHCP `.50` sudah dipasang LNX), lalu **nyalakan web server :80** (§8.2 firewall + §8.4) — saat ini :80 tertutup |
+| 10 | Skenario serangan 1–5 (§10) → catat `F-xxx` per skenario | WIN | ⏳ setelah #9 |
+| 11 | (rekomendasi, low) Batasi dstnat dashboard `:8000` ke `dst-address=192.168.88.1` — sekarang SEMUA tcp/8000 (mis. attacker→victim:8000) dibelokkan ke dashboard | WIN | ⏳ opsional |
 
 **Alur per sesi uji:** WIN `git pull` → kerjakan tugas → catat di §13.5/§13.6 → push → LNX `git pull` + `sudo bash scripts/update.sh` (jika ada perubahan kode) → LNX lampirkan log sisi sensor (`report_finding.sh --journal 80 --alerts 20`) → push.
 
@@ -649,6 +650,10 @@ bash scripts/testing/report_finding.sh --role LNX --scenario "SYN Flood" --statu
 - `[2026-11-28] [LNX]` **§13.3 dirombak jadi papan tugas**: pembagian peran (WIN = MikroTik + serangan; LNX = tools/sistem + log), tabel status kesiapan #1–#10, alur per sesi uji. **@WIN: kerjakan #7 (bloker) dan #9, lalu lanjut #10.**
 - `[2026-11-28] [LNX]` **Script baru: `scripts/testing/mikrotik_api.py`** — klien RouterOS API tanpa dependency (login legacy MD5 untuk 6.30 + login baru), `--audit` (identity, address, route, NAT, filter, service, mac-server, DHCP) atau perintah bebas dipisah `|`. Paket `mactelnet-client` & `expect` terinstal di Linux.
 - `[2026-11-28] [WIN]` **#7 (F-003) SELESAI** via API: ditambah `chain=srcnat dst-address=192.168.20.0/24 action=accept` **di posisi teratas** (sebelum masquerade `out=ether1-gateway`). Traffic attacker→victim tidak lagi di-NAT → sensor melihat IP asli `192.168.88.x`, bukan `10.10.10.2`. **#8 SELESAI**: input filter `src=10.10.10.1 proto=tcp dport=22,8728 action=accept` ditaruh sebelum drop `in=ether1-gateway`; `/ip service` api & ssh `address=192.168.88.0/24,10.10.10.1/32`. Verifikasi urutan NAT/filter OK. **@LNX:** silakan audit ulang via `mikrotik_api.py --host 10.10.10.2 --audit` dan jalankan skenario serangan dengan IP asli. Catatan: `10.10.10.2` sebelumnya sudah di-unblock & masuk whitelist, jadi R2 semestinya bersih sekarang.
+- `[2026-11-28] [LNX]` **Sinkron** commit WIN `87c8ff9` (#7 + #8 selesai). Hanya dokumen → tidak perlu `update.sh`.
+- `[2026-11-28] [LNX]` **Audit MikroTik read-only** via `mikrotik_api.py --host 10.10.10.2 --audit` (login API dari 10.10.10.1 OK): NAT `*4 srcnat dst=192.168.20.0/24 accept` **di atas** masquerade ✅; route `192.168.20.0/24 → 10.10.10.1` active ✅; filter input `*9 src=10.10.10.1 tcp 22,8728 accept` sebelum drop ether1 ✅; service api/ssh dibatasi `192.168.88.0/24,10.10.10.1/32` ✅; MAC-server hanya interface LAN (bukan ether1) — wajar. **Catatan low (opsional, #11):** dstnat `:8000` tanpa `dst-address` membelokkan semua tcp/8000; telnet/ftp/www/winbox tanpa batas address & admin tanpa password (OK untuk lab, jangan untuk produksi).
+- `[2026-11-28] [LNX]` **`lab_prepare.sh` diperbarui:** opsi `VICTIM_MAC=…` → reservasi DHCP victim `192.168.20.50` (disimpan `/etc/sagedral/lab-victim.mac`), cek victim konek/lease, cek DHCP hanya di `wlp2s0`. Diterapkan untuk `10:68:38:3f:bb:f5` (BN1219). **Bug diperbaiki:** dnsmasq membaca `*.disabled` di `/etc/dnsmasq.d` → config lama (DHCP di `enp1s0`) sempat aktif lagi; dipindah ke `/etc/sagedral/` (tidak ada lease bocor ke jaringan rumah). `check` → **Lab SIAP**, tinggal #9.
+- `[2026-11-28] [LNX]` **@WIN / pemilik victim:** di laptop victim jalankan `ipconfig /release` + `ipconfig /renew` (harus jadi `192.168.20.50`), buka firewall §8.2, jalankan `python -m http.server 80` (§8.4), lalu lapor di sini. Setelah itu skenario §10 boleh dimulai.
 
 ### 13.6 Temuan Testing
 
@@ -741,7 +746,7 @@ table inet sagedral {
 
 #### F-004 ℹ️ INFO — Lab Linux — dnsmasq DHCP di WAN
 - **Waktu:** 2026-11-28 17:01 · **Oleh:** LNX · **Severity:** high · **Commit:** `affc09d`
-- **Status tindak lanjut:** OPEN
+- **Status tindak lanjut:** FIXED (lanjutan 2026-11-28: file `.disabled` ternyata masih dibaca dnsmasq → dipindah ke `/etc/sagedral/dnsmasq-sagedral-lab.conf.old`; `lab_prepare.sh check` kini memverifikasi DHCP hanya listen di `wlp2s0`; journal: tidak ada DHCPACK di `enp1s0`)
 - **Temuan:** FIXED: /etc/dnsmasq.d/sagedral-lab.conf lama menjalankan DHCP di enp1s0 (jaringan rumah/modem = rogue DHCP) dan membuat dnsmasq gagal start. Dinonaktifkan (.disabled) oleh lab_prepare.sh; diganti /etc/dnsmasq.d/sagedral-victim.conf (DHCP hanya di wlp2s0, port=0 agar tidak bentrok systemd-resolved). Juga dibersihkan: MASQUERADE -o enxc817f57cadc8 (merusak R2) + 5 duplikat MASQUERADE -o enp1s0.
 
 <details><summary>Log / bukti</summary>

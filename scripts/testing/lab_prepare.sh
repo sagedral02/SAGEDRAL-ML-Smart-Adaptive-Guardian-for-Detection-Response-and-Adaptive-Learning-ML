@@ -11,6 +11,7 @@
 #   LAN=<auto enx*>       dongle USB ke MikroTik ether1
 #   WLAN=<auto wl*>       Wi-Fi untuk AP victim
 #   SSID=SAGEDRAL-VICTIM  LAB_AP_PSK=<auto>  (disimpan di /etc/sagedral/lab-ap.psk, 0600)
+#   VICTIM_MAC=aa:bb:..   reservasi DHCP victim -> 192.168.20.50 (disimpan di /etc/sagedral/lab-victim.mac)
 #
 # Catatan: SAGEDRAL-ML TIDAK memakai NFQUEUE. Blocking dilakukan lewat set
 # nftables `inet sagedral` (input+forward). Jangan pasang rule -j NFQUEUE.
@@ -25,6 +26,7 @@ SSID="${SSID:-SAGEDRAL-VICTIM}"
 LAN_IP=10.10.10.1/24; MIKROTIK_IP=10.10.10.2; ATTACKER_NET=192.168.88.0/24
 VICTIM_GW=192.168.20.1; VICTIM_NET=192.168.20.0/24
 PSK_FILE=/etc/sagedral/lab-ap.psk
+VICTIM_IP=192.168.20.50; VICTIM_MAC_FILE=/etc/sagedral/lab-victim.mac
 CHAIN=SAGEDRAL-LAB
 
 G='\033[0;32m'; Y='\033[1;33m'; R='\033[0;31m'; N='\033[0m'
@@ -99,8 +101,11 @@ EOF
         systemctl restart hostapd || warn "hostapd gagal start (journalctl -u hostapd)."
 
         # Config lama menjalankan DHCP di WAN (jaringan rumah!) — matikan.
-        for f in /etc/dnsmasq.d/sagedral-lab.conf; do
-            [[ -f "$f" ]] && mv "$f" "$f.disabled" && warn "Config lama $f dinonaktifkan (DHCP di ${WAN} berbahaya)."
+        # dnsmasq membaca SEMUA file di /etc/dnsmasq.d (termasuk *.disabled),
+        # jadi config lama dipindah keluar folder.
+        for f in /etc/dnsmasq.d/sagedral-lab.conf /etc/dnsmasq.d/sagedral-lab.conf.disabled; do
+            [[ -f "$f" ]] && mv "$f" /etc/sagedral/dnsmasq-sagedral-lab.conf.old \
+                && warn "Config lama $f dipindah ke /etc/sagedral/ (DHCP di ${WAN} berbahaya)."
         done
         cat > /etc/dnsmasq.d/sagedral-victim.conf <<EOF
 # Dibuat oleh scripts/testing/lab_prepare.sh — DHCP hanya untuk AP victim
@@ -112,6 +117,13 @@ dhcp-range=192.168.20.50,192.168.20.200,255.255.255.0,12h
 dhcp-option=3,${VICTIM_GW}
 dhcp-option=6,8.8.8.8,1.1.1.1
 EOF
+        [[ -n "${VICTIM_MAC:-}" ]] && printf '%s\n' "${VICTIM_MAC,,}" > "${VICTIM_MAC_FILE}"
+        if [[ -s "${VICTIM_MAC_FILE}" ]]; then
+            VMAC="$(head -1 "${VICTIM_MAC_FILE}")"
+            echo "dhcp-host=${VMAC},${VICTIM_IP},victim,infinite" >> /etc/dnsmasq.d/sagedral-victim.conf
+            # Buang lease lama agar victim langsung dapat IP reservasi saat renew.
+            sed -i "/ ${VMAC} /d" /var/lib/misc/dnsmasq.leases 2>/dev/null || true
+        fi
         systemctl restart dnsmasq || warn "dnsmasq gagal start (journalctl -u dnsmasq)."
     else
         warn "Interface Wi-Fi tidak ditemukan."
@@ -159,7 +171,19 @@ else
 fi
 systemctl is-active --quiet hostapd && ok "hostapd aktif (SSID ${SSID})" || bad "hostapd tidak aktif"
 systemctl is-active --quiet dnsmasq && ok "dnsmasq aktif" || bad "dnsmasq tidak aktif"
-[[ -f /etc/dnsmasq.d/sagedral-lab.conf ]] && bad "config DHCP lama di WAN masih ada (/etc/dnsmasq.d/sagedral-lab.conf)"
+if [[ -n "${WLAN}" ]] && command -v iw >/dev/null; then
+    STA="$(iw dev "${WLAN}" station dump 2>/dev/null | grep -c '^Station')"
+    [[ "${STA}" -gt 0 ]] && ok "victim terhubung ke AP (${STA} station)" || warn "belum ada victim yang konek ke AP"
+    LEASE="$(awk -v ip="${VICTIM_IP}" '$3==ip {print $4" ("$2")"}' /var/lib/misc/dnsmasq.leases 2>/dev/null)"
+    if [[ -n "${LEASE}" ]]; then ok "victim ${VICTIM_IP} = ${LEASE}"
+    elif ping -c1 -W1 "${VICTIM_IP}" >/dev/null 2>&1; then ok "victim ${VICTIM_IP} reply (IP statis)"
+    else warn "belum ada host di ${VICTIM_IP} (lease saat ini: $(awk '{printf "%s/%s ", $3, $4}' /var/lib/misc/dnsmasq.leases 2>/dev/null))"; fi
+fi
+WAN_DHCP="$(grep -lE "^interface=(${WAN}|${LAN:-__none__})$" /etc/dnsmasq.conf /etc/dnsmasq.d/* 2>/dev/null | tr '\n' ' ')"
+[[ -n "${WAN_DHCP}" ]] && bad "dnsmasq dikonfigurasi di ${WAN}/${LAN}: ${WAN_DHCP}(rogue DHCP!)"
+DHCP_IFS="$(ss -lunp 2>/dev/null | awk '/dnsmasq/ && /:67 /{print $4}' | tr '\n' ' ')"
+[[ -n "${DHCP_IFS}" ]] && { [[ "${DHCP_IFS}" == *"%${WLAN}:67 " && $(wc -w <<<"${DHCP_IFS}") -eq 1 ]] \
+    && ok "DHCP hanya di ${WLAN}" || bad "DHCP listen di: ${DHCP_IFS}"; }
 [[ -n "${LAN}" ]] && iptables -t nat -C POSTROUTING -o "${LAN}" -j MASQUERADE 2>/dev/null \
     && bad "Ada MASQUERADE -o ${LAN} (IP asli attacker/victim hilang)"
 iptables -C FORWARD -j "${CHAIN}" 2>/dev/null && ok "chain ${CHAIN} terpasang di FORWARD" || bad "chain ${CHAIN} belum terpasang"
