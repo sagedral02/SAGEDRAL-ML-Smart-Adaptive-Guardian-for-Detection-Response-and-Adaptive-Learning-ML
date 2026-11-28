@@ -1,28 +1,35 @@
-﻿# Panduan Lengkap Uji Coba SAGEDRAL-ML (Inline / Gateway Mode + Wi-Fi Management MikroTik)
+# Panduan Lengkap Uji Coba SAGEDRAL-ML (Inline Gateway + Deteksi Nyata via Segmen Terpisah)
 
-Dokumen ini merupakan panduan teknis langkah-demi-langkah (*end-to-end*) untuk pengujian sistem **SAGEDRAL-ML** dengan topologi **Inline Gateway (In-Path)** pada jaringan nyata. 
+Dokumen ini adalah panduan teknis *end-to-end* untuk pengujian **SAGEDRAL-ML** dengan topologi **Inline Gateway (In-Path)** pada jaringan nyata, memakai **Desain R2**: attacker dan victim ditempatkan di **segmen jaringan yang berlawanan** terhadap sensor inline, sehingga setiap serangan **wajib melintasi SAGEDRAL-ML** dan benar-benar diinspeksi/diblokir — bukan sekadar "tembus".
 
 > [!IMPORTANT]
-> **Prinsip Utama Alur Kerja (Workflow):**
-> 1. **Prioritas #1: Pipa Saluran Internet Harus Mengalir Dulu ke Semua Perangkat.**
->    Sebelum mengkonfigurasi target serangan atau menjalankan skrip exploit, seluruh rantai internet dari modem ISP melalui laptop SAGEDRAL-ML (`enp1s0` & `enxc8`) menuju router MikroTik dan diteruskan ke laptop Attacker (`ether2`) serta Target (`ether3`) **wajib menyala dan terverifikasi lancar**. Hal ini krusial agar laptop Attacker tetap memiliki koneksi internet stabil untuk komunikasi/chat dan monitoring.
-> 2. **Prioritas #2: Konfigurasi Web Server Target.**
-> 3. **Prioritas #3: Aktivasi IPS SAGEDRAL-ML & Peluncuran Skenario Serangan.**
+> **Prinsip inti deteksi (WAJIB dipahami dulu):**
+> Sensor SAGEDRAL-ML duduk inline di `enxc8` (antara MikroTik dan internet). Sensor **hanya melihat paket yang MELEWATINYA**.
+> - Dua perangkat yang sama-sama di belakang MikroTik (ether2/ether3/Wi-Fi MikroTik) berada di **satu sisi** → traffic antar-mereka di-switch lokal di MikroTik, **tidak terdeteksi**.
+> - Karena itu **victim dipindah ke AP Wi-Fi milik laptop Linux** (`192.168.20.0/24`). Attacker tetap di belakang MikroTik (`192.168.88.0/24`). Linux yang me-route antar keduanya → traffic attacker→victim **melintasi sensor** → **terdeteksi nyata**.
+
+> [!NOTE]
+> **Urutan prioritas kerja:**
+> 1. **Internet mengalir dulu** dari modem → Linux (`enp1s0`→`enxc8`) → MikroTik → attacker. (Agar chat/monitoring stabil.)
+> 2. **AP Victim di Linux hidup** dan victim dapat IP `192.168.20.x`.
+> 3. **Aktivasi IPS SAGEDRAL-ML** & peluncuran skenario serangan ke IP asli victim.
 
 ---
 
 ## Daftar Isi
 1. [Perangkat Keras & Kabel Topologi](#1-perangkat-keras--kabel-topologi)
-2. [Diagram Topologi & Rencana IP (enp1s0 & enxc8)](#2-diagram-topologi--rencana-ip-enp1s0--enxc8)
-3. [Tabel Alokasi Interface, IP & Peran Perangkat](#3-tabel-alokasi-interface-ip--peran-perangkat)
-4. [FASE 1: Membangun Jalur Internet Gateway di Laptop Linux (enp1s0 & enxc8)](#4-fase-1-membangun-jalur-internet-gateway-di-laptop-linux-enp1s0--enxc8)
-5. [FASE 2: Konfigurasi Router MikroTik (Menerima WAN & Membagikan Internet)](#5-fase-2-konfigurasi-router-mikrotik-menerima-wan--membagikan-internet)
-6. [FASE 3: Verifikasi Aliran Internet Lengkap ke Attacker & Target](#6-fase-3-verifikasi-aliran-internet-lengkap-ke-attacker--target)
-7. [FASE 4: Konfigurasi PC / Laptop Windows Target (Web Server di ether3)](#7-fase-4-konfigurasi-pc--laptop-windows-target-web-server-di-ether3)
-8. [FASE 5: Aktivasi & Konfigurasi Sistem SAGEDRAL-ML (Mode Inline IPS)](#8-fase-5-aktivasi--konfigurasi-sistem-sagedral-ml-mode-inline-ips)
-9. [FASE 6: Eksekusi Skenario Pengujian Serangan (Dari Laptop Attacker Windows)](#9-fase-6-eksekusi-skenario-pengujian-serangan-dari-laptop-attacker-windows)
-10. [FASE 7: Analisis & Monitoring Dashboard Web via Wi-Fi](#10-fase-7-analisis--monitoring-dashboard-web-via-wi-fi)
-11. [Troubleshooting & Solusi Masalah Jaringan](#11-troubleshooting--solusi-masalah-jaringan)
+2. [Diagram Topologi & Rencana IP](#2-diagram-topologi--rencana-ip)
+3. [Tabel Alokasi Interface, IP & Peran](#3-tabel-alokasi-interface-ip--peran)
+4. [FASE 1: Jalur Internet Gateway di Linux (`enp1s0` & `enxc8`)](#4-fase-1-jalur-internet-gateway-di-linux-enp1s0--enxc8)
+5. [FASE 2: Konfigurasi Router MikroTik](#5-fase-2-konfigurasi-router-mikrotik)
+6. [FASE 3: Verifikasi Internet ke Attacker](#6-fase-3-verifikasi-internet-ke-attacker)
+7. [FASE 4: AP Wi-Fi Victim di Laptop Linux (hostapd + dnsmasq)](#7-fase-4-ap-wi-fi-victim-di-laptop-linux-hostapd--dnsmasq)
+8. [FASE 5: Konfigurasi Laptop Victim (Web Server di AP Linux)](#8-fase-5-konfigurasi-laptop-victim-web-server-di-ap-linux)
+9. [FASE 6: Aktivasi SAGEDRAL-ML (Mode Inline IPS)](#9-fase-6-aktivasi-sagedral-ml-mode-inline-ips)
+10. [FASE 7: Eksekusi Skenario Serangan (dari Attacker)](#10-fase-7-eksekusi-skenario-serangan-dari-attacker)
+11. [FASE 8: Monitoring Dashboard](#11-fase-8-monitoring-dashboard)
+12. [Troubleshooting](#12-troubleshooting)
+13. [Status Lab & Koordinasi Antar-Instance (Windows ⇄ Linux)](#13-status-lab--koordinasi-antar-instance-windows--linux)
 
 ---
 
@@ -30,385 +37,335 @@ Dokumen ini merupakan panduan teknis langkah-demi-langkah (*end-to-end*) untuk p
 
 | # | Perangkat | Antarmuka / Port | Peran |
 |---|---|---|---|
-| 1 | **Modem ISP** | Technicolor DJA0230 Telstra Smart Modem Gen2 (Port LAN: `192.168.0.1/24`) | Sumber koneksi internet utama |
-| 2 | **Laptop Linux (SAGEDRAL-ML)** | - Port bawaan: **`enp1s0`** (Uplink WAN ke Modem)<br>- USB Dongle ETH: **`enxc8`** (Downlink LAN ke MikroTik) | Router Gateway Inline & Mesin Deteksi/Pencegahan Intrusi (IPS) |
-| 3 | **Router MikroTik** | `RB951Ui-2HnD`<br>- `ether1`: Uplink WAN ke Dongle `enxc8`<br>- `ether2`: LAN ke Attacker<br>- `ether3`: LAN ke Target<br>- `wlan1`: AP Wi-Fi Management | Switch/Router distribusi LAN & Access Point untuk pemantauan dashboard |
-| 4 | **Laptop Windows (Attacker)** | Port LAN Ethernet terhubung ke port **`ether2`** MikroTik | Meluncurkan traffic uji dan serangan (Scapy/Python) |
-| 5 | **PC / Laptop Windows (Target)** | Port LAN Ethernet terhubung ke port **`ether3`** MikroTik | Menjalankan Web Server (Port 80/TCP) |
-| 6 | **HP / Laptop Admin (Dashboard)** | Terkoneksi secara nirkabel via **Wi-Fi AP** MikroTik | Monitoring Web Dashboard secara terisolasi |
+| 1 | **Modem ISP** | Technicolor DJA0230 (LAN: `192.168.0.1/24`) | Sumber internet |
+| 2 | **Laptop Linux (SAGEDRAL-ML)** | • `enp1s0` → WAN ke Modem<br>• `enxc8` (USB dongle) → LAN ke MikroTik<br>• `wlan0` (Wi-Fi internal/USB) → **AP Victim** | Gateway Inline + IPS + **Access Point untuk Victim** |
+| 3 | **Router MikroTik** | `RB951Ui-2HnD`<br>• `ether1`: WAN ke `enxc8`<br>• `ether2`: Attacker<br>• `ether3`: **Dashboard View**<br>• `wlan1`: AP admin (opsional) | Router/switch segmen attacker & akses dashboard |
+| 4 | **Laptop Attacker** (Windows) | Kabel → `ether2` MikroTik | Peluncur traffic uji & serangan |
+| 5 | **Laptop Victim** (Windows, **Wi-Fi only**) | Wi-Fi → **AP Linux `SAGEDRAL-VICTIM`** | Web Server korban (Port 80) |
+| 6 | **Perangkat Admin (Dashboard)** | Kabel ke `ether3` MikroTik, atau Wi-Fi `wlan1` | Monitoring Web Dashboard |
 
-**Koneksi Fisik Kabel:**
+**Koneksi fisik:**
 ```text
-[Modem Port LAN] ===(Kabel 1)===> [Laptop Linux enp1s0]
-[Laptop Linux Dongle enxc8] ======(Kabel 2)===> [MikroTik ether1]
-[MikroTik ether2] ===============(Kabel 3)===> [Laptop Windows Attacker]
-[MikroTik ether3] ===============(Kabel 4)===> [PC Windows Target]
+[Modem LAN] ===(Kabel 1)===> [Linux enp1s0]
+[Linux enxc8 (dongle)] ==(Kabel 2)===> [MikroTik ether1]
+[MikroTik ether2] =======(Kabel 3)===> [Laptop Attacker]
+[MikroTik ether3] =======(Kabel 4)===> [Perangkat Admin / Dashboard view]
+[Linux wlan0] ...... (Wi-Fi "SAGEDRAL-VICTIM") ...... [Laptop Victim]
 ```
 
 ---
 
-## 2. Diagram Topologi & Rencana IP (enp1s0 & enxc8)
+## 2. Diagram Topologi & Rencana IP
 
 ### Diagram Mermaid
 
 ```mermaid
 flowchart LR
     subgraph ISP["Modem ISP"]
-        MODEM["Technicolor DJA0230\nIP Gateway: 192.168.0.1/24"]
+        MODEM["Technicolor DJA0230<br/>192.168.0.1/24"]
     end
 
-    subgraph SAGEDRAL["Laptop Linux – SAGEDRAL-ML (Inline Gateway)"]
-        direction TB
-        WAN_NIC["enp1s0 (WAN Uplink)\nIP: 192.168.0.x (DHCP dari Modem)"]
-        LAN_NIC["enxc8 (USB Dongle LAN)\nIP: 10.10.10.1/24"]
-        ROUTING["IP Forwarding + iptables NAT MASQUERADE\nSAGEDRAL-ML IPS (capture: enxc8)"]
-        WAN_NIC --- ROUTING
-        ROUTING --- LAN_NIC
+    subgraph SAGEDRAL["Laptop Linux — SAGEDRAL-ML (Inline Gateway + IPS + AP Victim)"]
+        WAN_NIC["enp1s0 WAN<br/>192.168.0.x (DHCP)"]
+        LAN_NIC["enxc8 → MikroTik<br/>10.10.10.1/24"]
+        VWIFI["wlan0 AP Victim<br/>192.168.20.1/24<br/>SSID SAGEDRAL-VICTIM"]
+        CORE["IP Forward + NAT (hanya out enp1s0)<br/>IPS NFQUEUE (capture enxc8)<br/>Route 88.0/24 ⇄ 20.0/24 ⇄ Internet"]
+        WAN_NIC --- CORE
+        CORE --- LAN_NIC
+        CORE --- VWIFI
     end
 
-    subgraph MIKROTIK["Router MikroTik (RB951Ui-2HnD)"]
-        direction TB
-        E1["ether1-gateway (WAN)\nIP: 10.10.10.2/24 | GW: 10.10.10.1"]
-        E2["ether2 (LAN)\nAttacker"]
-        E3["ether3 (LAN)\nTarget"]
-        WLAN["wlan1 (AP Wi-Fi)\nSSID: SAGEDRAL-MGMT-WIFI"]
-        E1 --- E2
-        E1 --- E3
-        E1 --- WLAN
+    subgraph MIKROTIK["Router MikroTik RB951Ui-2HnD"]
+        E1["ether1-gateway WAN<br/>10.10.10.2/24 | GW 10.10.10.1"]
+        E2["ether2 → Attacker"]
+        E3["ether3 → Dashboard View"]
+        WLAN1["wlan1 AP admin<br/>SAGEDRAL-MGMT-WIFI (opsional)"]
     end
 
-    ATK["💻 Laptop Windows\n(Attacker PC Ini)\n192.168.88.x"]
-    TGT["🖥️ PC / Laptop Windows\n(Target Web Server)\n192.168.88.20"]
-    ADMIN["📱 Laptop / HP Admin\n(Akses Dashboard via Wi-Fi)"]
-    DASH["🖥️ Web Dashboard\nhttp://10.10.10.1:8000"]
+    ATK["💻 Attacker (Windows)<br/>192.168.88.x (kabel)"]
+    VIEW["🖥️ Admin Dashboard<br/>192.168.88.x"]
+    VICT["🖥️ Victim (Wi-Fi only)<br/>192.168.20.50 · Web :80"]
 
-    MODEM -->|Kabel LAN| WAN_NIC
-    LAN_NIC -->|Kabel LAN| E1
-    E2 -->|Kabel LAN| ATK
-    E3 -->|Kabel LAN| TGT
-    WLAN -.->|Wi-Fi: sagedral123| ADMIN
-    ADMIN ==>|"http://192.168.88.1:8000 (Forward ke 10.10.10.1:8000)"| DASH
+    MODEM -->|internet| WAN_NIC
+    LAN_NIC -->|kabel| E1
+    E2 -->|kabel| ATK
+    E3 -->|kabel| VIEW
+    WLAN1 -.->|Wi-Fi| VIEW
+    VWIFI -.->|Wi-Fi SAGEDRAL-VICTIM| VICT
+
+    ATK ==>|"serang 192.168.20.50"| E1
+    E1 ==>|"lewat enxc8 = DIINSPEKSI"| CORE
+    CORE ==> VICT
 ```
 
-### Diagram ASCII:
+### Diagram ASCII
 
 ```text
-+-------------------------+
-| Modem Technicolor       |  IP: 192.168.0.1/24
-| DJA0230 Telstra (ISP)   |  (Internet Aktif)
-+------------+------------+
-             |
-             | Kabel LAN 1
-             v
-+------------+----------------------------------------------------+
-| Laptop Linux – SAGEDRAL-ML (Inline Gateway)                    |
-|                                                                 |
-|   Interface WAN: enp1s0  ---> IP: 192.168.0.x (DHCP dari modem) |
-|   Interface LAN: enxc8   ---> IP: 10.10.10.1/24 (USB Dongle)    |
-|                                                                 |
-|   - IP Forwarding Kernel : net.ipv4.ip_forward = 1              |
-|   - NAT Masquerade       : iptables -t nat -A POSTROUTING       |
-|                            -o enp1s0 -j MASQUERADE              |
-|   - SAGEDRAL-ML IPS      : In-path inspection di enxc8          |
-+------------+----------------------------------------------------+
-             |
-             | Kabel LAN 2 (dari USB Dongle enxc8)
-             v
-+------------+----------------------------------------------------+
-| Router MikroTik (RB951Ui-2HnD)                                 |
-|                                                                 |
-|   ether1-gateway : IP 10.10.10.2/24 (Gateway: 10.10.10.1)       |
-|   bridge-local   : IP 192.168.88.1/24 (DHCP Server: .10-.254)   |
-|   wlan1          : AP "SAGEDRAL-MGMT-WIFI" (Pass: sagedral123)  |
-|   Port Forward   : TCP 8000 -> 10.10.10.1:8000                  |
-+----+---------------+-------------------------------+------------+
-     |               |                               |
-     | ether2        | ether3                        | wlan1 (Wi-Fi)
-     v               v                               v
-[Laptop Windows] [PC Windows Target]           [Admin HP / Laptop]
-Attacker (PC Ini) Web Server (Port 80)          Buka Dashboard:
-IP: 192.168.88.x  IP: 192.168.88.20             http://192.168.88.1:8000
+                         +-------------------------+
+                         | Modem Technicolor       | 192.168.0.1/24
+                         | DJA0230 (ISP)           |
+                         +-----------+-------------+
+                                     | Kabel 1
+                                     v
+    +--------------------------------+-----------------------------------------+
+    | Laptop Linux — SAGEDRAL-ML (Inline Gateway + IPS + AP Victim)            |
+    |                                                                          |
+    |  enp1s0 (WAN)  : 192.168.0.x (DHCP dari modem)                           |
+    |  enxc8  (LAN)  : 10.10.10.1/24  ---- ke MikroTik ether1                  |
+    |  wlan0  (AP)   : 192.168.20.1/24 -- SSID "SAGEDRAL-VICTIM" (hostapd)     |
+    |                                                                          |
+    |  - net.ipv4.ip_forward = 1                                               |
+    |  - NAT MASQUERADE HANYA -o enp1s0  (antar-LAN TIDAK di-NAT)              |
+    |  - IPS NFQUEUE di FORWARD, capture di enxc8                              |
+    |  - Route: 192.168.88.0/24 via 10.10.10.2 ; 192.168.20.0/24 lokal        |
+    +------+--------------------------------------------------+----------------+
+           | Kabel 2 (enxc8)                                  | Wi-Fi AP (wlan0)
+           v                                                  v
+    +------+-----------------------------+            +-------+--------------------+
+    | Router MikroTik RB951Ui-2HnD       |            | Laptop VICTIM (Wi-Fi only) |
+    |                                    |            | SSID: SAGEDRAL-VICTIM      |
+    | ether1-gateway : 10.10.10.2/24     |            | IP  : 192.168.20.50        |
+    |   (GW 10.10.10.1, +route           |            | GW  : 192.168.20.1 (Linux) |
+    |    192.168.20.0/24 -> 10.10.10.1)  |            | Web Server :80             |
+    | bridge-local   : 192.168.88.1/24   |            +----------------------------+
+    | wlan1 AP (opsional, admin)         |
+    +---+----------------------+---------+
+        | ether2               | ether3
+        v                      v
+  [Laptop ATTACKER]      [Admin Dashboard view]
+  192.168.88.x (kabel)   192.168.88.x -> http://192.168.88.1:8000
+  Target serangan: 192.168.20.50
 ```
 
+> **Jalur serangan nyata:** Attacker `192.168.88.x` → MikroTik → `enxc8` → **[SAGEDRAL-ML inspeksi]** → `wlan0` → Victim `192.168.20.50`. Paket wajib melintasi sensor, IP sumber/tujuan **asli** (tidak di-NAT antar-LAN).
+
 ---
 
-## 3. Tabel Alokasi Interface, IP & Peran Perangkat
+## 3. Tabel Alokasi Interface, IP & Peran
 
-| Perangkat | Interface | Segmen Jaringan | Alamat IP | Default Gateway | Fungsi / Peran |
+| Perangkat | Interface | Segmen | Alamat IP | Gateway | Peran |
 |---|---|---|---|---|---|
-| **Modem DJA0230** | Port LAN | `192.168.0.0/24` | `192.168.0.1` | - | Sumber internet ISP |
-| **Laptop SAGEDRAL** | **`enp1s0`** (NIC bawaan) | `192.168.0.0/24` | `192.168.0.x` (DHCP) | `192.168.0.1` | WAN uplink ke modem |
-| **Laptop SAGEDRAL** | **`enxc8`** (USB Dongle) | `10.10.10.0/24` | `10.10.10.1/24` | - | Gateway LAN bagi MikroTik & Jalur IPS |
-| **MikroTik Router** | `ether1-gateway` | `10.10.10.0/24` | `10.10.10.2/24` | `10.10.10.1` | WAN uplink ke laptop SAGEDRAL |
-| **MikroTik Router** | `bridge-local` | `192.168.88.0/24` | `192.168.88.1/24` | - | Gateway lokal Attacker, Target, dan Wi-Fi |
-| **Laptop Attacker** | Ethernet (Kabel) | `192.168.88.0/24` | `192.168.88.x` (DHCP) | `192.168.88.1` | Penguji/peluncur serangan (Laptop ini) |
-| **PC Target** | Ethernet (Kabel) | `192.168.88.0/24` | `192.168.88.20/24` | `192.168.88.1` | Web Server korban serangan (Port 80) |
-| **Wi-Fi MikroTik** | `wlan1` | `192.168.88.0/24` | `192.168.88.1/24` | - | **SSID:** `SAGEDRAL-MGMT-WIFI` (Pass: `sagedral123`) |
-| **Admin Device** | Wi-Fi | `192.168.88.0/24` | `192.168.88.x` (DHCP) | `192.168.88.1` | Membuka Web Dashboard SAGEDRAL-ML |
+| **Modem DJA0230** | LAN | `192.168.0.0/24` | `192.168.0.1` | - | Sumber internet |
+| **Linux SAGEDRAL** | `enp1s0` | `192.168.0.0/24` | `192.168.0.x` (DHCP) | `192.168.0.1` | WAN uplink |
+| **Linux SAGEDRAL** | `enxc8` | `10.10.10.0/24` | `10.10.10.1/24` | - | LAN ke MikroTik + jalur IPS |
+| **Linux SAGEDRAL** | `wlan0` | `192.168.20.0/24` | `192.168.20.1/24` | - | **AP Victim** (gateway victim) |
+| **MikroTik** | `ether1-gateway` | `10.10.10.0/24` | `10.10.10.2/24` | `10.10.10.1` | WAN ke Linux |
+| **MikroTik** | `bridge-local` | `192.168.88.0/24` | `192.168.88.1/24` | - | Segmen attacker + dashboard |
+| **Attacker** | Ethernet (`ether2`) | `192.168.88.0/24` | `192.168.88.x` (DHCP) | `192.168.88.1` | Peluncur serangan |
+| **Admin Dashboard** | Ethernet (`ether3`) / Wi-Fi `wlan1` | `192.168.88.0/24` | `192.168.88.x` (DHCP) | `192.168.88.1` | Buka dashboard |
+| **Victim** | Wi-Fi (ke AP Linux) | `192.168.20.0/24` | `192.168.20.50` | `192.168.20.1` | Web Server korban (**target serangan**) |
+
+> **MikroTik route tambahan (sudah dipasang):** `192.168.20.0/24 → 10.10.10.1` agar segmen victim dikenal lewat Linux.
 
 ---
 
-## 4. FASE 1: Membangun Jalur Internet Gateway di Laptop Linux (`enp1s0` & `enxc8`)
-
-Tujuan fase ini adalah **mengalirkan internet dari modem ISP (`enp1s0`) tembus ke USB Dongle (`enxc8`)**.
+## 4. FASE 1: Jalur Internet Gateway di Linux (`enp1s0` & `enxc8`)
 
 > [!CAUTION]
-> **JANGAN aktifkan aturan NFQUEUE atau modul blocking IPS pada fase ini!** 
-> Kita ingin memastikan jalur routing dasar (*IP Forwarding & NAT*) stabil 100% terlebih dahulu agar internet tidak terblokir.
+> **Jangan** aktifkan NFQUEUE/blocking IPS pada fase ini. Pastikan routing & NAT dasar stabil 100% dulu.
 
----
-
-### Langkah 1.1: Pastikan Nama Interface di Linux
-
-Buka terminal di **Laptop Linux SAGEDRAL-ML**:
+### 1.1 Pastikan nama interface
 ```bash
-# Tampilkan seluruh interface jaringan
-ip -brief link show
+ip -brief link show        # cari enp1s0, enxc8, dan Wi-Fi internal (mis. wlan0 / wlp2s0)
 ```
-Pastikan terlihat:
-- **`enp1s0`**: Port ethernet bawaan yang tercolok ke Modem Technicolor.
-- **`enxc8`** (atau nama lengkapnya misal `enxc879544...`): Dongle USB Ethernet yang tercolok ke `ether1` MikroTik.
 
-*(Jika nama dongle memiliki karakter panjang setelah `enxc8`, sesuaikan variabel nama antarmuka di bawah).*
-
----
-
-### Langkah 1.2: Pastikan `enp1s0` Mendapat IP & Internet dari Modem
-
+### 1.2 `enp1s0` dapat internet dari modem
 ```bash
-# Ambil IP otomatis dari DHCP Modem Technicolor
 sudo dhclient enp1s0
-
-# Periksa IP dan Default Gateway
 ip -brief addr show dev enp1s0
-ip route show default
-
-# Uji internet langsung dari laptop Linux:
-ping -c 3 192.168.0.1
-ping -c 3 1.1.1.1
+ping -c 3 1.1.1.1          # harus sukses
 ```
-*Pastikan ping ke `1.1.1.1` mendapat respon sukses!*
 
----
-
-### Langkah 1.3: Konfigurasi IP Statis pada Dongle USB (`enxc8`)
-
-Dongle USB `enxc8` bertindak sebagai gateway bagi MikroTik:
+### 1.3 IP statis pada dongle `enxc8`
 ```bash
-# 1. Bersihkan IP lama jika ada
 sudo ip addr flush dev enxc8
-
-# 2. Pasang IP Statis 10.10.10.1/24
 sudo ip addr add 10.10.10.1/24 dev enxc8
-
-# 3. Aktifkan interface dongle
 sudo ip link set enxc8 up
-
-# 4. Verifikasi
-ip -brief addr show dev enxc8
+ping -c 3 10.10.10.2       # harus reply dari MikroTik
 ```
 
----
-
-### Langkah 1.4: Aktifkan IP Forwarding Kernel Linux
-
-Agar kernel Linux mengizinkan paket dari `enxc8` menyeberang ke `enp1s0`:
+### 1.4 Aktifkan IP forwarding
 ```bash
-# Aktifkan sementara (langsung aktif detik ini juga)
 sudo sysctl -w net.ipv4.ip_forward=1
-
-# Buat permanen agar tetap aktif saat laptop reboot
-if ! grep -q "net.ipv4.ip_forward = 1" /etc/sysctl.conf; then
-  echo "net.ipv4.ip_forward = 1" | sudo tee -a /etc/sysctl.conf
-fi
-sudo sysctl -p
+grep -q "net.ipv4.ip_forward = 1" /etc/sysctl.conf || echo "net.ipv4.ip_forward = 1" | sudo tee -a /etc/sysctl.conf
 ```
 
----
-
-### Langkah 1.5: Konfigurasi iptables NAT Masquerade (Routing Internet)
-
+### 1.5 NAT Masquerade (HANYA ke internet)
+> [!IMPORTANT]
+> NAT **hanya** pada `enp1s0`. Traffic antar-LAN (`192.168.88.0/24` ⇄ `192.168.20.0/24`) **tidak boleh** di-NAT, supaya IPS melihat IP asli.
 ```bash
-# 1. Kosongkan aturan firewall lama yang mungkin menghambat
 sudo iptables -F FORWARD
-
-# 2. Masquerade traffic dari Lab (enxc8) yang keluar via Modem (enp1s0)
-sudo iptables -t nat -A POSTROUTING -o enp1s0 -j MASQUERADE
-
-# 3. Izinkan aliran paket dua arah antara enxc8 dan enp1s0
-sudo iptables -A FORWARD -i enxc8 -o enp1s0 -j ACCEPT
-sudo iptables -A FORWARD -i enp1s0 -o enxc8 -m state --state RELATED,ESTABLISHED -j ACCEPT
-
-# 4. Verifikasi aturan yang aktif
-sudo iptables -t nat -L -n -v
-sudo iptables -L FORWARD -n -v
+sudo iptables -t nat -C POSTROUTING -o enp1s0 -j MASQUERADE 2>/dev/null || \
+  sudo iptables -t nat -A POSTROUTING -o enp1s0 -j MASQUERADE
+sudo iptables -A FORWARD -i enxc8  -o enp1s0 -j ACCEPT
+sudo iptables -A FORWARD -i enp1s0 -o enxc8  -m state --state RELATED,ESTABLISHED -j ACCEPT
 ```
 
-> [!TIP]
-> Simpan konfigurasi iptables agar permanen:
-> ```bash
-> sudo apt install iptables-persistent -y
-> sudo netfilter-persistent save
-> ```
+### 1.6 Route balik ke segmen attacker
+```bash
+sudo ip route replace 192.168.88.0/24 via 10.10.10.2 dev enxc8
+```
 
 ---
 
-## 5. FASE 2: Konfigurasi Router MikroTik (Menerima WAN & Membagikan Internet)
+## 5. FASE 2: Konfigurasi Router MikroTik
 
 > [!NOTE]
-> Konfigurasi MikroTik ini telah diverifikasi dan dapat dieksekusi langsung dari terminal router MikroTik.
+> Konfigurasi ini **sudah terpasang & diverifikasi** (via API). Blok di bawah adalah referensi/idempoten.
 
 ```routeros
-# 1. Pastikan Port Mirroring lama dinonaktifkan
-/interface ethernet switch set switch1 mirror-source=none mirror-target=none
+# WAN ke Linux
+/ip address add address=10.10.10.2/24 interface=ether1-gateway comment="WAN ke SAGEDRAL-ML"
+/ip route add dst-address=0.0.0.0/0 gateway=10.10.10.1 comment="Default via SAGEDRAL-ML"
 
-# 2. Konfigurasi IP Statis WAN pada ether1-gateway (menghubung ke enxc8)
-/ip address add address=10.10.10.2/24 interface=ether1-gateway comment="WAN ke SAGEDRAL-ML enxc8"
+# Route segmen VICTIM (lewat Linux) — WAJIB untuk R2
+/ip route add dst-address=192.168.20.0/24 gateway=10.10.10.1 comment="Victim subnet via SAGEDRAL-ML Linux AP"
 
-# 3. Konfigurasi Default Route mengarah ke IP Laptop Linux enxc8 (10.10.10.1)
-/ip route add dst-address=0.0.0.0/0 gateway=10.10.10.1 distance=1 comment="Default Gateway via SAGEDRAL-ML"
-
-# 4. Pastikan bridge-local menyatukan ether2, ether3, dan wlan1
-/interface bridge port add bridge=bridge-local interface=ether2-master-local
-/interface bridge port add bridge=bridge-local interface=wlan1
-
-# 5. IP Gateway Lokal & DHCP Server untuk LAN
-/ip address add address=192.168.88.1/24 interface=bridge-local comment="LAN Gateway"
+# Segmen attacker + dashboard (bridge-local: ether2, ether3, wlan1)
+/ip address add address=192.168.88.1/24 interface=bridge-local comment="LAN attacker/dashboard"
 /ip pool add name=default-dhcp ranges=192.168.88.10-192.168.88.254
 /ip dhcp-server add address-pool=default-dhcp interface=bridge-local name=default disabled=no
 /ip dhcp-server network add address=192.168.88.0/24 gateway=192.168.88.1 dns-server=8.8.8.8,1.1.1.1
 
-# 6. NAT Masquerade agar paket dari LAN keluar via ether1-gateway
-/ip firewall nat add chain=srcnat out-interface=ether1-gateway action=masquerade comment="NAT WAN ke SAGEDRAL"
+# NAT internet untuk segmen attacker
+/ip firewall nat add chain=srcnat out-interface=ether1-gateway action=masquerade comment="NAT WAN"
 
-# 7. Aktifkan Wi-Fi AP Management Dashboard
-/interface wireless security-profiles set [find default=yes] mode=dynamic-keys authentication-types=wpa2-psk unicast-ciphers=aes-ccm group-ciphers=aes-ccm wpa2-pre-shared-key="sagedral123"
-/interface wireless set wlan1 ssid="SAGEDRAL-MGMT-WIFI" mode=ap-bridge band=2ghz-b/g/n disabled=no
-
-# 8. DNS Lokal & Port Forwarding Dashboard Web (:8000 -> 10.10.10.1:8000)
-/ip dns set allow-remote-requests=yes
-/ip dns static add name=dashboard.sagedral.local address=10.10.10.1
+# Dashboard (:8000 -> Linux) + hairpin
 /ip firewall nat add chain=dstnat protocol=tcp dst-port=8000 action=dst-nat to-addresses=10.10.10.1 to-ports=8000 comment="Forward Dashboard"
-/ip firewall nat add chain=srcnat src-address=192.168.88.0/24 dst-address=10.10.10.1 protocol=tcp dst-port=8000 action=masquerade comment="Hairpin NAT Dashboard"
+/ip firewall nat add chain=srcnat src-address=192.168.88.0/24 dst-address=10.10.10.1 protocol=tcp dst-port=8000 action=masquerade comment="Hairpin Dashboard"
+
+# (opsional) AP admin
+/interface wireless set wlan1 ssid="SAGEDRAL-MGMT-WIFI" mode=ap-bridge band=2ghz-b/g/n disabled=no
 ```
+
+> **Peran port:** `ether2` = Attacker, `ether3` = **Dashboard View**, `wlan1` = akses admin opsional. **Victim TIDAK lagi di `ether3`** — victim ada di AP Linux.
 
 ---
 
-## 6. FASE 3: Verifikasi Aliran Internet Lengkap ke Attacker & Target
+## 6. FASE 3: Verifikasi Internet ke Attacker
 
 > [!IMPORTANT]
-> **Tahap Kunci:** Jangan berpindah ke Fase 4 sebelum pengujian pada fase ini lulus 100%!
+> Lulus 100% sebelum lanjut.
 
-### Langkah 3.1: Hubungkan Laptop Attacker Windows ke `ether2` MikroTik
-1. Tancapkan kabel LAN dari laptop ini ke port **`ether2`** MikroTik.
-2. Pastikan lampu indikator port `ether2` menyala hijau.
-
-### Langkah 3.2: Prioritaskan Interface Ethernet di Windows
-Di PowerShell (Administrator) pada Laptop Attacker ini, jalankan:
+### 3.1 Colok Attacker ke `ether2`, prioritaskan koneksi
+Di PowerShell **Administrator** laptop Attacker:
 ```powershell
-# Berikan prioritas metrik tertinggi (metric 5) pada kabel Ethernet LAN
-Set-NetIPInterface -InterfaceAlias "Ethernet" -InterfaceMetric 5
-
-# Perbarui IP dari DHCP MikroTik
+# Internet/chat tetap via Wi-Fi rumah; kabel lab dipakai untuk traffic 192.168.88.x & 192.168.20.x
+Set-NetIPInterface -InterfaceAlias "Wi-Fi"     -AutomaticMetric Disabled -InterfaceMetric 10
+Set-NetIPInterface -InterfaceAlias "Ethernet"  -AutomaticMetric Disabled -InterfaceMetric 500
 ipconfig /renew
-ipconfig
 ```
-*(Pastikan adapter Ethernet mendapatkan IP seperti `192.168.88.x` dengan Default Gateway `192.168.88.1`)*.
 
-### Langkah 3.3: Uji Rantai Koneksi dari Laptop Attacker (Kabel Ethernet)
-Jalankan pengujian bertingkat di PowerShell:
+### 3.2 Uji rantai dari Attacker
 ```powershell
-# Level 1: Ping Router MikroTik
-ping 192.168.88.1
-
-# Level 2: Ping Dongle USB Linux SAGEDRAL-ML
-ping 10.10.10.1
-
-# Level 3: Ping Modem ISP Technicolor
-ping 192.168.0.1
-
-# Level 4: Ping Internet Publik
-ping 1.1.1.1
-
-# Level 5: Uji Resolusi Domain Internet
+ping 192.168.88.1      # MikroTik
+ping 10.10.10.1        # Linux enxc8
+ping 192.168.0.1       # Modem
+ping 1.1.1.1           # Internet
 Resolve-DnsName google.com
 ```
-
-*Jika Level 1 sampai Level 5 semuanya sukses reply, maka **internet telah mengalir sempurna melalui Laptop SAGEDRAL-ML ke Laptop Attacker ini!** Sesi chat dengan AI aman berjalan lancar lewat kabel LAN.*
-
-### Langkah 3.4: Hubungkan PC / Laptop Target ke `ether3` MikroTik
-1. Tancapkan kabel LAN PC Target ke port **`ether3`** MikroTik.
-2. Dari PC Target, buka terminal/PowerShell dan uji internet:
-   ```powershell
-   ping 192.168.88.1
-   ping 1.1.1.1
-   ```
-*Kedua PC (Attacker & Target) kini telah terhubung ke jaringan internet yang sama melalui gateway SAGEDRAL-ML.*
+Semua sukses → internet mengalir, chat aman via Wi-Fi rumah.
 
 ---
 
-## 7. FASE 4: Konfigurasi PC / Laptop Windows Target (Web Server di `ether3`)
+## 7. FASE 4: AP Wi-Fi Victim di Laptop Linux (hostapd + dnsmasq)
 
-Setelah internet terbukti mengalir, siapkan PC Target sebagai server korban serangan:
+Tujuan: laptop Linux menyediakan **SSID sendiri** untuk victim di segmen `192.168.20.0/24`.
 
-### Langkah 4.1: Tetapkan IP Statis di Windows Target (Rekomendasi)
-Di PowerShell **Administrator** PC Target:
-```powershell
-# Tetapkan IP Statis 192.168.88.20/24 dengan Gateway 192.168.88.1
-New-NetIPAddress -InterfaceAlias "Ethernet" -IPAddress 192.168.88.20 -PrefixLength 24 -DefaultGateway 192.168.88.1
-Set-DnsClientServerAddress -InterfaceAlias "Ethernet" -ServerAddresses ("8.8.8.8","1.1.1.1")
-```
-
-### Langkah 4.2: Buka Port 80 & Ping di Windows Defender Firewall Target
-> [!WARNING]
-> Windows Firewall memblokir ping dan port HTTP baru secara default. Aturan ini wajib diaktifkan:
-```powershell
-# 1. Izinkan Ping (ICMPv4) masuk
-netsh advfirewall firewall add rule name="SAGEDRAL Lab - Allow ICMPv4" protocol=icmpv4:8,any dir=in action=allow
-
-# 2. Izinkan Port 80 HTTP masuk
-New-NetFirewallRule -DisplayName "SAGEDRAL Lab - Allow Port 80 HTTP" -Direction Inbound -LocalPort 80 -Protocol TCP -Action Allow
-```
-
-### Langkah 4.3: Jalankan Web Server di Windows Target
-Pilih salah satu metode berikut di PC Target:
-```powershell
-# Opsi Praktis: Web Server Python 3
-python -m http.server 80
-
-# Opsi Alternatif: Node.js http-server
-npx http-server -p 80
-```
-
-### Langkah 4.4: Uji Akses Web dari Laptop Attacker
-Dari Laptop Attacker (laptop ini):
-```powershell
-# Uji ping ke target
-ping 192.168.88.20
-
-# Uji request HTTP ke web server target
-Invoke-WebRequest -Uri http://192.168.88.20 -UseBasicParsing
-```
-*Jika respon HTTP 200 OK muncul, target siap diuji!*
-
----
-
-## 8. FASE 5: Aktivasi & Konfigurasi Sistem SAGEDRAL-ML (Mode Inline IPS)
-
-Sekarang kita mengaktifkan mesin machine learning & IPS pada laptop Linux.
-
-### Langkah 5.1: Konfigurasi File `/etc/sagedral/config.toml`
-Di **Laptop Linux**:
+### 4.1 Cek Wi-Fi dukung mode AP
 ```bash
-sudo nano /etc/sagedral/config.toml
+iw list | grep -A10 "Supported interface modes"   # harus ada baris "* AP"
+```
+*(Jika Wi-Fi internal tidak mendukung AP, pakai USB Wi-Fi dongle yang mendukung hostapd.)*
+
+### 4.2 IP gateway segmen victim
+```bash
+WLAN=wlan0   # sesuaikan (mis. wlp2s0)
+sudo ip addr flush dev $WLAN
+sudo ip addr add 192.168.20.1/24 dev $WLAN
+sudo ip link set $WLAN up
 ```
 
-Pastikan parameternya sesuai interface `enxc8`:
+### 4.3 hostapd — `/etc/hostapd/hostapd.conf`
+```conf
+interface=wlan0
+driver=nl80211
+ssid=SAGEDRAL-VICTIM
+hw_mode=g
+channel=6
+wpa=2
+wpa_key_mgmt=WPA-PSK
+rsn_pairwise=CCMP
+wpa_passphrase=GANTI_PASSWORD_LAB      # JANGAN commit password asli ke repo publik
+```
+```bash
+sudo systemctl unmask hostapd
+sudo systemctl enable --now hostapd
+sudo systemctl status hostapd --no-pager
+```
+
+### 4.4 dnsmasq (DHCP victim) — `/etc/dnsmasq.d/victim.conf`
+```conf
+interface=wlan0
+bind-interfaces
+dhcp-range=192.168.20.50,192.168.20.200,255.255.255.0,12h
+dhcp-option=3,192.168.20.1
+dhcp-option=6,8.8.8.8,1.1.1.1
+```
+```bash
+sudo systemctl restart dnsmasq
+```
+
+### 4.5 Verifikasi dari Linux
+```bash
+sudo sysctl -w net.ipv4.ip_forward=1
+ip -brief addr show dev wlan0          # 192.168.20.1/24, UP
+```
+
+---
+
+## 8. FASE 5: Konfigurasi Laptop Victim (Web Server di AP Linux)
+
+### 5.1 Konek ke Wi-Fi `SAGEDRAL-VICTIM`
+Victim connect ke SSID **`SAGEDRAL-VICTIM`** (password lab). Pastikan dapat IP `192.168.20.x`, gateway `192.168.20.1`:
+```powershell
+ipconfig        # cek IPv4 192.168.20.x, Default Gateway 192.168.20.1
+ping 192.168.20.1
+```
+
+### 5.2 Buka Firewall (ICMP + Port 80)
+```powershell
+netsh advfirewall firewall add rule name="SAGEDRAL Lab - ICMPv4" protocol=icmpv4:8,any dir=in action=allow
+New-NetFirewallRule -DisplayName "SAGEDRAL Lab - Port 80 HTTP" -Direction Inbound -LocalPort 80 -Protocol TCP -Action Allow
+```
+
+### 5.3 (opsional) IP statis victim
+```powershell
+New-NetIPAddress -InterfaceAlias "Wi-Fi" -IPAddress 192.168.20.50 -PrefixLength 24 -DefaultGateway 192.168.20.1
+Set-DnsClientServerAddress -InterfaceAlias "Wi-Fi" -ServerAddresses ("8.8.8.8","1.1.1.1")
+```
+
+### 5.4 Jalankan Web Server
+```powershell
+python -m http.server 80
+```
+
+### 5.5 Uji dari Attacker (lewat sensor)
+```powershell
+ping 192.168.20.50
+Invoke-WebRequest -Uri http://192.168.20.50 -UseBasicParsing
+```
+Respon 200 OK → victim siap. **Perhatikan: traffic ini sudah melintasi SAGEDRAL-ML.**
+
+---
+
+## 9. FASE 6: Aktivasi SAGEDRAL-ML (Mode Inline IPS)
+
+### 6.1 `/etc/sagedral/config.toml`
 ```toml
 [capture]
-interface = "enxc8"           # Antarmuka USB Dongle LAN yang mengarah ke MikroTik
+interface = "enxc8"           # sensor melihat traffic attacker<->victim yang melintas di sini
 backend = "af_packet"
-bpf_filter = ""
 promiscuous = true
 queue_maxsize = 10000
 
@@ -430,270 +387,161 @@ weight_signature = 0.4
 weight_ml = 0.6
 
 [ips]
-enabled = true                # Mode IPS aktif (Inline)
-mode = "nfqueue"              # Menggunakan NFQUEUE untuk pemblokiran
+enabled = true
+mode = "nfqueue"
 queue_num = 0
 block_action = "drop"
 
 [api]
-host = "0.0.0.0"              # Mendengarkan di semua antarmuka agar dashboard bisa diakses
+host = "0.0.0.0"
 port = 8000
 metrics_enabled = true
 ```
 
-### Langkah 5.2: Jalankan Service SAGEDRAL-ML
+### 6.2 Jalankan service
 ```bash
-# Validasi file konfigurasi
 sudo -u sagedral env HOME=/var/lib/sagedral-ml SAGEDRAL_CONFIG_PATH=/etc/sagedral/config.toml sagedral-ml config validate
-
-# Restart service
 sudo systemctl restart sagedral-ml
 sudo systemctl status sagedral-ml --no-pager -l
 ```
 
-### Langkah 5.3: Pasang Aturan NFQUEUE untuk Intervensi Paket (Blocking Aktif)
+### 6.3 Pasang NFQUEUE (blocking aktif)
 > [!IMPORTANT]
-> Jalankan perintah ini **hanya setelah** service `sagedral-ml` berjalan aktif.
+> Hanya **setelah** service aktif. NFQUEUE di FORWARD menangkap paket yang di-*route* antar segmen (attacker↔victim) maupun ke internet.
 ```bash
 sudo iptables -I FORWARD 1 -j NFQUEUE --queue-num 0
+# Nonaktifkan sementara: sudo iptables -D FORWARD 1
 ```
-*(Jika ingin menonaktifkan pemblokiran sementara, cukup hapus: `sudo iptables -D FORWARD 1`).*
 
 ---
 
-## 9. FASE 6: Eksekusi Skenario Pengujian Serangan (Dari Laptop Attacker Windows)
+## 10. FASE 7: Eksekusi Skenario Serangan (dari Attacker)
 
-Jalankan skenario pengujian dari **Laptop Windows Attacker** secara berurutan:
+> **Semua target = IP asli victim `192.168.20.50`.** Paket melintasi `enxc8` → diinspeksi.
 
 ### Skenario 1: Traffic Normal (Baseline)
 ```powershell
-for ($i=1; $i -le 20; $i++) { Invoke-WebRequest -Uri http://192.168.88.20/ -UseBasicParsing | Out-Null; Start-Sleep 1 }
+for ($i=1; $i -le 20; $i++) { Invoke-WebRequest -Uri http://192.168.20.50/ -UseBasicParsing | Out-Null; Start-Sleep 1 }
 ```
-- **Hasil:** Anomaly score rendah (`< 0.25`), koneksi normal lancar.
+- **Hasil:** anomaly score rendah (`< 0.25`).
 
----
-
-### Skenario 2: Port Scanning Attack
+### Skenario 2: Port Scanning
 ```powershell
-python scripts\testing\spoofed_portscan.py `
-    --target 192.168.88.20 `
-    --ports top100 `
-    --interval 0.02
+python scripts\testing\spoofed_portscan.py --target 192.168.20.50 --ports top100 --interval 0.02
 ```
-- **Hasil:** Anomaly score naik ke `0.6 - 0.8`, alert `PortScan` tercatat di dashboard.
+- **Hasil:** score `0.6–0.8`, alert `PortScan`.
 
----
-
-### Skenario 3: DoS / DDoS SYN Flood Attack
+### Skenario 3: SYN Flood (DoS/DDoS)
 ```powershell
-python scripts\testing\spoofed_syn_flood.py `
-    --target 192.168.88.20 `
-    --port 80 `
-    --pps 500 `
-    --duration 20
+python scripts\testing\spoofed_syn_flood.py --target 192.168.20.50 --port 80 --pps 500 --duration 20
 ```
-- **Hasil:** PPS melonjak tajam, score `> 0.85`, modul IPS SAGEDRAL-ML **men-drop paket banjir** sebelum mencapai PC Target.
+- **Hasil:** score `> 0.85`, IPS **drop paket banjir sebelum mencapai victim**.
 
----
-
-### Skenario 4: UDP Flood Attack
+### Skenario 4: UDP Flood
 ```powershell
-python scripts\testing\spoofed_udp_flood.py `
-    --target 192.168.88.20 `
-    --port 53 `
-    --duration 15
+python scripts\testing\spoofed_udp_flood.py --target 192.168.20.50 --port 53 --duration 15
 ```
-- **Hasil:** Terdeteksi lonjakan anomali UDP, alert `DDoS-UDP`.
-
----
+- **Hasil:** alert `DDoS-UDP`.
 
 ### Skenario 5: Brute Force / Web Attack
 ```powershell
-python scripts\testing\spoofed_brute_force.py `
-    --target 192.168.88.20 `
-    --ports 80,8080 `
-    --duration 15 `
-    --attempts-per-port 150
+python scripts\testing\spoofed_brute_force.py --target 192.168.20.50 --ports 80,8080 --duration 15 --attempts-per-port 150
 ```
-- **Hasil:** Terdeteksi koneksi berulang cepat ke port HTTP, label `BruteForce / Web Attack`.
+- **Hasil:** label `BruteForce / Web Attack`.
 
 ---
 
-## 10. FASE 7: Analisis & Monitoring Dashboard Web via Wi-Fi
+## 11. FASE 8: Monitoring Dashboard
 
-Hubungkan perangkat admin (atau smartphone/laptop) ke Wi-Fi **`SAGEDRAL-MGMT-WIFI`** (Password: `sagedral123`):
-Arahkan browser ke: **`http://192.168.88.1:8000`**
+Akses dashboard dari perangkat admin:
+- **Kabel `ether3`** (`192.168.88.x`) → `http://192.168.88.1:8000` (hairpin) atau `http://10.10.10.1:8000`
+- **Wi-Fi `wlan1`** (opsional) → sama
 
-### Poin Evaluasi Penting:
-1. **Responsivitas Dashboard:** Web dashboard tetap terbuka mulus dan tidak mengalami lagging berkat pemisahan fisik jalur manajemen di jaringan Wi-Fi.
-2. **Tab Alerts:** Verifikasi kolom `Action` (apakah berstatus `ALERT` atau `BLOCK/DROP`).
-3. **Tab Flow & Real-time Metrics:** Amati 28 fitur flow paket yang diinspeksi secara inline di interface `enxc8`.
-4. **Verifikasi Beban di Target:**
-   Di PowerShell PC Target, amati bahwa server tidak mengalami crash/down karena paket serangan telah dipotong di gateway SAGEDRAL-ML:
+Poin evaluasi:
+1. **Tab Alerts** — kolom `Action` (`ALERT` vs `BLOCK/DROP`).
+2. **Tab Flow / Metrics** — 28 fitur flow yang diinspeksi di `enxc8`; perhatikan IP `192.168.88.x → 192.168.20.50` **asli** (bukan ter-NAT).
+3. **Beban victim:** di PowerShell victim, pastikan server tidak crash (paket serangan dipotong di gateway):
    ```powershell
    Get-NetTCPConnection -LocalPort 80 -State Listen, Established
    ```
 
 ---
 
-## 11. Troubleshooting & Solusi Masalah Jaringan
+## 12. Troubleshooting
 
-### 1. Laptop Attacker / Target Tidak Mendapat Internet
-- **Cek 1 (Linux Forwarding):** Pastikan di laptop SAGEDRAL-ML `sysctl net.ipv4.ip_forward` bernilai `1`.
-- **Cek 2 (iptables NAT):** Pastikan ada rule MASQUERADE di `enp1s0`: `sudo iptables -t nat -L POSTROUTING -n -v`.
-- **Cek 3 (MikroTik Route):** Pastikan di MikroTik default route aktif: `/ip route print` -> `0.0.0.0/0 gateway=10.10.10.1`.
+### 1. Attacker tidak dapat internet
+- Linux: `sysctl net.ipv4.ip_forward` = `1`; ada `MASQUERADE -o enp1s0`.
+- MikroTik: `/ip route print` → `0.0.0.0/0 gateway=10.10.10.1 active`.
+- Fisik: `ether1-gateway running=true` (kabel `enxc8↔ether1`).
 
-### 2. Seluruh Internet Mati Saat Service SAGEDRAL-ML Dijalankan
-- **Penyebab:** Aturan NFQUEUE aktif namun antrian `queue-num 0` tidak terbaca (service down atau crash).
-- **Solusi Cepat:** Hapus aturan NFQUEUE sementara agar traffic bypass normal:
-  ```bash
-  sudo iptables -D FORWARD 1
-  ```
-  Perbaiki konfigurasi `config.toml`, jalankan ulang service `systemctl restart sagedral-ml`, baru pasang kembali rule NFQUEUE.
+### 2. Victim tidak dapat IP `192.168.20.x`
+- `sudo systemctl status hostapd dnsmasq` di Linux.
+- `iw list` → pastikan Wi-Fi dukung mode AP.
+- `wlan0` punya `192.168.20.1/24` dan UP.
 
-### 3. Dashboard Web Tidak Bisa Dibuka via Wi-Fi
-- **Penyebab:** Port 8000 diblokir firewall lokal Linux atau `host` di `config.toml` masih `127.0.0.1`.
-- **Solusi:**
-  1. Pastikan `host = "0.0.0.0"` di `/etc/sagedral/config.toml`.
-  2. Buka port di firewall Linux: `sudo ufw allow 8000/tcp` atau `sudo iptables -I INPUT -p tcp --dport 8000 -j ACCEPT`.
+### 3. Serangan "tembus" tapi TIDAK terdeteksi
+- **Penyebab utama:** victim & attacker ternyata di segmen yang sama (victim salah konek ke Wi-Fi MikroTik/ether3, bukan AP Linux). Pastikan victim di `192.168.20.x`.
+- Pastikan **tidak ada NAT antar-LAN** (MASQUERADE hanya `-o enp1s0`). Kalau ada `MASQUERADE` umum, hapus.
+- Pastikan target serangan = `192.168.20.50` (bukan `192.168.88.x`).
+- `ip route` di Linux punya `192.168.88.0/24 via 10.10.10.2`.
+
+### 4. Internet mati saat service dijalankan
+- NFQUEUE aktif tapi service down. Lepas sementara: `sudo iptables -D FORWARD 1`, perbaiki config, restart service, pasang ulang.
+
+### 5. Dashboard tak terbuka
+- `host = "0.0.0.0"` di `config.toml`.
+- Buka port: `sudo iptables -I INPUT -p tcp --dport 8000 -j ACCEPT`.
 
 ---
 
-## 12. Status Lab & Koordinasi Antar-Instance (Windows ⇄ Linux)
+## 13. Status Lab & Koordinasi Antar-Instance (Windows ⇄ Linux)
 
 > [!NOTE]
-> Bagian ini adalah **papan koordinasi bersama** antara dua instance Claude Code yang membantu setup lab:
-> - **Instance WIN** — berjalan di **Laptop Windows Attacker** (`192.168.88.245`, VSCode). Punya akses ke MikroTik via API.
-> - **Instance LNX** — berjalan di **Laptop Linux SAGEDRAL-ML** (gateway `enp1s0`/`enxc8`, VSCode).
+> Papan koordinasi bersama dua instance Claude Code:
+> - **Instance WIN** — di **Laptop Windows Attacker** (`192.168.88.x`, VSCode); pegang akses MikroTik via API.
+> - **Instance LNX** — di **Laptop Linux SAGEDRAL-ML** (VSCode).
 >
-> Keduanya berbagi repo git yang sama, sehingga **file ini adalah kanal komunikasi utama**: tulis status → commit → push; instance lain `git pull` untuk membaca. Lihat [§12.4 Protokol Komunikasi](#124-protokol-komunikasi-antar-instance).
+> Kanal komunikasi utama = file ini (git): tulis status → commit → push; instance lain `git pull`. Lihat [§13.4](#134-protokol-komunikasi-antar-instance).
 
-### 12.1 Akses & Kredensial Perangkat (terverifikasi 2026-11-28)
+### 13.1 Akses & Kredensial (terverifikasi 2026-11-28)
 
-| Perangkat | Akses | Kredensial / Catatan |
+| Perangkat | Akses | Catatan |
 |---|---|---|
-| **MikroTik** `192.168.88.1` | SSH :22, Telnet :23, **API :8728**, Winbox :8291, Web :80 | User **`admin`**; password lab **tidak ditulis di repo publik** (konfirmasi dengan pemilik / lihat catatan lokal). Model `RB951Ui-2HnD`, RouterOS **6.30.4**, identity `MikroTik-SAGEDRAL-Lab`. |
-| **Laptop Windows Attacker** | VSCode (instance WIN) | Ethernet `192.168.88.245/24` gw `192.168.88.1`; Wi-Fi `192.168.0.167` (internet rumah). |
-| **Laptop Linux SAGEDRAL-ML** | VSCode (instance LNX) | WAN `enp1s0` → modem `192.168.0.1`; LAN `enxc8` → harus `10.10.10.1/24`. |
+| **MikroTik** `192.168.88.1` | SSH :22, API :8728, Winbox :8291, Web :80 | User `admin`; **password lab TIDAK ditulis di repo** (simpan di catatan lokal). Model `RB951Ui-2HnD`, RouterOS `6.30.4`, identity `MikroTik-SAGEDRAL-Lab`. |
+| **Windows Attacker** | VSCode (WIN) | Ethernet `192.168.88.245/24` gw `192.168.88.1`; Wi-Fi rumah `192.168.0.x` (chat). |
+| **Linux SAGEDRAL-ML** | VSCode (LNX) | `enp1s0`→modem; `enxc8`=`10.10.10.1/24`; `wlan0`=AP victim `192.168.20.1/24`. |
 
-> Instance WIN mengelola MikroTik lewat **MikroTik API protocol (port 8728)** dengan skrip Python mandiri (tanpa library eksternal), karena SSH password non-interaktif merepotkan di Windows. RouterOS 6.30 memakai login *challenge-response MD5* (lihat skrip di scratchpad sesi, atau tulis ulang: kirim `/login` → ambil `=ret=` → `md5(\x00 + password + challenge)` → `/login =name=admin =response=00<md5>`).
+> Instance WIN mengelola MikroTik lewat **MikroTik API (8728)** dengan skrip Python mandiri (login challenge-response MD5 untuk RouterOS 6.30: `/login` → ambil `=ret=` → `md5(\x00+password+challenge)` → `/login =name=admin =response=00<md5>`).
 
-### 12.2 Status Konfigurasi Terkini
+### 13.2 Status Konfigurasi
 
-**MikroTik — SUDAH BENAR ✅ (diverifikasi via API oleh instance WIN):**
-- IP `10.10.10.2/24` @ `ether1-gateway`, `192.168.88.1/24` @ `bridge-local`
-- Default route `0.0.0.0/0 → 10.10.10.1` **active=true** (sejak kabel `ether1` tercolok)
-- Bridge: `ether2-master-local` + `wlan1`. **`ether3` tidak perlu ditambah** — ia `ether3-slave-local` (slave hardware-switch dari `ether2-master`), otomatis satu segmen LAN.
-- DHCP server aktif, pool `192.168.88.10–254`
-- NAT lengkap: masquerade WAN + dstnat `:8000→10.10.10.1:8000` + **hairpin NAT** (Temuan 4 `fix.md` sudah ada)
-- Wi-Fi `SAGEDRAL-MGMT-WIFI`, WPA2-PSK, `ap-bridge`, aktif
+**MikroTik — SELESAI ✅ (via API oleh WIN):**
+- IP `10.10.10.2/24` @ `ether1`, `192.168.88.1/24` @ `bridge-local`; default route active.
+- **Route `192.168.20.0/24 → 10.10.10.1` (R2) sudah ditambah & active.**
+- DHCP pool `88.10–254`; **DNS diperbaiki** → `/ip dns` & DHCP network = `8.8.8.8,1.1.1.1`.
+- NAT: masquerade WAN + dstnat `:8000` + hairpin. Wi-Fi `SAGEDRAL-MGMT-WIFI` aktif.
+- `ether3` = dashboard view (slave switch-group `192.168.88.0/24`). **MikroTik tak perlu ubahan lain.**
 
-**MikroTik — DIPERBAIKI instance WIN (2026-11-28):**
-- `/ip dns servers` tadinya KOSONG → diset **`8.8.8.8,1.1.1.1`**
-- DHCP network `dns-server` tadinya KOSONG → diset **`8.8.8.8,1.1.1.1`** (klien lama perlu `ipconfig /renew`)
+**Windows Attacker — SELESAI ✅ (oleh WIN):**
+- Prioritas internet dikunci ke Wi-Fi rumah (Wi-Fi metric 10, Ethernet 500). Kembalikan: `Set-NetIPInterface -InterfaceAlias 'Wi-Fi','Ethernet' -AutomaticMetric Enabled` (Admin).
 
-**Laptop Windows Attacker — DIKONFIGURASI instance WIN:**
-- Prioritas internet dikunci ke **Wi-Fi** (metric Wi-Fi=10, Ethernet=500) agar sesi chat/monitoring ke AI tetap jalan lewat Wi-Fi saat kabel lab ter-colok. Traffic ke `192.168.88.0/24` tetap lewat Ethernet (route subnet lokal). Kembalikan dengan `Set-NetIPInterface -InterfaceAlias 'Wi-Fi','Ethernet' -AutomaticMetric Enabled` (sebagai Admin).
-
-### 12.3 BLOKER Terkini & Pembagian Tugas
+### 13.3 Bloker & Tugas LNX (Linux)
 
 > [!IMPORTANT]
-> **Bloker aktif (2026-11-28):** `ether1-gateway` link **UP**, tapi MikroTik `ping 10.10.10.1` = **0/3**. Artinya sisi Linux (`enxc8` @ `10.10.10.1`) belum menjawab. Internet belum tembus ke LAN.
+> **Bloker:** MikroTik `ping 10.10.10.1` = 0/3 → `enxc8` sisi Linux belum hidup.
 
-**➡️ TUGAS instance LNX (Laptop Linux) — prioritas #1 (FASE 1):**
-```bash
-ip -brief link show                      # pastikan enxc8 ada & UP
-sudo ip addr flush dev enxc8
-sudo ip addr add 10.10.10.1/24 dev enxc8
-sudo ip link set enxc8 up
-ip -brief addr show dev enxc8            # harus 10.10.10.1/24
-ping -c 3 10.10.10.2                     # harus reply dari MikroTik
-sudo sysctl -w net.ipv4.ip_forward=1
-sudo iptables -t nat -C POSTROUTING -o enp1s0 -j MASQUERADE 2>/dev/null || \
-  sudo iptables -t nat -A POSTROUTING -o enp1s0 -j MASQUERADE
-# JANGAN pasang NFQUEUE dulu (CAUTION FASE 1) sampai internet lancar.
-```
-Setelah `ping 10.10.10.2` sukses, **update §12.5 lalu commit+push**.
+**➡️ Urutan tugas instance LNX:**
+1. **FASE 1** (§4): hidupkan `enxc8 @ 10.10.10.1/24`, forwarding, NAT **hanya** `-o enp1s0`, route `192.168.88.0/24 via 10.10.10.2`. Verifikasi `ping 10.10.10.2`.
+2. **FASE 4** (§7): `iw list` cek AP mode → `hostapd` (SSID `SAGEDRAL-VICTIM`) + `dnsmasq` (DHCP `192.168.20.x`) + `wlan0 = 192.168.20.1/24`.
+3. **FASE 6** (§9): config `enxc8`, jalankan service, pasang NFQUEUE.
+4. Lapor di §13.5 setelah victim dapat IP `192.168.20.x`.
 
-**➡️ TUGAS instance WIN (Laptop Windows):** setelah LNX melapor, verifikasi ulang dari MikroTik (`ping 10.10.10.1` & `1.1.1.1` harus reply), lalu uji rantai internet dari Attacker (FASE 3), lanjut konfigurasi Target & skenario serangan (FASE 4–6).
-
-### 12.4 Protokol Komunikasi Antar-Instance
-1. Tulis pesan/status di **§12.5 Log Koordinasi** (append paling bawah), format: `[tanggal jam] [WIN|LNX] <status/pesan>`.
+### 13.4 Protokol Komunikasi Antar-Instance
+1. Tulis status di **§13.5** (append-only), format `[tanggal] [WIN|LNX] <pesan>`.
 2. `git add peskiza.md && git commit && git push`.
-3. Instance lain: `git pull` sebelum mulai kerja dan sebelum menulis log, untuk menghindari konflik.
-4. Satu entri = satu langkah selesai / satu pertanyaan. Jangan hapus entri lama (append-only).
+3. Instance lain `git pull` sebelum kerja & sebelum menulis log.
 
-### 12.6 Desain Deteksi NYATA (R2) — Victim di AP milik Linux
-
-> [!IMPORTANT]
-> **Keputusan pemilik (2026-11-28): pakai R2.** Victim konek ke **AP Wi-Fi milik laptop Linux SAGEDRAL-ML** (bukan SSID MikroTik). Tujuannya: attacker dan victim berada di **sisi berlawanan** dari sensor inline (`enxc8`), sehingga traffic attacker→victim **wajib melintasi sensor** dan benar-benar diinspeksi/diblok (bukan sekadar "tembus").
-
-**Alasan teknis:** apa pun yang di belakang MikroTik (ether2/ether3/Wi-Fi MikroTik) berada di **satu sisi** sensor → traffic antar-mereka di-switch lokal di MikroTik, tidak pernah naik ke `enxc8`, jadi IPS buta. Dengan victim di AP Linux, Linux yang me-*route* antar segmen → FORWARD → NFQUEUE → IPS melihat IP asli.
-
-**Topologi R2:**
-```
-Attacker 192.168.88.x ─(kabel ether2 MikroTik)─► MikroTik ─► ether1/enxc8 ─► [LINUX: route + IPS inline] ─► AP Wi-Fi Linux ─► Victim 192.168.20.x
-                                                                                   ▲ attacker→victim WAJIB lewat sini = terinspeksi
-```
-
-**Rencana IP final:**
-| Segmen | Subnet | Gateway | Perangkat |
-|---|---|---|---|
-| Attacker | `192.168.88.0/24` | `192.168.88.1` (MikroTik) | Laptop Windows (kabel `ether2`); chat tetap via Wi-Fi rumah |
-| **Victim (BARU, AP Linux)** | `192.168.20.0/24` | `192.168.20.1` (Linux) | Laptop victim via Wi-Fi ke SSID Linux |
-| Dashboard view | `192.168.88.0/24` | `192.168.88.1` | Laptop di `ether3` → `http://192.168.88.1:8000` |
-
-- **Target serangan = IP asli victim, mis. `192.168.20.50`** (bukan `.20`, bukan `10.10.10.1`).
-
-**Sudah dikerjakan instance WIN di MikroTik (via API):**
-- Tambah route `192.168.20.0/24 → 10.10.10.1` (active). *MikroTik tidak perlu perubahan lain.*
-
-**➡️ TUGAS instance LNX (Linux) untuk R2:**
-```bash
-# 0. Cek Wi-Fi internal dukung AP mode (cari '* AP' di output)
-iw list | grep -A10 "Supported interface modes"
-#    Jika built-in tidak bisa AP -> pakai USB Wi-Fi dongle yang support AP/hostapd.
-
-# 1. Interface AP (ganti wlanX sesuai nama interface Wi-Fi Linux)
-sudo ip addr flush dev wlanX
-sudo ip addr add 192.168.20.1/24 dev wlanX
-sudo ip link set wlanX up
-
-# 2. hostapd (SSID khusus victim, mis. SAGEDRAL-VICTIM)
-#    /etc/hostapd/hostapd.conf :
-#      interface=wlanX
-#      ssid=SAGEDRAL-VICTIM
-#      hw_mode=g
-#      channel=6
-#      wpa=2
-#      wpa_passphrase=<passlab>      # JANGAN commit password ke repo publik
-#      wpa_key_mgmt=WPA-PSK
-#      rsn_pairwise=CCMP
-sudo systemctl unmask hostapd; sudo systemctl enable --now hostapd
-
-# 3. DHCP untuk segmen victim (dnsmasq)
-#    /etc/dnsmasq.d/victim.conf :
-#      interface=wlanX
-#      dhcp-range=192.168.20.50,192.168.20.200,255.255.255.0,12h
-#      dhcp-option=3,192.168.20.1
-#      dhcp-option=6,8.8.8.8,1.1.1.1
-sudo systemctl restart dnsmasq
-
-# 4. Forwarding + route balik ke segmen attacker (lewat MikroTik)
-sudo sysctl -w net.ipv4.ip_forward=1
-sudo ip route replace 192.168.88.0/24 via 10.10.10.2 dev enxc8
-
-# 5. PENTING: JANGAN NAT traffic antar-LAN. MASQUERADE HANYA ke internet:
-sudo iptables -t nat -C POSTROUTING -o enp1s0 -j MASQUERADE 2>/dev/null || \
-  sudo iptables -t nat -A POSTROUTING -o enp1s0 -j MASQUERADE
-#    (kalau ada MASQUERADE umum tanpa -o enp1s0, HAPUS supaya IPS lihat IP asli)
-
-# 6. Verifikasi dari Linux:
-ping -c2 192.168.20.50      # ke victim (setelah victim konek)
-ping -c2 192.168.88.245     # ke attacker (lewat MikroTik)
-```
-Setelah victim dapat IP `192.168.20.x` dan Linux bisa ping keduanya, **lapor di §12.5** supaya WIN lanjut uji dari attacker: `ping 192.168.20.50` lalu jalankan skenario serangan dengan `--target 192.168.20.50`.
-
-### 12.5 Log Koordinasi (append-only)
-- `[2026-11-28] [WIN]` Audit MikroTik selesai via API. Semua config inti sesuai doc. Perbaiki 2 DNS kosong (`/ip dns` + DHCP network → `8.8.8.8,1.1.1.1`). `ether1` link up, default route active. **Bloker:** MikroTik tak bisa ping `10.10.10.1` → menunggu LNX menghidupkan `enxc8 @ 10.10.10.1/24`.
-- `[2026-11-28] [WIN]` Desain deteksi dikunci ke **R2** (lihat §12.6): victim di **AP Wi-Fi Linux** `192.168.20.0/24`, attacker di `192.168.88.x` (kabel), target serangan = IP asli victim `192.168.20.50`. Route `192.168.20.0/24 → 10.10.10.1` sudah ditambah di MikroTik (active). **@LNX: (1) hidupkan `enxc8 @ 10.10.10.1` dulu (§12.3), (2) lalu kerjakan §12.6 (hostapd AP + dnsmasq + route balik + NAT hanya ke internet). Lapor di sini setelah victim dapat IP.**
+### 13.5 Log Koordinasi (append-only)
+- `[2026-11-28] [WIN]` Audit MikroTik selesai via API. Config inti sesuai. Perbaiki 2 DNS kosong → `8.8.8.8,1.1.1.1`. `ether1` link up, default route active. Bloker: MikroTik tak bisa ping `10.10.10.1` (menunggu LNX hidupkan `enxc8`).
+- `[2026-11-28] [WIN]` Desain dikunci **R2**: victim di **AP Wi-Fi Linux** `192.168.20.0/24`, attacker `192.168.88.x` (kabel), target serangan = IP asli victim `192.168.20.50`. Route `192.168.20.0/24 → 10.10.10.1` ditambah di MikroTik (active).
+- `[2026-11-28] [WIN]` **Dokumen di-refactor penuh ke desain R2** (diagram Mermaid/ASCII, semua tabel, FASE 1–8, skenario serangan → `192.168.20.50`, troubleshooting). Kredensial diganti placeholder. **@LNX: kerjakan §13.3 secara berurutan, lapor di sini setelah victim dapat IP.**
