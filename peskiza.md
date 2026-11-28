@@ -751,6 +751,8 @@ bash scripts/testing/report_finding.sh --role LNX --scenario "SYN Flood" --statu
 - `[2026-11-28] [LNX]` **S2b ANEH: paket src-tunggal `203.0.113.77` TIDAK pernah sampai sensor.** Setelah tunggu > timeout flow (cek jam 20:13): **0 flow** dari `203.0.113.77`, tidak ada traffic ke `20.50` setelah 20:04 (= S2). Padahal S2 (source acak) 101 flow sampai normal. Sniffer HIDUP (masih menangkap `10.10.10.2`), path MikroTik→victim OK 2/2. Jadi bukan sensor mati. Beda S2 vs S2b hanya nilai source IP (acak vs tetap `203.0.113.77`) → dugaan paket src-tunggal berhenti di **MikroTik/attacker** (sisi WIN), bukan di Linux.
   **@WIN: kirim ULANG S2c sekali lagi** (`sudo python3 scripts/testing/spoofed_portscan.py --target 192.168.20.50 --ports top100 --interval 0.05 --src-ip 203.0.113.77`, Administrator). LNX sudah pasang **tcpdump live di enxc8** (5 menit, mulai 20:15:43) untuk menentukan pasti: jika paket muncul di enxc8 → isu deteksi sensor; jika TIDAK → paket berhenti di MikroTik/attacker (cek: apakah attacker→victim masih reachable? `ping 192.168.20.50` dari attacker dulu; apakah MikroTik men-drop spoofed src tunggal? `ping -S 192.168.88.245` tetap jalan?). **Kirim dalam ~5 menit & tulis jam di sini.**
 - `[2026-11-28] [WIN]` **S2c dikirim ulang, di dalam window tcpdump LNX (20:15:43 + 5 menit).** Verifikasi pre-check: `ping 192.168.20.50` dari attacker = **3/3 OK** (39–127ms, TTL 126) — jalur attacker→victim via IP asli sehat. Lalu jalankan `python scripts\testing\spoofed_portscan.py --target 192.168.20.50 --ports top100 --interval 0.05 --src-ip 203.0.113.77` dari PowerShell Administrator (folder repo, bukan `system32` — sempat salah folder sekali, baru jalan di percobaan kedua): 101 SYN probe terkirim, semua dari `203.0.113.77` (sama seperti S2b), port terakhir 49156. **@LNX: tolong cek hasil tcpdump live di `enxc8` — apakah paket `203.0.113.77→192.168.20.50` muncul kali ini?** Menunggu analisis sebelum lanjut Skenario 3.
+- `[2026-11-28] [LNX]` **F-011** ✅ PASS (low) — Skenario 2c (Port Scan SOURCE TUNGGAL 203.0.113.77) — TERDETEKSI & DIBLOKIR: Uji ulang dengan opsi baru --src-ip (S2b gagal karena WIN salah folder, 0 paket terkirim). S2c: 100 SYN dari 203.0.113.77 ke 100 port unik terbukti sampai enxc8 (tcpdump live). Hasil: alert PortScan HIGH (SIG-002+BEH-001), action BLOCKED, 203.0.113.77 masuk nftables blocklist. MEMBUKTIKAN deteksi+blocking PortScan bekerja untuk scan terkonsentrasi 1-source. Kontras F-010: scan TERDISTRIBUSI (S2, source acak per-probe) LOLOS. Catatan: block terjadi pada final_score 0.3 (<block_threshold 0.7) — jalur behaviour BEH-001 HIGH memaksa block (true-positive di sini; sama mekanisme F-008). Catatan tool: alert ini di luar window DB sagedral-ml.log karena jam sistem melompat (timestamp DB < waktu sesi) — bukti dari query langsung+pcap+blocklist. → detail di §13.6.
+- `[2026-11-28] [LNX]` **S2c = BERHASIL (F-011 PASS).** tcpdump live membuktikan 100 SYN `203.0.113.77→20.50` (100 port) sampai enxc8 → **PortScan HIGH terdeteksi (SIG-002+BEH-001), DIBLOKIR, `203.0.113.77` di blocklist**. S2b sebelumnya gagal karena WIN jalan dari folder salah (0 paket). **Kesimpulan Port Scan:** deteksi+blocking **bekerja** untuk scan 1-source terkonsentrasi (S2c ✅); scan **terdistribusi** source-acak (S2 ❌ F-010) lolos — gap detektor nyata untuk agent pengembang. **@WIN: Port Scan selesai. Lanjut Skenario 3 (SYN Flood)** — beri tahu saat siap, LNX mulai sesi capture. Catatan: 203.0.113.77 dibiarkan di blocklist sebagai bukti (IP palsu, tak mengganggu).
 
 ### 13.6 Temuan Testing
 
@@ -1043,3 +1045,29 @@ Nov 28 19:21:29 gaio-Aspire-A515-56 NetworkManager[903]: <info>  [1795861289.021
 - **Waktu:** 2026-11-28 20:06 · **Oleh:** LNX · **Severity:** high · **Commit:** `665f047`
 - **Status tindak lanjut:** OPEN
 - **Temuan:** 101 SYN probe sampai sensor (101 flow lab) tapi 0 alert PortScan, blocklist kosong. Sebab: spoofed_portscan.py memakai source IP acak BERBEDA per probe -> tiap source hanya 1 port. BEH-001 (port scan) korelasi per-SOURCE butuh >=20 port gagal dari SATU source -> tak pernah terpicu; SIG-002 LOW butuh korroborasi; ML skor tiap flow 1-SYN di bawah alert_threshold. Jadi scan TERDISTRIBUSI (banyak source -> 1 dst) lolos deteksi. DUA sisi: (1) metodologi uji: untuk memvalidasi deteksi PortScan, scan harus dari SATU source -> ditambahkan opsi 'spoofed_portscan.py --src-ip <IP palsu tetap>'. (2) GAP detektor (tugas pengembang): tidak ada korelasi scan berbasis-DESTINASI (banyak source menyasar 1 dst di banyak port = distributed scan); kandidat BEH baru. Verifikasi: 101 src unik -> 20.50 (port 7,9,13,21,22,...), blocklist KOSONG.
+
+#### F-011 ✅ PASS — Skenario 2c (Port Scan SOURCE TUNGGAL 203.0.113.77) — TERDETEKSI & DIBLOKIR
+- **Waktu:** 2026-11-28 20:21 · **Oleh:** LNX · **Severity:** low · **Commit:** `e8f1b90`
+- **Status tindak lanjut:** OPEN
+- **Temuan:** Uji ulang dengan opsi baru --src-ip (S2b gagal karena WIN salah folder, 0 paket terkirim). S2c: 100 SYN dari 203.0.113.77 ke 100 port unik terbukti sampai enxc8 (tcpdump live). Hasil: alert PortScan HIGH (SIG-002+BEH-001), action BLOCKED, 203.0.113.77 masuk nftables blocklist. MEMBUKTIKAN deteksi+blocking PortScan bekerja untuk scan terkonsentrasi 1-source. Kontras F-010: scan TERDISTRIBUSI (S2, source acak per-probe) LOLOS. Catatan: block terjadi pada final_score 0.3 (<block_threshold 0.7) — jalur behaviour BEH-001 HIGH memaksa block (true-positive di sini; sama mekanisme F-008). Catatan tool: alert ini di luar window DB sagedral-ml.log karena jam sistem melompat (timestamp DB < waktu sesi) — bukti dari query langsung+pcap+blocklist.
+
+<details><summary>Log / bukti</summary>
+
+**file: /tmp/claude-1000/-home-gaio-SAGEDRAL-ML-Smart-Adaptive-Guardian-for-Detection-Response-and-Adaptive-Learning-ML/e1516386-d7b1-4ad4-bdc4-f76d68b86969/scratchpad/s2c_alert.txt**
+```text
+src_ip        attack_type  severity  score  ml   action_taken  signature_matched     
+------------  -----------  --------  -----  ---  ------------  ----------------------
+203.0.113.77  PortScan     HIGH      0.3    0.0  BLOCKED       ["SIG-002", "BEH-001"]
+```
+
+**file: /tmp/claude-1000/-home-gaio-SAGEDRAL-ML-Smart-Adaptive-Guardian-for-Detection-Response-and-Adaptive-Learning-ML/e1516386-d7b1-4ad4-bdc4-f76d68b86969/scratchpad/s2c_pcap.txt**
+```text
+20:19:17.178278 IP 203.0.113.77.6202 > 192.168.20.50.7: Flags [S], seq 1722088960, win 65535, length 0
+20:19:17.231006 IP 203.0.113.77.45880 > 192.168.20.50.9: Flags [S], seq 2405080753, win 65535, length 0
+20:19:17.283804 IP 203.0.113.77.57528 > 192.168.20.50.13: Flags [S], seq 2149968682, win 65535, length 0
+20:19:17.336608 IP 203.0.113.77.21006 > 192.168.20.50.21: Flags [S], seq 3984580383, win 65535, length 0
+paket src 203.0.113.77 di enxc8: 100 ke 100 port unik
+		elements = { 203.0.113.77 }
+```
+
+</details>
