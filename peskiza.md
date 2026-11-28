@@ -804,6 +804,7 @@ bash scripts/testing/report_finding.sh --role LNX --scenario "SYN Flood" --statu
 - `[2026-11-28] [LNX]` **FIX realtime (pilihan pemilik #1).** Jam environment ini artefak sandbox: ntpsec sinkron (stratum 2-3, offset <1ms, 4 peer reach 377) TAPI wall-clock tetap loncat (22:05↔23:09↔22:11), `hwclock` tak ada → stabilisasi sistem tak cukup. **Diterapkan fix aplikasi:** `pipeline.py record_traffic` clamp timestamp traffic_stats non-decreasing (`_last_traffic_ts`) → grafik live tak mundur saat jam loncat. Service restart OK, healthz OK, tanpa error. **Sisa (butuh node/rebuild frontend):** label waktu relatif ('-5s') + plot by-sequence utuk live view, dan monotonic seq utk ordering alert (§17.D poin 2). RTC laptop produksi nyata + NTP akan stabil sendiri; clamp ini jaring pengaman universal. @WIN: info saja, tak ada aksi.
 - `[2026-11-28] [LNX]` **§17 ditegaskan sebagai PLAN handoff untuk agent pengembang** (bukan dikerjakan di sesi uji). **Koreksi pemilik: PostgreSQL pakai NATIVE apt, BUKAN Docker** → §17.E ditulis ulang: `install.sh --db postgres` (apt install postgresql, buat role+db idempoten, password di `/etc/sagedral/db.secret` 0600, koneksi localhost scram-sha-256, `config.toml backend=postgresql connection_string asyncpg`, `database migrate`, unit `After=postgresql`). SQLite tetap default. Tugas prioritas dashboard di §17.I; redesign UI (§17.F) butuh node — dikerjakan agent dengan toolchain + skill dataviz/artifact-design.
 - `[2026-11-28] [LNX]` **Audit kesiapan produksi → §18 ditambah; peskiza.md SIAP hand-off.** Terverifikasi: pipeline/auth/DB-layer/tools BEKERJA; kode SUDAH dukung PostgreSQL (`get_db_url`/`env.py`), **celah kritis: driver asyncpg+psycopg2 TIDAK di install default** → §17.E/§18.B#1 wajib `pip install -e ".[postgres]"`. Auth aman (JWT+admin secret auto-generate ke file). §18.B = checklist WAJIB produksi berurutan (mulai migrasi PostgreSQL native) dgn kriteria terima; §18.C verdict. **@agent-pengembang: pull → kerjakan §18.B dari #1.**
+- `[2026-11-28] [LNX]` **Dua keputusan pemilik di-spec untuk pengembang.** (1) **Installer SEKALI-RUN** (§18.B#1 ditulis ulang): satu `install.sh` first-run pasang SEMUA (sistem deps + PostgreSQL native + driver `[postgres]` + python deps + migrate + model init + systemd + seed admin), default DB PostgreSQL utk produksi, idempoten, kriteria terima di mesin bersih tanpa langkah manual. (2) **Adaptif auto-retrain saat DRIFT (§14.5 baru)**: kode SEKARANG hanya rekomendasi (drift_monitor tak memicu train; adaptive = feedback+timer, tak auto-collect jaringan). Spec: drift persisten → auto-collect NORMAL jaringan sendiri → latih kandidat → quality-gate+canary+rollback, dgn **ANTI-POISONING wajib** (jangan latih trafik serangan sbg NORMAL). @agent-pengembang: §14.5 + §18.B#1/#3.
 
 ### 13.6 Temuan Testing
 
@@ -1031,6 +1032,26 @@ Override tanpa ubah kode: `[signature.params.SIG-00X]`, `disabled_rules=[...]`, 
 Setiap pengembangan model/rule → tulis di §13.5 + commit artefak/konfig + update tabel §14.2/§14.3.
 
 ---
+
+### 14.5 Adaptif: auto-retrain saat DRIFT pakai data jaringan sendiri (keputusan pemilik — PERLU DIBANGUN)
+
+> Harapan pemilik: "adaptif" = ketika trafik mulai **drift**, sistem **otomatis melatih ulang dirinya memakai data jaringan sendiri** (self-adaptation), tanpa retrain manual.
+
+**Kondisi kode SAAT INI (≠ harapan):**
+- `api/main.py drift_monitor` deteksi PSI → hanya broadcast `model_drift` + system event "retraining recommended". **TIDAK memicu training.**
+- `api/main.py adaptive_learning_background_task` jalan **berbasis TIMER** (`ml.feedback_retrain_interval_hours=24`), bukan drift.
+- `adaptive.py AdaptiveLearningManager.run_once()` latih kandidat dari **feedback analis** (`alert_feedback`) + base dataset (`ml.base_dataset_path`, default sintetis), validasi quality-gate (`adaptive_min_accuracy/f1/classifier_accuracy`), hot-swap. **Tidak** mengumpulkan trafik NORMAL jaringan sendiri otomatis.
+- Pengumpulan data jaringan = manual (`sagedral-ml model baseline-collect`).
+
+**Yang harus dibangun (spec):**
+1. **Pemicu drift → retrain**: saat `drift_monitor` deteksi PSI ≥ threshold **secara persisten** (mis. N window berturut, hindari flapping), jadwalkan auto-retrain (bukan hanya rekomendasi). Beri cooldown (jangan retrain berulang cepat).
+2. **Kumpulkan data jaringan sendiri otomatis**: rekam flow NORMAL terbaru dari sensor (manfaatkan `data/baseline.py`/`model baseline-collect` secara terprogram) sebagai data adaptasi distribusi jaringan ini.
+3. **⚠️ ANTI-POISONING (wajib)**: jangan melabeli trafik serangan sebagai NORMAL. Saring dengan signature/behaviour/skor (buang flow ber-alert/skor tinggi), hindari jendela saat sedang ada serangan, batasi proporsi, pertimbangkan human-in-the-loop opsional. Poisoning = risiko utama self-training.
+4. **Gabung sumber**: data jaringan (NORMAL) + CICIDS (serangan) + feedback analis → latih kandidat (`train_models`, sudah mendukung banyak dataset).
+5. **Quality gate + canary + rollback**: hanya deploy kandidat bila lolos gate (akurasi/F1/FPR) DAN tidak menaikkan FP di set validasi lab; simpan versi lama (sudah ada `models/versions/` + pointer). Auto-rollback bila metrik live memburuk.
+6. **Kontrol & observabilitas**: config `adaptive.auto_retrain_on_drift=true|false`, cooldown, min-samples; catat tiap auto-retrain sebagai system event + broadcast `model_retrained`; tampil di dashboard (§17.B drift panel + tombol/riwayat).
+
+**Hasil diharapkan:** PSI naik (drift) → sistem auto-collect NORMAL jaringan → latih kandidat aman → validasi → hot-swap bila lebih baik → PSI turun; semua otomatis, dengan pengaman & jejak audit.
 
 ## 15. Katalog Metode Serangan (skrip `scripts/testing/`) & Pemetaan Deteksi
 
@@ -1311,9 +1332,9 @@ Normal FP 1.1% · DDoS 99.7% · PortScan 99.8% · BruteForce 99.5% · DoS_Slowlo
 - **Realtime chart** backend sudah tahan lompatan jam (§17.D ✅).
 
 ### 18.B — WAJIB sebelum produksi (urut; dengan kriteria terima)
-1. **[DB] Migrasi ke PostgreSQL native (§17.E)** — *production DB*. Kriteria: `install.sh --db postgres` memasang postgresql + **`pip install -e ".[postgres]"`** (asyncpg+psycopg2 — celah: TIDAK di install default), buat role/db, `config.toml backend=postgresql`, `database migrate` sukses, service start & `/healthz` ok di PostgreSQL, data tertulis. **Uji di mesin bersih sekali jalan.**
+1. **[Installer SEKALI-RUN — keputusan pemilik] satu `install.sh` first-run = seluruh sistem siap.** Satu perintah memasang SEMUA yang diperlukan tanpa langkah manual lanjutan: (a) semua paket sistem (python3-venv/dev, build-essential, libpcap, nftables, tcpdump, dll — sudah ada); (b) **PostgreSQL native** (apt) + buat role/db + `config backend=postgresql` + **driver Python `pip install -e ".[postgres]"` (asyncpg+psycopg2)** — §17.E; (c) semua dependency Python (requirements + package editable); (d) `database migrate` (alembic head); (e) `model init` (model siap); (f) nftables + sysctl + systemd + logrotate (sudah ada); (g) seed admin + tulis kredensial ke file rahasia. **Default DB = PostgreSQL untuk produksi** (SQLite tetap opsi `--db sqlite` untuk dev). Idempoten & aman diulang. **Kriteria terima: di mesin BERSIH, `sudo bash install.sh` satu kali → service active, `/healthz` ok, dashboard login jalan, DB PostgreSQL termigrasi & terisi, model loaded — TANPA langkah manual tambahan.**
 2. **[Keamanan]** Review `config.toml` perms (0640 root:sagedral — sudah), rahasia tak masuk repo (sudah: `.gitignore`/file secret). Set `listen_addresses=localhost` + `scram-sha-256` PG. Opsional: isi `[auth].secret_key` manual (≥32 char) untuk multi-node konsisten.
-3. **[Model] Retrain gabungan + ketidakseimbangan (F-005/F-015, §14.4)** — Kriteria: `eval_all_classes.py` Botnet/Infiltration naik; `eval_model_fp.py` FP lab turun; PSI (§17.B) turun < limit setelah baseline.
+3. **[Model] Retrain gabungan + ketidakseimbangan + ADAPTIF auto-retrain-on-drift (F-005/F-015, §14.4, §14.5)** — Kriteria: `eval_all_classes.py` Botnet/Infiltration naik; `eval_model_fp.py` FP lab turun; PSI (§17.B) turun < limit setelah baseline.
 4. **[Deteksi] Tutup gap korelasi (F-010/F-013/F-014, §14.4)** — korelasi per-destinasi multi-protokol + scan terdistribusi. Kriteria: ulang S2/S4/S5 (spoofed) → terdeteksi.
 5. **[Pipeline] Flow slow-held (F-017, §14.4)** — emisi flow berkala koneksi panjang. Kriteria: ulang S6c → DoS_Slowloris terdeteksi live.
 6. **[Dashboard] Notifikasi persisten + riwayat blokir + penjelasan drift + realtime frontend (§17.A/B/C/D-sisa)** — butuh `node`/rebuild. Kriteria: alert masuk saat tab aktif muncul & tersimpan; Blocked IPs tampilkan riwayat; drift informatif; grafik live label relatif.
