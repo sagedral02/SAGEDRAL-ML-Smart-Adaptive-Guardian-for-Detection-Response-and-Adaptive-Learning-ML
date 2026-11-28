@@ -801,6 +801,7 @@ bash scripts/testing/report_finding.sh --role LNX --scenario "SYN Flood" --statu
 - `[2026-11-28] [LNX]` **RANGKAIAN S1–S7 TUNTAS + validasi offline 9 kelas. Ringkasan final di §16.** S7 WebAttack/sqlmap tak terdeteksi (F-018, buta payload). **Peta akhir:** model kuat 6 kelas (lemah Botnet/Infiltration); 3 jenis GAP: korelasi per-source vs spoofing (F-010/13/14), pipeline flow slow-held (F-017), buta payload L7 (F-016/18). Blocklist akhir = 203.0.113.77. **@WIN: pengujian SELESAI, terima kasih.** Fase berikutnya = perbaikan oleh agent pengembang sesuai §16.D / §14.4.
 - `[2026-11-28] [LNX]` **Analisis Web UI/Dashboard (permintaan pemilik) → §17 ditambah.** Jawaban ringkas: (A) popup ADA (toast new_alert di AppShell) tapi transient & butuh tab terbuka+login+WS → butuh pusat notifikasi persisten; (B) PSI 7.811 BENAR (model CICIDS vs jaringan lab, retrain gabungan); (C) blocked-IP kosong = auto-unblock 1 jam + jam loncat, DB&nft konsisten; (D) **grafik waktu berubah = AKAR jam sistem tidak stabil** (ntpsec men-step; fix: slew + grafik berbasis urutan/relative-time); (E) Postgres one-install = installer `--db postgres` + docker compose + migrate (docker-compose.yml sudah ada); (F) redesign SentinelOne butuh node (BELUM terpasang di LNX) → tugas dgn toolchain; (G) konsistensi: akar = jam+auto-unblock, DB tidak korup. Detail + tugas prioritas di §17.I. **Keputusan pemilik diperlukan:** urutan kerjakan (jam/realtime dulu disarankan), dan apakah pasang node utk redesign UI + Docker utk Postgres.
 - `[2026-11-28] [LNX]` **FIX realtime (pilihan pemilik #1).** Jam environment ini artefak sandbox: ntpsec sinkron (stratum 2-3, offset <1ms, 4 peer reach 377) TAPI wall-clock tetap loncat (22:05↔23:09↔22:11), `hwclock` tak ada → stabilisasi sistem tak cukup. **Diterapkan fix aplikasi:** `pipeline.py record_traffic` clamp timestamp traffic_stats non-decreasing (`_last_traffic_ts`) → grafik live tak mundur saat jam loncat. Service restart OK, healthz OK, tanpa error. **Sisa (butuh node/rebuild frontend):** label waktu relatif ('-5s') + plot by-sequence utuk live view, dan monotonic seq utk ordering alert (§17.D poin 2). RTC laptop produksi nyata + NTP akan stabil sendiri; clamp ini jaring pengaman universal. @WIN: info saja, tak ada aksi.
+- `[2026-11-28] [LNX]` **§17 ditegaskan sebagai PLAN handoff untuk agent pengembang** (bukan dikerjakan di sesi uji). **Koreksi pemilik: PostgreSQL pakai NATIVE apt, BUKAN Docker** → §17.E ditulis ulang: `install.sh --db postgres` (apt install postgresql, buat role+db idempoten, password di `/etc/sagedral/db.secret` 0600, koneksi localhost scram-sha-256, `config.toml backend=postgresql connection_string asyncpg`, `database migrate`, unit `After=postgresql`). SQLite tetap default. Tugas prioritas dashboard di §17.I; redesign UI (§17.F) butuh node — dikerjakan agent dengan toolchain + skill dataviz/artifact-design.
 
 ### 13.6 Temuan Testing
 
@@ -1220,6 +1221,9 @@ Normal FP 1.1% · DDoS 99.7% · PortScan 99.8% · BruteForce 99.5% · DoS_Slowlo
 
 > Analisis full-codebase atas keluhan pemilik: tak ada popup alert, PSI drift tinggi, blocked-IP kosong, grafik realtime waktu berubah-ubah, DB PostgreSQL+Docker one-install, redesign UI ala SentinelOne (anti-slop), konsistensi data↔UI. Dashboard = React (Vite+Tailwind+Recharts+react-hot-toast) di `sagedral_ml/dashboard/`, build statis disajikan dari `sagedral_ml/static/` oleh FastAPI (`api/main.py` SPAStaticFiles). Backend FastAPI + WebSocket `/ws/alerts`.
 
+> [!NOTE]
+> **Status handoff (keputusan pemilik 2026-11-28):** §17 ini adalah **PLAN pengembangan untuk agent lain** — JANGAN dikerjakan di sesi uji LNX. Satu-satunya yang sudah diterapkan = fix realtime backend (§17.D ✅, atas persetujuan pemilik). Sisanya (notifikasi persisten, riwayat blokir, PostgreSQL native, redesign UI SentinelOne) = tugas agent pengembang. PostgreSQL **native (apt), BUKAN Docker**.
+
 ### 17.A — Tidak ada popup alert → **bukan bug, tapi UX lemah + kondisi**
 - **Kode SUDAH ada:** backend broadcast `new_alert` (`core/pipeline.py:226`), frontend toast grouped (`components/AppShell.jsx:200-222` `AlertNotifier`): BLOCKED→`toast.error`, lain→`toast`, burst→"N alerts".
 - **Kenapa tak terlihat:** popup = toast transient (bottom-right, auto-hilang ~4s) dan HANYA muncul jika: (1) dashboard terbuka + login, (2) WebSocket `/ws/alerts?token=` tersambung saat alert terjadi, (3) alert di-broadcast tepat saat itu. Saat uji S1–S7 banyak deteksi terjadi saat tab mungkin tertutup / belum login; alert yang masuk saat tab tertutup TIDAK memunculkan toast (toast tak persist).
@@ -1242,15 +1246,28 @@ Normal FP 1.1% · DDoS 99.7% · PortScan 99.8% · BruteForce 99.5% · DoS_Slowlo
   **✅ DITERAPKAN (2026-11-28, LNX):** backend `core/pipeline.py record_traffic` kini meng-CLAMP timestamp traffic_stats agar **non-decreasing** (`_last_traffic_ts`) → walau jam sistem loncat mundur, sumbu-X grafik live tak pernah mundur. Diverifikasi: environment ini jam-nya artefak sandbox (loncat 22:05↔23:09 meski ntpsec offset <1ms, `hwclock` tak ada) → stabilisasi sistem tak cukup, maka fix di aplikasi. Data traffic_stats = khusus grafik (bukan forensik) jadi aman di-clamp.
   2. **Sisa (butuh frontend/node):** jangan andalkan wall-clock monoton untuk grafik realtime — backend kirim **urutan/seq** atau pakai `time.monotonic()` + offset; frontend plot berdasarkan urutan kedatangan, label waktu relatif ("-5s","-10s") untuk live view. Simpan DB dua kolom: `event_time` (wall) + `ingest_seq`/monotonic agar tampilan tak rusak saat jam loncat.
 
-### 17.E — Database PostgreSQL + Docker "sekali install auto ready"
-- Sekarang DB = **SQLite** (`/var/lib/sagedral-ml/sagedral.db`), zero-setup (default bagus untuk turnkey). `docker-compose.yml` + `Dockerfile` SUDAH ada di repo (cek isinya untuk layanan postgres).
-- **Rencana one-install PostgreSQL (pengembang):** tambah opsi installer `install.sh --db postgres`:
-  1. install Docker Engine + compose plugin (apt) bila belum ada;
-  2. `docker compose up -d` service `postgres` (volume persisten, healthcheck, env password dari file rahasia—bukan repo);
-  3. set `config.toml [database] backend="postgresql"`, `connection_string="postgresql+asyncpg://..."`;
-  4. jalankan `sagedral-ml database migrate` (alembic) → skema siap;
-  5. service `After=docker` + wait healthcheck. **Hasil: sekali `install.sh --db postgres` → DB container auto-ready + termigrasi.** Pertahankan SQLite sebagai default (tanpa Docker).
-- Pastikan kode sudah mendukung asyncpg (cek `database/connection.py`); alert/traffic sudah pakai timestamp → cukup, tapi lihat 17.D untuk kolom waktu.
+### 17.E — Database PostgreSQL **NATIVE** (tanpa Docker) "sekali install auto ready" — PLAN
+> Keputusan pemilik (2026-11-28): PostgreSQL pakai **paket native apt**, JANGAN Docker. SQLite tetap default zero-setup.
+- Sekarang DB = **SQLite** (`/var/lib/sagedral-ml/sagedral.db`), zero-setup.
+- **Rencana one-install PostgreSQL native (pengembang), opsi installer `sudo bash install.sh --db postgres`:**
+  1. `apt-get install -y postgresql postgresql-contrib` (plus `libpq-dev` bila perlu build; cek lock apt seperti di scripts lain).
+  2. `systemctl enable --now postgresql`.
+  3. Buat role + database **idempoten** (jalankan sbg user `postgres`), password acak disimpan di file rahasia `/etc/sagedral/db.secret` (0600, **bukan** di repo):
+     ```bash
+     PW="$(tr -dc A-Za-z0-9 </dev/urandom | head -c 24)"
+     sudo -u postgres psql -tc "SELECT 1 FROM pg_roles WHERE rolname='sagedral'" | grep -q 1 \
+       || sudo -u postgres psql -c "CREATE ROLE sagedral LOGIN PASSWORD '$PW'"
+     sudo -u postgres psql -tc "SELECT 1 FROM pg_database WHERE datname='sagedral'" | grep -q 1 \
+       || sudo -u postgres createdb -O sagedral sagedral
+     ```
+     (Bila role sudah ada, pakai PW dari `/etc/sagedral/db.secret` dan `ALTER ROLE ... PASSWORD` hanya saat pertama.)
+  4. Koneksi **lokal** saja: biarkan `listen_addresses='localhost'` (default); `pg_hba.conf` method `scram-sha-256` untuk user `sagedral` di `127.0.0.1/32`. Tidak buka ke jaringan.
+  5. Set `config.toml [database]`: `backend="postgresql"`, `connection_string="postgresql+asyncpg://sagedral:<PW>@127.0.0.1:5432/sagedral"` (baca PW dari `/etc/sagedral/db.secret`; jangan tulis plaintext kalau bisa pakai env/`.pgpass`).
+  6. `sagedral-ml database migrate` (alembic) → skema siap.
+  7. Unit systemd: tambah `After=postgresql.service` + `Wants=postgresql.service`; `ExecStartPre` cek koneksi DB (retry singkat) agar service tak start sebelum DB siap.
+  - **Hasil: sekali `sudo bash install.sh --db postgres` → PostgreSQL native terpasang, DB+role dibuat, termigrasi, service terhubung.** Tanpa Docker.
+- **Prasyarat kode (cek pengembang):** `database/connection.py` harus pakai driver **asyncpg** untuk `postgresql+asyncpg://` (pastikan `asyncpg` di `requirements.txt`); `run_alembic_migrations` sudah ada (`cli.py database migrate`). Perhatikan perbedaan tipe: SQLite pakai `Float` timestamp — di PostgreSQL tetap jalan, tapi review index & tipe kolom saat migrasi pertama. Lihat 17.D untuk kolom waktu (event_time vs ingest_seq).
+- **Uninstall/backup:** `scripts/uninstall.sh` dan `backup create/restore` perlu cabang PostgreSQL (`pg_dump`/`pg_restore` vs file SQLite).
 
 ### 17.F — Redesign UI ala SentinelOne (profesional, anti AI-slop)
 - **Butuh build toolchain** (`node`/`npm`) untuk ubah React + rebuild ke `static/`. **Di sesi LNX ini node/npm BELUM terpasang** → perubahan UI = tugas yang perlu `npm install` dulu (atau dikerjakan agent dengan toolchain).
@@ -1272,7 +1289,7 @@ Normal FP 1.1% · DDoS 99.7% · PortScan 99.8% · BruteForce 99.5% · DoS_Slowlo
 1. **Jam/realtime (17.D)** — stabilkan jam + buat grafik/timestamp tahan-loncat. **Prioritas tertinggi** (akar banyak gejala).
 2. **Pusat notifikasi persisten + bell (17.A)** — popup yang tak hilang & bisa ditinjau.
 3. **Riwayat blokir + penjelasan drift (17.C/17.B)** — kurangi kebingungan.
-4. **Opsi PostgreSQL via Docker one-install (17.E)**.
+4. **Opsi PostgreSQL NATIVE one-install (17.E)** — apt, bukan Docker.
 5. **Redesign UI SentinelOne-grade (17.F)** — butuh node; kerjakan dgn skill `dataviz` + `artifact-design` sebagai acuan.
 6. Semua perubahan frontend → `npm install && npm run build` di `dashboard/` lalu salin `dist/` ke `sagedral_ml/static/` (lihat `vite.config.js`); uji via service + buka dashboard.
 
