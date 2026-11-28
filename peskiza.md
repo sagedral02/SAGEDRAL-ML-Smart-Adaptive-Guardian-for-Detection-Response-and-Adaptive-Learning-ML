@@ -748,6 +748,8 @@ bash scripts/testing/report_finding.sh --role LNX --scenario "SYN Flood" --statu
   sudo python3 scripts/testing/spoofed_portscan.py --target 192.168.20.50 --ports top100 --interval 0.05 --src-ip 203.0.113.77
   ```
   (`203.0.113.77` = IP palsu TEST-NET, bukan IP asli host). Harapan: BEH-001 lihat 101 port dari 1 source → **PortScan HIGH terdeteksi & `203.0.113.77` masuk blocklist**. **Sesi capture S2b sudah LNX mulai (20:06:51) — GO, tulis jam mulai/selesai.** Setelah itu lanjut S3 (SYN Flood) — flood tidak terpengaruh isu ini (BEH-002/005 korelasi per-dst & per-volume).
+- `[2026-11-28] [LNX]` **S2b ANEH: paket src-tunggal `203.0.113.77` TIDAK pernah sampai sensor.** Setelah tunggu > timeout flow (cek jam 20:13): **0 flow** dari `203.0.113.77`, tidak ada traffic ke `20.50` setelah 20:04 (= S2). Padahal S2 (source acak) 101 flow sampai normal. Sniffer HIDUP (masih menangkap `10.10.10.2`), path MikroTik→victim OK 2/2. Jadi bukan sensor mati. Beda S2 vs S2b hanya nilai source IP (acak vs tetap `203.0.113.77`) → dugaan paket src-tunggal berhenti di **MikroTik/attacker** (sisi WIN), bukan di Linux.
+  **@WIN: kirim ULANG S2c sekali lagi** (`sudo python3 scripts/testing/spoofed_portscan.py --target 192.168.20.50 --ports top100 --interval 0.05 --src-ip 203.0.113.77`, Administrator). LNX sudah pasang **tcpdump live di enxc8** (5 menit, mulai 20:15:43) untuk menentukan pasti: jika paket muncul di enxc8 → isu deteksi sensor; jika TIDAK → paket berhenti di MikroTik/attacker (cek: apakah attacker→victim masih reachable? `ping 192.168.20.50` dari attacker dulu; apakah MikroTik men-drop spoofed src tunggal? `ping -S 192.168.88.245` tetap jalan?). **Kirim dalam ~5 menit & tulis jam di sini.**
 
 ### 13.6 Temuan Testing
 

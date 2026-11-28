@@ -1,52 +1,40 @@
 # SAGEDRAL-ML — LOG SESI TESTING (dibuat otomatis oleh scripts/testing/capture_session.sh)
 # Untuk agent lain: baca RINGKASAN & ALERT dulu, lalu ERROR/WARNING. Temuan dicatat di peskiza.md §13.6.
-Label      : Skenario 2 — Port Scan (spoofed) attacker->victim
-Rentang    : 2026-11-28 20:00:13  ->  2026-11-28 20:05:34  (5 menit)  [stop]
-Host       : gaio-Aspire-A515-56   Commit: 665f047 (docs(peskiza): WIN - Scenario 2 Port Scan completed, 101 spoofed probe)
+Label      : Skenario 2b — Port Scan SOURCE TUNGGAL (uji ulang deteksi)
+Rentang    : 2026-11-28 20:06:51  ->  2026-11-28 20:12:25  (5 menit)  [stop]
+Host       : gaio-Aspire-A515-56   Commit: 5a1bb4d (docs(peskiza): WIN - Scenario 2b completed, single-source port scan 20)
 Sensor     : capture=enxc817f57cadc8  service=active  health={"ok":true,"unhealthy_modules":[]}
-Sniffer    : 2026-11-28 20:05:32,721 [INFO] sagedral_ml.capture.sniffer: AF_PACKET PACKET_RX_RING started on enxc817f57cadc8 (4096 frames).
-Slice log  : offset 15767292 B
+Sniffer    : 2026-11-28 20:10:47,008 [INFO] sagedral_ml.capture.sniffer: AF_PACKET PACKET_RX_RING started on enxc817f57cadc8 (4096 frames).
+Slice log  : offset 15797886 B
 PERINGATAN : 1 alert di DB bertimestamp > waktu sekarang (jam sistem pernah melompat) — dikecualikan dari rentang.
 
 
 ==============================================================================
 ## 1. TIMELINE MARKER (jam mulai/selesai tiap skenario)
 ==============================================================================
-2026-11-28 20:00:13	START: Skenario 2 — Port Scan (spoofed) attacker->victim
-2026-11-28 20:05:34	STOP
+2026-11-28 20:06:51	START: Skenario 2b — Port Scan SOURCE TUNGGAL (uji ulang deteksi)
+2026-11-28 20:12:25	STOP
 
 
 ==============================================================================
 ## 2. RINGKASAN
 ==============================================================================
-Total alert           : 2
+Total alert           : 0
 Alert dari/ke lab     : 0
-Baris log aplikasi    : 205
-Flow selesai (total)  : 180
-Flow segmen lab       : 101
-ERROR / WARNING       : 0 / 2
+Baris log aplikasi    : 95
+Flow selesai (total)  : 69
+Flow segmen lab       : 0
+ERROR / WARNING       : 0 / 0
 Traceback             : 0
 
 --- Alert per attack_type / action
-attack_type  action_taken  severity  n  avg_score  max_score
------------  ------------  --------  -  ---------  ---------
-BruteForce   ALERTED       HIGH      1  0.583      0.583    
-DDoS         ALERTED       HIGH      1  0.582      0.582    
 
 --- Alert per sumber -> tujuan (top 20)
-src_ip      dst_ip   n  types       actions
-----------  -------  -  ----------  -------
-10.10.10.2  1.1.1.1  1  DDoS        ALERTED
-10.10.10.2  8.8.8.8  1  BruteForce  ALERTED
 
 
 ==============================================================================
 ## 3. ALERT DETAIL (DB, urut waktu, max 500)
 ==============================================================================
-t         src_ip      sp  dst_ip   dp  pr    attack_type  sev   score  ml     action   signature
---------  ----------  --  -------  --  ----  -----------  ----  -----  -----  -------  ---------
-20:01:06  10.10.10.2  0   1.1.1.1  0   ICMP  DDoS         HIGH  0.582  0.97   ALERTED  []       
-20:05:01  10.10.10.2  0   8.8.8.8  0   ICMP  BruteForce   HIGH  0.583  0.971  ALERTED  []       
 
 
 ==============================================================================
@@ -74,135 +62,31 @@ t         src_ip      sp  dst_ip   dp  pr    attack_type  sev   score  ml     ac
 ==============================================================================
 ## 6. WARNING (dikelompokkan)
 ==============================================================================
-      2 [WARNING] sagedral_ml.ips.response: IP 10.10.10.2 is whitelisted! Block action aborted.
 
 
 ==============================================================================
 ## 7. KEPUTUSAN DETEKSI & IPS (detection/decision/ips/pipeline)
 ==============================================================================
-2026-11-28 20:01:06,875 [WARNING] sagedral_ml.ips.response: IP 10.10.10.2 is whitelisted! Block action aborted.
-2026-11-28 20:05:01,542 [WARNING] sagedral_ml.ips.response: IP 10.10.10.2 is whitelisted! Block action aborted.
-2026-11-28 20:05:27,113 [INFO] sagedral_ml.core.pipeline: Processing worker thread exiting.
-2026-11-28 20:05:32,567 [INFO] sagedral_ml.detection.ml: Successfully loaded ML detection models.
-2026-11-28 20:05:32,670 [INFO] sagedral_ml.ips.response: nftables table 'inet sagedral' initialized.
-2026-11-28 20:05:32,691 [INFO] sagedral_ml.detection.signature: Loaded 0 custom signature rules from database.
-2026-11-28 20:05:32,704 [INFO] sagedral_ml.ips.response: Reconciling 0 active blocked IPs from database...
-2026-11-28 20:05:32,704 [INFO] sagedral_ml.ips.response: IPS reconcile complete: success=0, skipped_whitelisted=0, failed=0
-2026-11-28 20:05:32,705 [INFO] sagedral_ml.core.pipeline: Processing worker thread started.
+2026-11-28 20:10:42,647 [INFO] sagedral_ml.core.pipeline: Processing worker thread exiting.
+2026-11-28 20:10:46,839 [INFO] sagedral_ml.detection.ml: Successfully loaded ML detection models.
+2026-11-28 20:10:46,958 [INFO] sagedral_ml.ips.response: nftables table 'inet sagedral' initialized.
+2026-11-28 20:10:46,980 [INFO] sagedral_ml.detection.signature: Loaded 0 custom signature rules from database.
+2026-11-28 20:10:46,992 [INFO] sagedral_ml.ips.response: Reconciling 0 active blocked IPs from database...
+2026-11-28 20:10:46,993 [INFO] sagedral_ml.ips.response: IPS reconcile complete: success=0, skipped_whitelisted=0, failed=0
+2026-11-28 20:10:46,993 [INFO] sagedral_ml.core.pipeline: Processing worker thread started.
+2026-11-28 20:11:40,082 [INFO] sagedral_ml.detection.ml: Successfully loaded ML detection models.
 
 
 ==============================================================================
 ## 8. FLOW SEGMEN LAB (192.168.88.x / 192.168.20.x, max 4000 baris terakhir)
 ==============================================================================
-2026-11-28 20:04:05,511 [INFO] sagedral_ml.features.extractor: Flow timed out (60.2s) and queued: ('175.95.112.250', '192.168.20.50', 11526, 7, 6) (pkts=1)
-2026-11-28 20:04:05,511 [INFO] sagedral_ml.features.extractor: Flow timed out (60.2s) and queued: ('147.251.138.219', '192.168.20.50', 46107, 9, 6) (pkts=1)
-2026-11-28 20:04:05,511 [INFO] sagedral_ml.features.extractor: Flow timed out (60.2s) and queued: ('210.70.90.192', '192.168.20.50', 47303, 13, 6) (pkts=1)
-2026-11-28 20:04:05,511 [INFO] sagedral_ml.features.extractor: Flow timed out (60.2s) and queued: ('103.220.196.74', '192.168.20.50', 36376, 21, 6) (pkts=1)
-2026-11-28 20:04:05,511 [INFO] sagedral_ml.features.extractor: Flow timed out (60.1s) and queued: ('109.23.18.104', '192.168.20.50', 64620, 22, 6) (pkts=1)
-2026-11-28 20:04:05,511 [INFO] sagedral_ml.features.extractor: Flow timed out (60.1s) and queued: ('153.137.145.169', '192.168.20.50', 9414, 23, 6) (pkts=1)
-2026-11-28 20:04:05,512 [INFO] sagedral_ml.features.extractor: Flow timed out (60.1s) and queued: ('32.88.83.217', '192.168.20.50', 19450, 25, 6) (pkts=1)
-2026-11-28 20:04:05,512 [INFO] sagedral_ml.features.extractor: Flow timed out (60.1s) and queued: ('194.254.52.69', '192.168.20.50', 30607, 26, 6) (pkts=1)
-2026-11-28 20:04:05,512 [INFO] sagedral_ml.features.extractor: Flow timed out (60.1s) and queued: ('115.243.168.192', '192.168.20.50', 48056, 37, 6) (pkts=1)
-2026-11-28 20:04:05,512 [INFO] sagedral_ml.features.extractor: Flow timed out (60.0s) and queued: ('62.197.165.32', '192.168.20.50', 20938, 53, 6) (pkts=1)
-2026-11-28 20:04:05,512 [INFO] sagedral_ml.features.extractor: Flow timed out (60.0s) and queued: ('5.249.211.128', '192.168.20.50', 55778, 79, 6) (pkts=1)
-2026-11-28 20:04:10,638 [INFO] sagedral_ml.features.extractor: Flow timed out (65.1s) and queued: ('133.240.191.128', '192.168.20.50', 37843, 80, 6) (pkts=1)
-2026-11-28 20:04:10,638 [INFO] sagedral_ml.features.extractor: Flow timed out (65.1s) and queued: ('94.33.30.160', '192.168.20.50', 14784, 81, 6) (pkts=1)
-2026-11-28 20:04:10,639 [INFO] sagedral_ml.features.extractor: Flow timed out (65.1s) and queued: ('32.237.210.96', '192.168.20.50', 7568, 88, 6) (pkts=1)
-2026-11-28 20:04:10,639 [INFO] sagedral_ml.features.extractor: Flow timed out (65.0s) and queued: ('84.0.192.63', '192.168.20.50', 34580, 106, 6) (pkts=1)
-2026-11-28 20:04:10,639 [INFO] sagedral_ml.features.extractor: Flow timed out (65.0s) and queued: ('31.45.174.92', '192.168.20.50', 27475, 110, 6) (pkts=1)
-2026-11-28 20:04:10,639 [INFO] sagedral_ml.features.extractor: Flow timed out (65.0s) and queued: ('30.1.205.129', '192.168.20.50', 17533, 111, 6) (pkts=1)
-2026-11-28 20:04:10,639 [INFO] sagedral_ml.features.extractor: Flow timed out (65.0s) and queued: ('117.170.42.20', '192.168.20.50', 31823, 113, 6) (pkts=1)
-2026-11-28 20:04:10,639 [INFO] sagedral_ml.features.extractor: Flow timed out (65.0s) and queued: ('41.17.87.143', '192.168.20.50', 13420, 119, 6) (pkts=1)
-2026-11-28 20:04:10,639 [INFO] sagedral_ml.features.extractor: Flow timed out (64.9s) and queued: ('155.218.237.166', '192.168.20.50', 41489, 135, 6) (pkts=1)
-2026-11-28 20:04:10,640 [INFO] sagedral_ml.features.extractor: Flow timed out (64.8s) and queued: ('189.243.226.69', '192.168.20.50', 10405, 139, 6) (pkts=1)
-2026-11-28 20:04:10,640 [INFO] sagedral_ml.features.extractor: Flow timed out (64.8s) and queued: ('130.245.63.245', '192.168.20.50', 14013, 143, 6) (pkts=1)
-2026-11-28 20:04:10,640 [INFO] sagedral_ml.features.extractor: Flow timed out (64.8s) and queued: ('186.112.33.38', '192.168.20.50', 6124, 144, 6) (pkts=1)
-2026-11-28 20:04:10,640 [INFO] sagedral_ml.features.extractor: Flow timed out (64.8s) and queued: ('118.6.0.173', '192.168.20.50', 42828, 179, 6) (pkts=1)
-2026-11-28 20:04:10,640 [INFO] sagedral_ml.features.extractor: Flow timed out (64.7s) and queued: ('191.235.74.230', '192.168.20.50', 19562, 199, 6) (pkts=1)
-2026-11-28 20:04:10,640 [INFO] sagedral_ml.features.extractor: Flow timed out (64.7s) and queued: ('168.179.90.145', '192.168.20.50', 43809, 389, 6) (pkts=1)
-2026-11-28 20:04:10,641 [INFO] sagedral_ml.features.extractor: Flow timed out (64.7s) and queued: ('115.20.160.73', '192.168.20.50', 61094, 427, 6) (pkts=1)
-2026-11-28 20:04:10,641 [INFO] sagedral_ml.features.extractor: Flow timed out (64.7s) and queued: ('106.20.75.238', '192.168.20.50', 63547, 443, 6) (pkts=1)
-2026-11-28 20:04:10,641 [INFO] sagedral_ml.features.extractor: Flow timed out (64.7s) and queued: ('212.243.53.183', '192.168.20.50', 41296, 444, 6) (pkts=1)
-2026-11-28 20:04:10,641 [INFO] sagedral_ml.features.extractor: Flow timed out (64.6s) and queued: ('212.59.100.245', '192.168.20.50', 57978, 445, 6) (pkts=1)
-2026-11-28 20:04:10,641 [INFO] sagedral_ml.features.extractor: Flow timed out (64.6s) and queued: ('223.30.55.104', '192.168.20.50', 36278, 465, 6) (pkts=1)
-2026-11-28 20:04:10,641 [INFO] sagedral_ml.features.extractor: Flow timed out (64.6s) and queued: ('154.126.117.6', '192.168.20.50', 23412, 513, 6) (pkts=1)
-2026-11-28 20:04:10,641 [INFO] sagedral_ml.features.extractor: Flow timed out (64.6s) and queued: ('222.105.156.8', '192.168.20.50', 20348, 514, 6) (pkts=1)
-2026-11-28 20:04:10,642 [INFO] sagedral_ml.features.extractor: Flow timed out (64.5s) and queued: ('93.167.242.17', '192.168.20.50', 51069, 515, 6) (pkts=1)
-2026-11-28 20:04:10,642 [INFO] sagedral_ml.features.extractor: Flow timed out (64.5s) and queued: ('71.123.216.89', '192.168.20.50', 16589, 543, 6) (pkts=1)
-2026-11-28 20:04:10,642 [INFO] sagedral_ml.features.extractor: Flow timed out (64.5s) and queued: ('89.108.2.213', '192.168.20.50', 62851, 544, 6) (pkts=1)
-2026-11-28 20:04:10,642 [INFO] sagedral_ml.features.extractor: Flow timed out (64.5s) and queued: ('31.107.149.75', '192.168.20.50', 12182, 548, 6) (pkts=1)
-2026-11-28 20:04:10,642 [INFO] sagedral_ml.features.extractor: Flow timed out (64.4s) and queued: ('6.253.157.175', '192.168.20.50', 2903, 554, 6) (pkts=1)
-2026-11-28 20:04:10,642 [INFO] sagedral_ml.features.extractor: Flow timed out (64.4s) and queued: ('187.130.197.38', '192.168.20.50', 47333, 587, 6) (pkts=1)
-2026-11-28 20:04:10,642 [INFO] sagedral_ml.features.extractor: Flow timed out (64.4s) and queued: ('110.180.236.36', '192.168.20.50', 56889, 631, 6) (pkts=1)
-2026-11-28 20:04:10,642 [INFO] sagedral_ml.features.extractor: Flow timed out (64.4s) and queued: ('43.60.77.239', '192.168.20.50', 14640, 646, 6) (pkts=1)
-2026-11-28 20:04:10,643 [INFO] sagedral_ml.features.extractor: Flow timed out (64.4s) and queued: ('53.60.137.13', '192.168.20.50', 1542, 873, 6) (pkts=1)
-2026-11-28 20:04:10,643 [INFO] sagedral_ml.features.extractor: Flow timed out (64.3s) and queued: ('130.176.201.84', '192.168.20.50', 59330, 990, 6) (pkts=1)
-2026-11-28 20:04:10,643 [INFO] sagedral_ml.features.extractor: Flow timed out (64.3s) and queued: ('145.125.23.210', '192.168.20.50', 22631, 993, 6) (pkts=1)
-2026-11-28 20:04:10,643 [INFO] sagedral_ml.features.extractor: Flow timed out (64.3s) and queued: ('146.169.152.230', '192.168.20.50', 58534, 995, 6) (pkts=1)
-2026-11-28 20:04:10,643 [INFO] sagedral_ml.features.extractor: Flow timed out (64.3s) and queued: ('33.237.170.137', '192.168.20.50', 11432, 1025, 6) (pkts=1)
-2026-11-28 20:04:10,643 [INFO] sagedral_ml.features.extractor: Flow timed out (64.2s) and queued: ('189.157.38.158', '192.168.20.50', 47796, 1026, 6) (pkts=1)
-2026-11-28 20:04:10,643 [INFO] sagedral_ml.features.extractor: Flow timed out (64.2s) and queued: ('197.246.25.65', '192.168.20.50', 6145, 1027, 6) (pkts=1)
-2026-11-28 20:04:10,643 [INFO] sagedral_ml.features.extractor: Flow timed out (64.2s) and queued: ('193.9.125.191', '192.168.20.50', 43607, 1028, 6) (pkts=1)
-2026-11-28 20:04:10,644 [INFO] sagedral_ml.features.extractor: Flow timed out (64.2s) and queued: ('218.93.3.228', '192.168.20.50', 58436, 1029, 6) (pkts=1)
-2026-11-28 20:04:10,644 [INFO] sagedral_ml.features.extractor: Flow timed out (64.2s) and queued: ('103.73.219.178', '192.168.20.50', 6709, 1110, 6) (pkts=1)
-2026-11-28 20:04:10,644 [INFO] sagedral_ml.features.extractor: Flow timed out (64.1s) and queued: ('124.134.252.156', '192.168.20.50', 2429, 1433, 6) (pkts=1)
-2026-11-28 20:04:10,644 [INFO] sagedral_ml.features.extractor: Flow timed out (64.1s) and queued: ('19.211.219.230', '192.168.20.50', 31291, 1434, 6) (pkts=1)
-2026-11-28 20:04:10,644 [INFO] sagedral_ml.features.extractor: Flow timed out (64.1s) and queued: ('203.246.38.215', '192.168.20.50', 18004, 1720, 6) (pkts=1)
-2026-11-28 20:04:10,644 [INFO] sagedral_ml.features.extractor: Flow timed out (64.1s) and queued: ('135.31.121.34', '192.168.20.50', 49671, 1723, 6) (pkts=1)
-2026-11-28 20:04:10,644 [INFO] sagedral_ml.features.extractor: Flow timed out (64.0s) and queued: ('168.141.208.135', '192.168.20.50', 13967, 1755, 6) (pkts=1)
-2026-11-28 20:04:10,644 [INFO] sagedral_ml.features.extractor: Flow timed out (64.0s) and queued: ('27.100.41.108', '192.168.20.50', 42547, 1900, 6) (pkts=1)
-2026-11-28 20:04:10,645 [INFO] sagedral_ml.features.extractor: Flow timed out (64.0s) and queued: ('215.179.33.119', '192.168.20.50', 4099, 2000, 6) (pkts=1)
-2026-11-28 20:04:10,645 [INFO] sagedral_ml.features.extractor: Flow timed out (64.0s) and queued: ('214.223.64.180', '192.168.20.50', 37025, 2001, 6) (pkts=1)
-2026-11-28 20:04:10,645 [INFO] sagedral_ml.features.extractor: Flow timed out (64.0s) and queued: ('90.245.107.32', '192.168.20.50', 18858, 2049, 6) (pkts=1)
-2026-11-28 20:04:10,645 [INFO] sagedral_ml.features.extractor: Flow timed out (63.9s) and queued: ('8.191.15.179', '192.168.20.50', 52384, 2121, 6) (pkts=1)
-2026-11-28 20:04:10,645 [INFO] sagedral_ml.features.extractor: Flow timed out (63.9s) and queued: ('206.190.146.75', '192.168.20.50', 50356, 2717, 6) (pkts=1)
-2026-11-28 20:04:10,645 [INFO] sagedral_ml.features.extractor: Flow timed out (63.9s) and queued: ('218.124.135.51', '192.168.20.50', 48996, 3000, 6) (pkts=1)
-2026-11-28 20:04:10,645 [INFO] sagedral_ml.features.extractor: Flow timed out (63.9s) and queued: ('56.186.10.163', '192.168.20.50', 56126, 3128, 6) (pkts=1)
-2026-11-28 20:04:10,645 [INFO] sagedral_ml.features.extractor: Flow timed out (63.8s) and queued: ('101.102.10.14', '192.168.20.50', 27522, 3306, 6) (pkts=1)
-2026-11-28 20:04:10,645 [INFO] sagedral_ml.features.extractor: Flow timed out (63.8s) and queued: ('46.234.114.163', '192.168.20.50', 2364, 3389, 6) (pkts=1)
-2026-11-28 20:04:10,645 [INFO] sagedral_ml.features.extractor: Flow timed out (63.8s) and queued: ('45.217.7.142', '192.168.20.50', 46111, 3986, 6) (pkts=1)
-2026-11-28 20:04:10,646 [INFO] sagedral_ml.features.extractor: Flow timed out (63.8s) and queued: ('179.28.45.45', '192.168.20.50', 33024, 4899, 6) (pkts=1)
-2026-11-28 20:04:10,646 [INFO] sagedral_ml.features.extractor: Flow timed out (63.7s) and queued: ('79.90.40.218', '192.168.20.50', 28947, 5000, 6) (pkts=1)
-2026-11-28 20:04:10,646 [INFO] sagedral_ml.features.extractor: Flow timed out (63.7s) and queued: ('101.97.129.240', '192.168.20.50', 44510, 5009, 6) (pkts=1)
-2026-11-28 20:04:10,646 [INFO] sagedral_ml.features.extractor: Flow timed out (63.7s) and queued: ('34.114.236.106', '192.168.20.50', 48758, 5051, 6) (pkts=1)
-2026-11-28 20:04:10,646 [INFO] sagedral_ml.features.extractor: Flow timed out (63.7s) and queued: ('119.208.245.238', '192.168.20.50', 12076, 5060, 6) (pkts=1)
-2026-11-28 20:04:10,646 [INFO] sagedral_ml.features.extractor: Flow timed out (63.7s) and queued: ('41.163.56.38', '192.168.20.50', 51388, 5101, 6) (pkts=1)
-2026-11-28 20:04:10,646 [INFO] sagedral_ml.features.extractor: Flow timed out (63.6s) and queued: ('16.199.237.117', '192.168.20.50', 44311, 5190, 6) (pkts=1)
-2026-11-28 20:04:10,646 [INFO] sagedral_ml.features.extractor: Flow timed out (63.6s) and queued: ('11.231.34.188', '192.168.20.50', 17714, 5357, 6) (pkts=1)
-2026-11-28 20:04:10,646 [INFO] sagedral_ml.features.extractor: Flow timed out (63.6s) and queued: ('198.106.12.110', '192.168.20.50', 31467, 5432, 6) (pkts=1)
-2026-11-28 20:04:10,647 [INFO] sagedral_ml.features.extractor: Flow timed out (63.6s) and queued: ('221.161.199.244', '192.168.20.50', 42185, 5631, 6) (pkts=1)
-2026-11-28 20:04:10,647 [INFO] sagedral_ml.features.extractor: Flow timed out (63.5s) and queued: ('187.208.44.250', '192.168.20.50', 54664, 5666, 6) (pkts=1)
-2026-11-28 20:04:10,647 [INFO] sagedral_ml.features.extractor: Flow timed out (63.5s) and queued: ('67.14.148.58', '192.168.20.50', 11337, 5800, 6) (pkts=1)
-2026-11-28 20:04:10,647 [INFO] sagedral_ml.features.extractor: Flow timed out (63.5s) and queued: ('204.173.98.22', '192.168.20.50', 11965, 5900, 6) (pkts=1)
-2026-11-28 20:04:10,647 [INFO] sagedral_ml.features.extractor: Flow timed out (63.5s) and queued: ('42.94.37.164', '192.168.20.50', 26362, 6000, 6) (pkts=1)
-2026-11-28 20:04:10,647 [INFO] sagedral_ml.features.extractor: Flow timed out (63.5s) and queued: ('18.7.9.2', '192.168.20.50', 20751, 6001, 6) (pkts=1)
-2026-11-28 20:04:10,647 [INFO] sagedral_ml.features.extractor: Flow timed out (63.4s) and queued: ('183.63.168.235', '192.168.20.50', 37048, 6646, 6) (pkts=1)
-2026-11-28 20:04:10,647 [INFO] sagedral_ml.features.extractor: Flow timed out (63.4s) and queued: ('41.105.192.165', '192.168.20.50', 12460, 7070, 6) (pkts=1)
-2026-11-28 20:04:10,647 [INFO] sagedral_ml.features.extractor: Flow timed out (60.3s) and queued: ('3.181.42.5', '192.168.20.50', 57695, 8000, 6) (pkts=3)
-2026-11-28 20:04:10,647 [INFO] sagedral_ml.features.extractor: Flow timed out (63.4s) and queued: ('218.33.33.149', '192.168.20.50', 50777, 8008, 6) (pkts=1)
-2026-11-28 20:04:10,648 [INFO] sagedral_ml.features.extractor: Flow timed out (63.3s) and queued: ('156.254.229.210', '192.168.20.50', 63924, 8009, 6) (pkts=1)
-2026-11-28 20:04:10,648 [INFO] sagedral_ml.features.extractor: Flow timed out (63.3s) and queued: ('178.61.38.159', '192.168.20.50', 36987, 8080, 6) (pkts=1)
-2026-11-28 20:04:10,648 [INFO] sagedral_ml.features.extractor: Flow timed out (63.3s) and queued: ('30.122.7.240', '192.168.20.50', 56746, 8081, 6) (pkts=1)
-2026-11-28 20:04:10,648 [INFO] sagedral_ml.features.extractor: Flow timed out (63.3s) and queued: ('62.196.4.57', '192.168.20.50', 60074, 8443, 6) (pkts=1)
-2026-11-28 20:04:10,648 [INFO] sagedral_ml.features.extractor: Flow timed out (63.2s) and queued: ('146.163.35.191', '192.168.20.50', 26682, 8888, 6) (pkts=1)
-2026-11-28 20:04:10,648 [INFO] sagedral_ml.features.extractor: Flow timed out (63.2s) and queued: ('8.218.108.145', '192.168.20.50', 43209, 9100, 6) (pkts=1)
-2026-11-28 20:04:10,648 [INFO] sagedral_ml.features.extractor: Flow timed out (63.2s) and queued: ('157.103.221.71', '192.168.20.50', 31294, 9999, 6) (pkts=1)
-2026-11-28 20:04:10,648 [INFO] sagedral_ml.features.extractor: Flow timed out (63.2s) and queued: ('9.228.62.10', '192.168.20.50', 9875, 10000, 6) (pkts=1)
-2026-11-28 20:04:10,648 [INFO] sagedral_ml.features.extractor: Flow timed out (63.2s) and queued: ('32.50.201.235', '192.168.20.50', 11575, 32768, 6) (pkts=1)
-2026-11-28 20:04:10,648 [INFO] sagedral_ml.features.extractor: Flow timed out (63.1s) and queued: ('38.153.201.190', '192.168.20.50', 9897, 49152, 6) (pkts=1)
-2026-11-28 20:04:10,649 [INFO] sagedral_ml.features.extractor: Flow timed out (63.1s) and queued: ('100.71.175.236', '192.168.20.50', 7363, 49153, 6) (pkts=1)
-2026-11-28 20:04:10,649 [INFO] sagedral_ml.features.extractor: Flow timed out (63.1s) and queued: ('38.4.108.211', '192.168.20.50', 17050, 49154, 6) (pkts=1)
-2026-11-28 20:04:10,649 [INFO] sagedral_ml.features.extractor: Flow timed out (63.1s) and queued: ('79.110.229.221', '192.168.20.50', 33332, 49155, 6) (pkts=1)
-2026-11-28 20:04:10,649 [INFO] sagedral_ml.features.extractor: Flow timed out (63.0s) and queued: ('156.122.42.2', '192.168.20.50', 42021, 49156, 6) (pkts=1)
-2026-11-28 20:04:10,649 [INFO] sagedral_ml.features.extractor: Flow timed out (63.0s) and queued: ('131.222.63.61', '192.168.20.50', 51332, 49157, 6) (pkts=1)
 
 
 ==============================================================================
 ## 9. NOISE (flow non-lab per port tujuan, top 15)
 ==============================================================================
-       73 53/udp
-        5 0/icmp
-        1 8000/tcp
+       67 53/udp
+        2 0/icmp
 
 
 ==============================================================================
@@ -276,27 +160,27 @@ Lab SIAP untuk testing.
 
 --- service
 NRestarts=0
-ExecMainStartTimestamp=Sat 2026-11-28 20:05:29 +09
-MemoryCurrent=220000256
-CPUUsageNSec=3520591000
+ExecMainStartTimestamp=Sat 2026-11-28 20:10:44 +09
+MemoryCurrent=219557888
+CPUUsageNSec=4428116000
 ActiveState=active
 SubState=running
 
 --- iptables FORWARD / SAGEDRAL-LAB counters
 Chain FORWARD (policy DROP 0 packets, 0 bytes)
 num   pkts bytes target     prot opt in     out     source               destination         
-1     533K  278M SAGEDRAL-LAB  0    --  *      *       0.0.0.0/0            0.0.0.0/0           
-2    13756 3663K DOCKER-USER  0    --  *      *       0.0.0.0/0            0.0.0.0/0           
-3    13756 3663K DOCKER-FORWARD  0    --  *      *       0.0.0.0/0            0.0.0.0/0           
+1     546K  291M SAGEDRAL-LAB  0    --  *      *       0.0.0.0/0            0.0.0.0/0           
+2    13878 3670K DOCKER-USER  0    --  *      *       0.0.0.0/0            0.0.0.0/0           
+3    13878 3670K DOCKER-FORWARD  0    --  *      *       0.0.0.0/0            0.0.0.0/0           
 4     4822 1219K ACCEPT     0    --  enxc817f57cadc8 enp1s0  0.0.0.0/0            0.0.0.0/0           
 5     5067 2213K ACCEPT     0    --  enp1s0 enxc817f57cadc8  0.0.0.0/0            0.0.0.0/0            state RELATED,ESTABLISHED
 Chain SAGEDRAL-LAB (1 references)
  pkts bytes target     prot opt in     out     source               destination         
- 5989 1925K ACCEPT     0    --  *      *       0.0.0.0/0            0.0.0.0/0            ctstate RELATED,ESTABLISHED
-  467 31215 ACCEPT     0    --  enxc817f57cadc8 enp1s0  0.0.0.0/0            0.0.0.0/0           
-  127  5388 ACCEPT     0    --  enxc817f57cadc8 wlp2s0  0.0.0.0/0            0.0.0.0/0           
+19369   15M ACCEPT     0    --  *      *       0.0.0.0/0            0.0.0.0/0            ctstate RELATED,ESTABLISHED
+  549 36579 ACCEPT     0    --  enxc817f57cadc8 enp1s0  0.0.0.0/0            0.0.0.0/0           
+  227  9388 ACCEPT     0    --  enxc817f57cadc8 wlp2s0  0.0.0.0/0            0.0.0.0/0           
     0     0 ACCEPT     0    --  wlp2s0 enxc817f57cadc8  0.0.0.0/0            0.0.0.0/0           
-  372  164K ACCEPT     0    --  wlp2s0 enp1s0  0.0.0.0/0            0.0.0.0/0           
+  429  193K ACCEPT     0    --  wlp2s0 enp1s0  0.0.0.0/0            0.0.0.0/0           
 
 --- nft counters (drop)
 	chain input {
@@ -315,219 +199,109 @@ Chain SAGEDRAL-LAB (1 references)
 
 --- victim AP
 Station 10:68:38:3f:bb:f5 (on wlp2s0)
-	rx bytes:	762727
-	tx bytes:	1349837
-	signal:  	-30 [-49, -30] dBm
-	last ack signal:-29 dBm
+	rx bytes:	1364289
+	tx bytes:	14380188
+	signal:  	-31 [-47, -31] dBm
+	last ack signal:-30 dBm
 	avg ack signal:	-29 dBm
-	connected time:	2702 seconds
+	connected time:	3112 seconds
 
 
 ==============================================================================
 ## 11. LOG MENTAH TERAKHIR (400 baris)
 ==============================================================================
-2026-11-28 20:00:15,780 [INFO] sagedral_ml.features.extractor: Flow timed out (63.3s) and queued: ('10.10.10.1', '10.10.10.2', 0, 0, 1) (pkts=4)
-2026-11-28 20:00:41,362 [INFO] sagedral_ml.features.extractor: Flow timed out (63.8s) and queued: ('10.10.10.2', '8.8.8.8', 57986, 53, 17) (pkts=2)
-2026-11-28 20:00:41,362 [INFO] sagedral_ml.features.extractor: Flow timed out (62.7s) and queued: ('10.10.10.2', '8.8.8.8', 63897, 53, 17) (pkts=2)
-2026-11-28 20:00:41,363 [INFO] sagedral_ml.features.extractor: Flow timed out (62.6s) and queued: ('10.10.10.2', '1.1.1.1', 63897, 53, 17) (pkts=2)
-2026-11-28 20:00:46,438 [INFO] sagedral_ml.features.extractor: Flow timed out (63.4s) and queued: ('10.10.10.2', '8.8.8.8', 49628, 53, 17) (pkts=2)
-2026-11-28 20:00:51,517 [INFO] sagedral_ml.features.extractor: Flow timed out (64.9s) and queued: ('10.10.10.2', '8.8.8.8', 57078, 53, 17) (pkts=2)
-2026-11-28 20:00:51,518 [INFO] sagedral_ml.features.extractor: Flow timed out (62.7s) and queued: ('10.10.10.2', '8.8.8.8', 56397, 53, 17) (pkts=2)
-2026-11-28 20:00:51,518 [INFO] sagedral_ml.features.extractor: Flow timed out (62.7s) and queued: ('10.10.10.2', '8.8.8.8', 59591, 53, 17) (pkts=2)
-2026-11-28 20:00:51,518 [INFO] sagedral_ml.features.extractor: Flow timed out (60.2s) and queued: ('10.10.10.2', '8.8.8.8', 64124, 53, 17) (pkts=2)
-2026-11-28 20:01:01,660 [INFO] sagedral_ml.features.extractor: Flow timed out (61.5s) and queued: ('10.10.10.2', '8.8.8.8', 61699, 53, 17) (pkts=2)
-2026-11-28 20:01:06,669 [INFO] sagedral_ml.features.extractor: Flow timed out (63.9s) and queued: ('10.10.10.2', '1.1.1.1', 0, 0, 1) (pkts=3)
-2026-11-28 20:01:06,669 [INFO] sagedral_ml.features.extractor: Flow timed out (64.1s) and queued: ('10.10.10.2', '8.8.8.8', 58493, 53, 17) (pkts=2)
-2026-11-28 20:01:06,669 [INFO] sagedral_ml.features.extractor: Flow timed out (63.9s) and queued: ('10.10.10.2', '8.8.8.8', 50463, 53, 17) (pkts=2)
-2026-11-28 20:01:06,669 [INFO] sagedral_ml.features.extractor: Flow timed out (63.9s) and queued: ('10.10.10.2', '1.1.1.1', 50463, 53, 17) (pkts=2)
-2026-11-28 20:01:06,669 [INFO] sagedral_ml.features.extractor: Flow timed out (62.8s) and queued: ('10.10.10.2', '8.8.8.8', 57442, 53, 17) (pkts=2)
-2026-11-28 20:01:06,670 [INFO] sagedral_ml.features.extractor: Flow timed out (61.7s) and queued: ('10.10.10.2', '8.8.8.8', 56180, 53, 17) (pkts=2)
-2026-11-28 20:01:06,875 [WARNING] sagedral_ml.ips.response: IP 10.10.10.2 is whitelisted! Block action aborted.
-2026-11-28 20:01:11,811 [INFO] sagedral_ml.features.extractor: Flow timed out (63.2s) and queued: ('10.10.10.2', '8.8.8.8', 55205, 53, 17) (pkts=2)
-2026-11-28 20:01:47,614 [INFO] sagedral_ml.features.extractor: Flow timed out (61.0s) and queued: ('10.10.10.2', '8.8.8.8', 58236, 53, 17) (pkts=2)
-2026-11-28 20:01:47,614 [INFO] sagedral_ml.features.extractor: Flow timed out (60.5s) and queued: ('10.10.10.2', '8.8.8.8', 62749, 53, 17) (pkts=2)
-2026-11-28 20:01:52,781 [INFO] sagedral_ml.features.extractor: Flow timed out (64.9s) and queued: ('10.10.10.2', '8.8.8.8', 54391, 53, 17) (pkts=2)
-2026-11-28 20:01:52,781 [INFO] sagedral_ml.features.extractor: Flow timed out (64.5s) and queued: ('10.10.10.2', '8.8.8.8', 56188, 53, 17) (pkts=2)
-2026-11-28 20:01:52,782 [INFO] sagedral_ml.features.extractor: Flow timed out (60.2s) and queued: ('10.10.10.2', '8.8.8.8', 58961, 53, 17) (pkts=2)
-2026-11-28 20:01:57,855 [INFO] sagedral_ml.features.extractor: Flow timed out (60.6s) and queued: ('10.10.10.2', '8.8.8.8', 0, 0, 1) (pkts=11)
-2026-11-28 20:01:57,855 [INFO] sagedral_ml.features.extractor: Flow timed out (64.3s) and queued: ('10.10.10.2', '8.8.8.8', 60642, 53, 17) (pkts=2)
-2026-11-28 20:01:57,855 [INFO] sagedral_ml.features.extractor: Flow timed out (60.6s) and queued: ('10.10.10.2', '8.8.8.8', 52426, 53, 17) (pkts=2)
-2026-11-28 20:02:03,046 [INFO] sagedral_ml.features.extractor: Flow timed out (60.4s) and queued: ('10.10.10.2', '8.8.8.8', 49659, 53, 17) (pkts=2)
-2026-11-28 20:02:08,179 [INFO] sagedral_ml.features.extractor: Flow timed out (62.6s) and queued: ('10.10.10.2', '8.8.8.8', 59441, 53, 17) (pkts=2)
-2026-11-28 20:02:08,180 [INFO] sagedral_ml.features.extractor: Flow timed out (62.3s) and queued: ('10.10.10.2', '8.8.8.8', 64387, 53, 17) (pkts=2)
-2026-11-28 20:02:49,026 [INFO] sagedral_ml.features.extractor: Flow timed out (62.8s) and queued: ('10.10.10.2', '8.8.8.8', 58438, 53, 17) (pkts=2)
-2026-11-28 20:02:49,027 [INFO] sagedral_ml.features.extractor: Flow timed out (62.4s) and queued: ('10.10.10.2', '8.8.8.8', 60810, 53, 17) (pkts=2)
-2026-11-28 20:02:49,028 [INFO] sagedral_ml.features.extractor: Flow timed out (61.8s) and queued: ('10.10.10.2', '8.8.8.8', 60678, 53, 17) (pkts=2)
-2026-11-28 20:02:49,028 [INFO] sagedral_ml.features.extractor: Flow timed out (61.0s) and queued: ('10.10.10.2', '8.8.8.8', 58712, 53, 17) (pkts=2)
-2026-11-28 20:02:49,028 [INFO] sagedral_ml.features.extractor: Flow timed out (61.0s) and queued: ('10.10.10.2', '1.1.1.1', 58712, 53, 17) (pkts=2)
-2026-11-28 20:02:54,203 [INFO] sagedral_ml.features.extractor: Flow timed out (61.3s) and queued: ('10.10.10.2', '8.8.8.8', 57188, 53, 17) (pkts=2)
-2026-11-28 20:02:54,203 [INFO] sagedral_ml.features.extractor: Flow timed out (61.2s) and queued: ('10.10.10.2', '1.1.1.1', 57188, 53, 17) (pkts=2)
-2026-11-28 20:02:59,357 [INFO] sagedral_ml.features.extractor: Flow timed out (64.3s) and queued: ('10.10.10.2', '8.8.8.8', 62686, 53, 17) (pkts=2)
-2026-11-28 20:03:04,469 [INFO] sagedral_ml.features.extractor: Flow timed out (64.3s) and queued: ('10.10.10.2', '8.8.8.8', 65429, 53, 17) (pkts=2)
-2026-11-28 20:03:04,469 [INFO] sagedral_ml.features.extractor: Flow timed out (61.7s) and queued: ('10.10.10.2', '8.8.8.8', 58987, 53, 17) (pkts=2)
-2026-11-28 20:03:04,470 [INFO] sagedral_ml.features.extractor: Flow timed out (61.6s) and queued: ('10.10.10.2', '1.1.1.1', 58987, 53, 17) (pkts=2)
-2026-11-28 20:03:04,470 [INFO] sagedral_ml.features.extractor: Flow timed out (60.7s) and queued: ('10.10.10.2', '8.8.8.8', 59982, 53, 17) (pkts=2)
-2026-11-28 20:03:09,575 [INFO] sagedral_ml.features.extractor: Flow timed out (62.2s) and queued: ('10.10.10.2', '8.8.8.8', 54329, 53, 17) (pkts=2)
-2026-11-28 20:03:09,576 [INFO] sagedral_ml.features.extractor: Flow timed out (62.2s) and queued: ('10.10.10.2', '1.1.1.1', 54329, 53, 17) (pkts=2)
-2026-11-28 20:03:29,878 [INFO] sagedral_ml.features.extractor: Flow timed out (61.6s) and queued: ('10.10.10.2', '8.8.8.8', 56328, 53, 17) (pkts=2)
-2026-11-28 20:03:29,879 [INFO] sagedral_ml.features.extractor: Flow timed out (61.5s) and queued: ('10.10.10.2', '1.1.1.1', 56328, 53, 17) (pkts=2)
-2026-11-28 20:03:34,909 [INFO] sagedral_ml.features.extractor: Flow timed out (62.4s) and queued: ('10.10.10.2', '8.8.8.8', 58130, 53, 17) (pkts=2)
-2026-11-28 20:03:40,100 [INFO] sagedral_ml.features.extractor: Flow timed out (64.2s) and queued: ('10.10.10.2', '8.8.8.8', 55059, 53, 17) (pkts=2)
-2026-11-28 20:03:40,100 [INFO] sagedral_ml.features.extractor: Flow timed out (64.1s) and queued: ('10.10.10.2', '1.1.1.1', 55059, 53, 17) (pkts=2)
-2026-11-28 20:03:44,898 [INFO] sagedral_ml.api.websocket: WebSocket client connected. Total active connections: 1
-2026-11-28 20:03:45,221 [INFO] sagedral_ml.features.extractor: Flow timed out (63.3s) and queued: ('10.10.10.2', '8.8.8.8', 0, 0, 1) (pkts=2)
-2026-11-28 20:03:45,221 [INFO] sagedral_ml.features.extractor: Flow timed out (63.3s) and queued: ('10.10.10.2', '8.8.8.8', 51995, 53, 17) (pkts=2)
-2026-11-28 20:03:50,315 [INFO] sagedral_ml.features.extractor: Flow timed out (63.7s) and queued: ('10.10.10.2', '8.8.8.8', 55637, 53, 17) (pkts=2)
-2026-11-28 20:04:00,454 [INFO] sagedral_ml.features.extractor: Flow timed out (63.3s) and queued: ('10.10.10.2', '8.8.8.8', 50248, 53, 17) (pkts=2)
-2026-11-28 20:04:00,454 [INFO] sagedral_ml.features.extractor: Flow timed out (63.2s) and queued: ('10.10.10.2', '1.1.1.1', 50248, 53, 17) (pkts=2)
-2026-11-28 20:04:05,510 [INFO] sagedral_ml.features.extractor: Flow timed out (64.4s) and queued: ('10.10.10.2', '8.8.8.8', 57749, 53, 17) (pkts=2)
-2026-11-28 20:04:05,510 [INFO] sagedral_ml.features.extractor: Flow timed out (64.4s) and queued: ('10.10.10.2', '1.1.1.1', 57749, 53, 17) (pkts=2)
-2026-11-28 20:04:05,510 [INFO] sagedral_ml.features.extractor: Flow timed out (63.7s) and queued: ('10.10.10.2', '8.8.8.8', 54927, 53, 17) (pkts=2)
-2026-11-28 20:04:05,510 [INFO] sagedral_ml.features.extractor: Flow timed out (63.2s) and queued: ('10.10.10.2', '8.8.8.8', 63415, 53, 17) (pkts=2)
-2026-11-28 20:04:05,510 [INFO] sagedral_ml.features.extractor: Flow timed out (62.7s) and queued: ('10.10.10.2', '8.8.8.8', 60460, 53, 17) (pkts=2)
-2026-11-28 20:04:05,511 [INFO] sagedral_ml.features.extractor: Flow timed out (62.2s) and queued: ('10.10.10.2', '8.8.8.8', 54959, 53, 17) (pkts=2)
-2026-11-28 20:04:05,511 [INFO] sagedral_ml.features.extractor: Flow timed out (60.2s) and queued: ('175.95.112.250', '192.168.20.50', 11526, 7, 6) (pkts=1)
-2026-11-28 20:04:05,511 [INFO] sagedral_ml.features.extractor: Flow timed out (60.2s) and queued: ('147.251.138.219', '192.168.20.50', 46107, 9, 6) (pkts=1)
-2026-11-28 20:04:05,511 [INFO] sagedral_ml.features.extractor: Flow timed out (60.2s) and queued: ('210.70.90.192', '192.168.20.50', 47303, 13, 6) (pkts=1)
-2026-11-28 20:04:05,511 [INFO] sagedral_ml.features.extractor: Flow timed out (60.2s) and queued: ('103.220.196.74', '192.168.20.50', 36376, 21, 6) (pkts=1)
-2026-11-28 20:04:05,511 [INFO] sagedral_ml.features.extractor: Flow timed out (60.1s) and queued: ('109.23.18.104', '192.168.20.50', 64620, 22, 6) (pkts=1)
-2026-11-28 20:04:05,511 [INFO] sagedral_ml.features.extractor: Flow timed out (60.1s) and queued: ('153.137.145.169', '192.168.20.50', 9414, 23, 6) (pkts=1)
-2026-11-28 20:04:05,512 [INFO] sagedral_ml.features.extractor: Flow timed out (60.1s) and queued: ('32.88.83.217', '192.168.20.50', 19450, 25, 6) (pkts=1)
-2026-11-28 20:04:05,512 [INFO] sagedral_ml.features.extractor: Flow timed out (60.1s) and queued: ('194.254.52.69', '192.168.20.50', 30607, 26, 6) (pkts=1)
-2026-11-28 20:04:05,512 [INFO] sagedral_ml.features.extractor: Flow timed out (60.1s) and queued: ('115.243.168.192', '192.168.20.50', 48056, 37, 6) (pkts=1)
-2026-11-28 20:04:05,512 [INFO] sagedral_ml.features.extractor: Flow timed out (60.0s) and queued: ('62.197.165.32', '192.168.20.50', 20938, 53, 6) (pkts=1)
-2026-11-28 20:04:05,512 [INFO] sagedral_ml.features.extractor: Flow timed out (60.0s) and queued: ('5.249.211.128', '192.168.20.50', 55778, 79, 6) (pkts=1)
-2026-11-28 20:04:10,638 [INFO] sagedral_ml.features.extractor: Flow timed out (65.1s) and queued: ('133.240.191.128', '192.168.20.50', 37843, 80, 6) (pkts=1)
-2026-11-28 20:04:10,638 [INFO] sagedral_ml.features.extractor: Flow timed out (65.1s) and queued: ('94.33.30.160', '192.168.20.50', 14784, 81, 6) (pkts=1)
-2026-11-28 20:04:10,639 [INFO] sagedral_ml.features.extractor: Flow timed out (65.1s) and queued: ('32.237.210.96', '192.168.20.50', 7568, 88, 6) (pkts=1)
-2026-11-28 20:04:10,639 [INFO] sagedral_ml.features.extractor: Flow timed out (65.0s) and queued: ('84.0.192.63', '192.168.20.50', 34580, 106, 6) (pkts=1)
-2026-11-28 20:04:10,639 [INFO] sagedral_ml.features.extractor: Flow timed out (65.0s) and queued: ('31.45.174.92', '192.168.20.50', 27475, 110, 6) (pkts=1)
-2026-11-28 20:04:10,639 [INFO] sagedral_ml.features.extractor: Flow timed out (65.0s) and queued: ('30.1.205.129', '192.168.20.50', 17533, 111, 6) (pkts=1)
-2026-11-28 20:04:10,639 [INFO] sagedral_ml.features.extractor: Flow timed out (65.0s) and queued: ('117.170.42.20', '192.168.20.50', 31823, 113, 6) (pkts=1)
-2026-11-28 20:04:10,639 [INFO] sagedral_ml.features.extractor: Flow timed out (65.0s) and queued: ('41.17.87.143', '192.168.20.50', 13420, 119, 6) (pkts=1)
-2026-11-28 20:04:10,639 [INFO] sagedral_ml.features.extractor: Flow timed out (64.9s) and queued: ('155.218.237.166', '192.168.20.50', 41489, 135, 6) (pkts=1)
-2026-11-28 20:04:10,640 [INFO] sagedral_ml.features.extractor: Flow timed out (64.8s) and queued: ('189.243.226.69', '192.168.20.50', 10405, 139, 6) (pkts=1)
-2026-11-28 20:04:10,640 [INFO] sagedral_ml.features.extractor: Flow timed out (64.8s) and queued: ('130.245.63.245', '192.168.20.50', 14013, 143, 6) (pkts=1)
-2026-11-28 20:04:10,640 [INFO] sagedral_ml.features.extractor: Flow timed out (64.8s) and queued: ('186.112.33.38', '192.168.20.50', 6124, 144, 6) (pkts=1)
-2026-11-28 20:04:10,640 [INFO] sagedral_ml.features.extractor: Flow timed out (64.8s) and queued: ('118.6.0.173', '192.168.20.50', 42828, 179, 6) (pkts=1)
-2026-11-28 20:04:10,640 [INFO] sagedral_ml.features.extractor: Flow timed out (64.7s) and queued: ('191.235.74.230', '192.168.20.50', 19562, 199, 6) (pkts=1)
-2026-11-28 20:04:10,640 [INFO] sagedral_ml.features.extractor: Flow timed out (64.7s) and queued: ('168.179.90.145', '192.168.20.50', 43809, 389, 6) (pkts=1)
-2026-11-28 20:04:10,641 [INFO] sagedral_ml.features.extractor: Flow timed out (64.7s) and queued: ('115.20.160.73', '192.168.20.50', 61094, 427, 6) (pkts=1)
-2026-11-28 20:04:10,641 [INFO] sagedral_ml.features.extractor: Flow timed out (64.7s) and queued: ('106.20.75.238', '192.168.20.50', 63547, 443, 6) (pkts=1)
-2026-11-28 20:04:10,641 [INFO] sagedral_ml.features.extractor: Flow timed out (64.7s) and queued: ('212.243.53.183', '192.168.20.50', 41296, 444, 6) (pkts=1)
-2026-11-28 20:04:10,641 [INFO] sagedral_ml.features.extractor: Flow timed out (64.6s) and queued: ('212.59.100.245', '192.168.20.50', 57978, 445, 6) (pkts=1)
-2026-11-28 20:04:10,641 [INFO] sagedral_ml.features.extractor: Flow timed out (64.6s) and queued: ('223.30.55.104', '192.168.20.50', 36278, 465, 6) (pkts=1)
-2026-11-28 20:04:10,641 [INFO] sagedral_ml.features.extractor: Flow timed out (64.6s) and queued: ('154.126.117.6', '192.168.20.50', 23412, 513, 6) (pkts=1)
-2026-11-28 20:04:10,641 [INFO] sagedral_ml.features.extractor: Flow timed out (64.6s) and queued: ('222.105.156.8', '192.168.20.50', 20348, 514, 6) (pkts=1)
-2026-11-28 20:04:10,642 [INFO] sagedral_ml.features.extractor: Flow timed out (64.5s) and queued: ('93.167.242.17', '192.168.20.50', 51069, 515, 6) (pkts=1)
-2026-11-28 20:04:10,642 [INFO] sagedral_ml.features.extractor: Flow timed out (64.5s) and queued: ('71.123.216.89', '192.168.20.50', 16589, 543, 6) (pkts=1)
-2026-11-28 20:04:10,642 [INFO] sagedral_ml.features.extractor: Flow timed out (64.5s) and queued: ('89.108.2.213', '192.168.20.50', 62851, 544, 6) (pkts=1)
-2026-11-28 20:04:10,642 [INFO] sagedral_ml.features.extractor: Flow timed out (64.5s) and queued: ('31.107.149.75', '192.168.20.50', 12182, 548, 6) (pkts=1)
-2026-11-28 20:04:10,642 [INFO] sagedral_ml.features.extractor: Flow timed out (64.4s) and queued: ('6.253.157.175', '192.168.20.50', 2903, 554, 6) (pkts=1)
-2026-11-28 20:04:10,642 [INFO] sagedral_ml.features.extractor: Flow timed out (64.4s) and queued: ('187.130.197.38', '192.168.20.50', 47333, 587, 6) (pkts=1)
-2026-11-28 20:04:10,642 [INFO] sagedral_ml.features.extractor: Flow timed out (64.4s) and queued: ('110.180.236.36', '192.168.20.50', 56889, 631, 6) (pkts=1)
-2026-11-28 20:04:10,642 [INFO] sagedral_ml.features.extractor: Flow timed out (64.4s) and queued: ('43.60.77.239', '192.168.20.50', 14640, 646, 6) (pkts=1)
-2026-11-28 20:04:10,643 [INFO] sagedral_ml.features.extractor: Flow timed out (64.4s) and queued: ('53.60.137.13', '192.168.20.50', 1542, 873, 6) (pkts=1)
-2026-11-28 20:04:10,643 [INFO] sagedral_ml.features.extractor: Flow timed out (64.3s) and queued: ('130.176.201.84', '192.168.20.50', 59330, 990, 6) (pkts=1)
-2026-11-28 20:04:10,643 [INFO] sagedral_ml.features.extractor: Flow timed out (64.3s) and queued: ('145.125.23.210', '192.168.20.50', 22631, 993, 6) (pkts=1)
-2026-11-28 20:04:10,643 [INFO] sagedral_ml.features.extractor: Flow timed out (64.3s) and queued: ('146.169.152.230', '192.168.20.50', 58534, 995, 6) (pkts=1)
-2026-11-28 20:04:10,643 [INFO] sagedral_ml.features.extractor: Flow timed out (64.3s) and queued: ('33.237.170.137', '192.168.20.50', 11432, 1025, 6) (pkts=1)
-2026-11-28 20:04:10,643 [INFO] sagedral_ml.features.extractor: Flow timed out (64.2s) and queued: ('189.157.38.158', '192.168.20.50', 47796, 1026, 6) (pkts=1)
-2026-11-28 20:04:10,643 [INFO] sagedral_ml.features.extractor: Flow timed out (64.2s) and queued: ('197.246.25.65', '192.168.20.50', 6145, 1027, 6) (pkts=1)
-2026-11-28 20:04:10,643 [INFO] sagedral_ml.features.extractor: Flow timed out (64.2s) and queued: ('193.9.125.191', '192.168.20.50', 43607, 1028, 6) (pkts=1)
-2026-11-28 20:04:10,644 [INFO] sagedral_ml.features.extractor: Flow timed out (64.2s) and queued: ('218.93.3.228', '192.168.20.50', 58436, 1029, 6) (pkts=1)
-2026-11-28 20:04:10,644 [INFO] sagedral_ml.features.extractor: Flow timed out (64.2s) and queued: ('103.73.219.178', '192.168.20.50', 6709, 1110, 6) (pkts=1)
-2026-11-28 20:04:10,644 [INFO] sagedral_ml.features.extractor: Flow timed out (64.1s) and queued: ('124.134.252.156', '192.168.20.50', 2429, 1433, 6) (pkts=1)
-2026-11-28 20:04:10,644 [INFO] sagedral_ml.features.extractor: Flow timed out (64.1s) and queued: ('19.211.219.230', '192.168.20.50', 31291, 1434, 6) (pkts=1)
-2026-11-28 20:04:10,644 [INFO] sagedral_ml.features.extractor: Flow timed out (64.1s) and queued: ('203.246.38.215', '192.168.20.50', 18004, 1720, 6) (pkts=1)
-2026-11-28 20:04:10,644 [INFO] sagedral_ml.features.extractor: Flow timed out (64.1s) and queued: ('135.31.121.34', '192.168.20.50', 49671, 1723, 6) (pkts=1)
-2026-11-28 20:04:10,644 [INFO] sagedral_ml.features.extractor: Flow timed out (64.0s) and queued: ('168.141.208.135', '192.168.20.50', 13967, 1755, 6) (pkts=1)
-2026-11-28 20:04:10,644 [INFO] sagedral_ml.features.extractor: Flow timed out (64.0s) and queued: ('27.100.41.108', '192.168.20.50', 42547, 1900, 6) (pkts=1)
-2026-11-28 20:04:10,645 [INFO] sagedral_ml.features.extractor: Flow timed out (64.0s) and queued: ('215.179.33.119', '192.168.20.50', 4099, 2000, 6) (pkts=1)
-2026-11-28 20:04:10,645 [INFO] sagedral_ml.features.extractor: Flow timed out (64.0s) and queued: ('214.223.64.180', '192.168.20.50', 37025, 2001, 6) (pkts=1)
-2026-11-28 20:04:10,645 [INFO] sagedral_ml.features.extractor: Flow timed out (64.0s) and queued: ('90.245.107.32', '192.168.20.50', 18858, 2049, 6) (pkts=1)
-2026-11-28 20:04:10,645 [INFO] sagedral_ml.features.extractor: Flow timed out (63.9s) and queued: ('8.191.15.179', '192.168.20.50', 52384, 2121, 6) (pkts=1)
-2026-11-28 20:04:10,645 [INFO] sagedral_ml.features.extractor: Flow timed out (63.9s) and queued: ('206.190.146.75', '192.168.20.50', 50356, 2717, 6) (pkts=1)
-2026-11-28 20:04:10,645 [INFO] sagedral_ml.features.extractor: Flow timed out (63.9s) and queued: ('218.124.135.51', '192.168.20.50', 48996, 3000, 6) (pkts=1)
-2026-11-28 20:04:10,645 [INFO] sagedral_ml.features.extractor: Flow timed out (63.9s) and queued: ('56.186.10.163', '192.168.20.50', 56126, 3128, 6) (pkts=1)
-2026-11-28 20:04:10,645 [INFO] sagedral_ml.features.extractor: Flow timed out (63.8s) and queued: ('101.102.10.14', '192.168.20.50', 27522, 3306, 6) (pkts=1)
-2026-11-28 20:04:10,645 [INFO] sagedral_ml.features.extractor: Flow timed out (63.8s) and queued: ('46.234.114.163', '192.168.20.50', 2364, 3389, 6) (pkts=1)
-2026-11-28 20:04:10,645 [INFO] sagedral_ml.features.extractor: Flow timed out (63.8s) and queued: ('45.217.7.142', '192.168.20.50', 46111, 3986, 6) (pkts=1)
-2026-11-28 20:04:10,646 [INFO] sagedral_ml.features.extractor: Flow timed out (63.8s) and queued: ('179.28.45.45', '192.168.20.50', 33024, 4899, 6) (pkts=1)
-2026-11-28 20:04:10,646 [INFO] sagedral_ml.features.extractor: Flow timed out (63.7s) and queued: ('79.90.40.218', '192.168.20.50', 28947, 5000, 6) (pkts=1)
-2026-11-28 20:04:10,646 [INFO] sagedral_ml.features.extractor: Flow timed out (63.7s) and queued: ('101.97.129.240', '192.168.20.50', 44510, 5009, 6) (pkts=1)
-2026-11-28 20:04:10,646 [INFO] sagedral_ml.features.extractor: Flow timed out (63.7s) and queued: ('34.114.236.106', '192.168.20.50', 48758, 5051, 6) (pkts=1)
-2026-11-28 20:04:10,646 [INFO] sagedral_ml.features.extractor: Flow timed out (63.7s) and queued: ('119.208.245.238', '192.168.20.50', 12076, 5060, 6) (pkts=1)
-2026-11-28 20:04:10,646 [INFO] sagedral_ml.features.extractor: Flow timed out (63.7s) and queued: ('41.163.56.38', '192.168.20.50', 51388, 5101, 6) (pkts=1)
-2026-11-28 20:04:10,646 [INFO] sagedral_ml.features.extractor: Flow timed out (63.6s) and queued: ('16.199.237.117', '192.168.20.50', 44311, 5190, 6) (pkts=1)
-2026-11-28 20:04:10,646 [INFO] sagedral_ml.features.extractor: Flow timed out (63.6s) and queued: ('11.231.34.188', '192.168.20.50', 17714, 5357, 6) (pkts=1)
-2026-11-28 20:04:10,646 [INFO] sagedral_ml.features.extractor: Flow timed out (63.6s) and queued: ('198.106.12.110', '192.168.20.50', 31467, 5432, 6) (pkts=1)
-2026-11-28 20:04:10,647 [INFO] sagedral_ml.features.extractor: Flow timed out (63.6s) and queued: ('221.161.199.244', '192.168.20.50', 42185, 5631, 6) (pkts=1)
-2026-11-28 20:04:10,647 [INFO] sagedral_ml.features.extractor: Flow timed out (63.5s) and queued: ('187.208.44.250', '192.168.20.50', 54664, 5666, 6) (pkts=1)
-2026-11-28 20:04:10,647 [INFO] sagedral_ml.features.extractor: Flow timed out (63.5s) and queued: ('67.14.148.58', '192.168.20.50', 11337, 5800, 6) (pkts=1)
-2026-11-28 20:04:10,647 [INFO] sagedral_ml.features.extractor: Flow timed out (63.5s) and queued: ('204.173.98.22', '192.168.20.50', 11965, 5900, 6) (pkts=1)
-2026-11-28 20:04:10,647 [INFO] sagedral_ml.features.extractor: Flow timed out (63.5s) and queued: ('42.94.37.164', '192.168.20.50', 26362, 6000, 6) (pkts=1)
-2026-11-28 20:04:10,647 [INFO] sagedral_ml.features.extractor: Flow timed out (63.5s) and queued: ('18.7.9.2', '192.168.20.50', 20751, 6001, 6) (pkts=1)
-2026-11-28 20:04:10,647 [INFO] sagedral_ml.features.extractor: Flow timed out (63.4s) and queued: ('183.63.168.235', '192.168.20.50', 37048, 6646, 6) (pkts=1)
-2026-11-28 20:04:10,647 [INFO] sagedral_ml.features.extractor: Flow timed out (63.4s) and queued: ('41.105.192.165', '192.168.20.50', 12460, 7070, 6) (pkts=1)
-2026-11-28 20:04:10,647 [INFO] sagedral_ml.features.extractor: Flow timed out (60.3s) and queued: ('3.181.42.5', '192.168.20.50', 57695, 8000, 6) (pkts=3)
-2026-11-28 20:04:10,647 [INFO] sagedral_ml.features.extractor: Flow timed out (63.4s) and queued: ('218.33.33.149', '192.168.20.50', 50777, 8008, 6) (pkts=1)
-2026-11-28 20:04:10,648 [INFO] sagedral_ml.features.extractor: Flow timed out (63.3s) and queued: ('156.254.229.210', '192.168.20.50', 63924, 8009, 6) (pkts=1)
-2026-11-28 20:04:10,648 [INFO] sagedral_ml.features.extractor: Flow timed out (63.3s) and queued: ('178.61.38.159', '192.168.20.50', 36987, 8080, 6) (pkts=1)
-2026-11-28 20:04:10,648 [INFO] sagedral_ml.features.extractor: Flow timed out (63.3s) and queued: ('30.122.7.240', '192.168.20.50', 56746, 8081, 6) (pkts=1)
-2026-11-28 20:04:10,648 [INFO] sagedral_ml.features.extractor: Flow timed out (63.3s) and queued: ('62.196.4.57', '192.168.20.50', 60074, 8443, 6) (pkts=1)
-2026-11-28 20:04:10,648 [INFO] sagedral_ml.features.extractor: Flow timed out (63.2s) and queued: ('146.163.35.191', '192.168.20.50', 26682, 8888, 6) (pkts=1)
-2026-11-28 20:04:10,648 [INFO] sagedral_ml.features.extractor: Flow timed out (63.2s) and queued: ('8.218.108.145', '192.168.20.50', 43209, 9100, 6) (pkts=1)
-2026-11-28 20:04:10,648 [INFO] sagedral_ml.features.extractor: Flow timed out (63.2s) and queued: ('157.103.221.71', '192.168.20.50', 31294, 9999, 6) (pkts=1)
-2026-11-28 20:04:10,648 [INFO] sagedral_ml.features.extractor: Flow timed out (63.2s) and queued: ('9.228.62.10', '192.168.20.50', 9875, 10000, 6) (pkts=1)
-2026-11-28 20:04:10,648 [INFO] sagedral_ml.features.extractor: Flow timed out (63.2s) and queued: ('32.50.201.235', '192.168.20.50', 11575, 32768, 6) (pkts=1)
-2026-11-28 20:04:10,648 [INFO] sagedral_ml.features.extractor: Flow timed out (63.1s) and queued: ('38.153.201.190', '192.168.20.50', 9897, 49152, 6) (pkts=1)
-2026-11-28 20:04:10,649 [INFO] sagedral_ml.features.extractor: Flow timed out (63.1s) and queued: ('100.71.175.236', '192.168.20.50', 7363, 49153, 6) (pkts=1)
-2026-11-28 20:04:10,649 [INFO] sagedral_ml.features.extractor: Flow timed out (63.1s) and queued: ('38.4.108.211', '192.168.20.50', 17050, 49154, 6) (pkts=1)
-2026-11-28 20:04:10,649 [INFO] sagedral_ml.features.extractor: Flow timed out (63.1s) and queued: ('79.110.229.221', '192.168.20.50', 33332, 49155, 6) (pkts=1)
-2026-11-28 20:04:10,649 [INFO] sagedral_ml.features.extractor: Flow timed out (63.0s) and queued: ('156.122.42.2', '192.168.20.50', 42021, 49156, 6) (pkts=1)
-2026-11-28 20:04:10,649 [INFO] sagedral_ml.features.extractor: Flow timed out (63.0s) and queued: ('131.222.63.61', '192.168.20.50', 51332, 49157, 6) (pkts=1)
-2026-11-28 20:04:10,649 [INFO] sagedral_ml.features.extractor: Flow timed out (61.5s) and queued: ('10.10.10.2', '8.8.8.8', 60318, 53, 17) (pkts=2)
-2026-11-28 20:04:10,649 [INFO] sagedral_ml.features.extractor: Flow timed out (61.5s) and queued: ('10.10.10.2', '8.8.8.8', 60516, 53, 17) (pkts=2)
-2026-11-28 20:04:15,651 [INFO] sagedral_ml.features.extractor: Flow timed out (64.8s) and queued: ('10.10.10.2', '8.8.8.8', 57933, 53, 17) (pkts=2)
-2026-11-28 20:04:20,666 [INFO] sagedral_ml.features.extractor: Flow timed out (61.2s) and queued: ('10.10.10.2', '8.8.8.8', 62865, 53, 17) (pkts=2)
-2026-11-28 20:04:40,894 [INFO] sagedral_ml.features.extractor: Flow timed out (62.0s) and queued: ('10.10.10.2', '10.10.10.1', 57695, 8000, 6) (pkts=7)
-2026-11-28 20:04:51,105 [INFO] sagedral_ml.features.extractor: Flow timed out (64.5s) and queued: ('10.10.10.2', '8.8.8.8', 51841, 53, 17) (pkts=2)
-2026-11-28 20:04:51,106 [INFO] sagedral_ml.features.extractor: Flow timed out (64.0s) and queued: ('10.10.10.2', '8.8.8.8', 54730, 53, 17) (pkts=2)
-2026-11-28 20:04:51,106 [INFO] sagedral_ml.features.extractor: Flow timed out (63.4s) and queued: ('10.10.10.2', '8.8.8.8', 62871, 53, 17) (pkts=2)
-2026-11-28 20:04:51,106 [INFO] sagedral_ml.features.extractor: Flow timed out (63.2s) and queued: ('10.10.10.2', '8.8.8.8', 56552, 53, 17) (pkts=2)
-2026-11-28 20:04:51,106 [INFO] sagedral_ml.features.extractor: Flow timed out (62.8s) and queued: ('10.10.10.2', '8.8.8.8', 60657, 53, 17) (pkts=2)
-2026-11-28 20:04:51,107 [INFO] sagedral_ml.features.extractor: Flow timed out (62.7s) and queued: ('10.10.10.2', '1.1.1.1', 60657, 53, 17) (pkts=2)
-2026-11-28 20:04:51,107 [INFO] sagedral_ml.features.extractor: Flow timed out (62.2s) and queued: ('10.10.10.2', '8.8.8.8', 63131, 53, 17) (pkts=2)
-2026-11-28 20:04:51,107 [INFO] sagedral_ml.features.extractor: Flow timed out (62.1s) and queued: ('10.10.10.2', '1.1.1.1', 63131, 53, 17) (pkts=2)
-2026-11-28 20:04:56,152 [INFO] sagedral_ml.features.extractor: Flow timed out (63.5s) and queued: ('10.10.10.2', '8.8.8.8', 50575, 53, 17) (pkts=2)
-2026-11-28 20:04:56,152 [INFO] sagedral_ml.features.extractor: Flow timed out (62.5s) and queued: ('10.10.10.2', '8.8.8.8', 53927, 53, 17) (pkts=2)
-2026-11-28 20:04:56,153 [INFO] sagedral_ml.features.extractor: Flow timed out (62.5s) and queued: ('10.10.10.2', '8.8.8.8', 54973, 53, 17) (pkts=2)
-2026-11-28 20:04:56,153 [INFO] sagedral_ml.features.extractor: Flow timed out (62.3s) and queued: ('10.10.10.2', '8.8.8.8', 65092, 53, 17) (pkts=2)
-2026-11-28 20:05:01,338 [INFO] sagedral_ml.features.extractor: Flow timed out (63.6s) and queued: ('10.10.10.2', '8.8.8.8', 0, 0, 1) (pkts=4)
-2026-11-28 20:05:01,338 [INFO] sagedral_ml.features.extractor: Flow timed out (63.6s) and queued: ('10.10.10.2', '8.8.8.8', 65159, 53, 17) (pkts=2)
-2026-11-28 20:05:01,542 [WARNING] sagedral_ml.ips.response: IP 10.10.10.2 is whitelisted! Block action aborted.
-2026-11-28 20:05:11,578 [INFO] sagedral_ml.features.extractor: Flow timed out (64.4s) and queued: ('10.10.10.2', '8.8.8.8', 54442, 53, 17) (pkts=2)
-2026-11-28 20:05:11,579 [INFO] sagedral_ml.features.extractor: Flow timed out (60.7s) and queued: ('10.10.10.2', '8.8.8.8', 55590, 53, 17) (pkts=2)
-2026-11-28 20:05:26,936 [INFO] sagedral_ml.api: SAGEDRAL-ML API server shutdown.
-2026-11-28 20:05:26,937 [INFO] sagedral_ml.main: Signal received: shutting down SAGEDRAL-ML...
-2026-11-28 20:05:27,113 [INFO] sagedral_ml.core.pipeline: Processing worker thread exiting.
-2026-11-28 20:05:27,913 [INFO] sagedral_ml.main: Capture thread exiting.
-2026-11-28 20:05:32,554 [INFO] sagedral_ml.main: === Starting SAGEDRAL-ML NIDPS System ===
-2026-11-28 20:05:32,554 [INFO] sagedral_ml.main: Logging initialized: Level=INFO | File=/var/log/sagedral-ml.log
-2026-11-28 20:05:32,567 [INFO] sagedral_ml.detection.ml: Successfully loaded ML detection models.
-2026-11-28 20:05:32,670 [INFO] sagedral_ml.ips.response: nftables table 'inet sagedral' initialized.
-2026-11-28 20:05:32,691 [INFO] sagedral_ml.detection.signature: Loaded 0 custom signature rules from database.
-2026-11-28 20:05:32,691 [INFO] sagedral_ml.main: Loaded 0 custom signature rule(s) from database.
-2026-11-28 20:05:32,704 [INFO] sagedral_ml.ips.response: Reconciling 0 active blocked IPs from database...
-2026-11-28 20:05:32,704 [INFO] sagedral_ml.ips.response: IPS reconcile complete: success=0, skipped_whitelisted=0, failed=0
-2026-11-28 20:05:32,705 [INFO] sagedral_ml.core.pipeline: Processing worker thread started.
-2026-11-28 20:05:32,706 [INFO] sagedral_ml.main: Starting packet capture on interface 'enxc817f57cadc8' (explicit='enxc817f57cadc8')
-2026-11-28 20:05:32,706 [INFO] sagedral_ml.main: Starting FastAPI Web Server & Dashboard at http://0.0.0.0:8000
-2026-11-28 20:05:32,721 [INFO] sagedral_ml.capture.sniffer: AF_PACKET PACKET_RX_RING started on enxc817f57cadc8 (4096 frames).
-2026-11-28 20:05:32,721 [INFO] sagedral_ml.main: Capture thread active on 'enxc817f57cadc8' (restart #0)
-2026-11-28 20:05:32,743 [INFO] sagedral_ml.api: Initializing SAGEDRAL-ML API server...
-2026-11-28 20:05:32,795 [INFO] alembic.runtime.migration: Context impl SQLiteImpl.
-2026-11-28 20:05:32,795 [INFO] alembic.runtime.migration: Will assume non-transactional DDL.
-2026-11-28 20:05:32,803 [INFO] sagedral_ml.auth.security: Admin user 'admin' sudah ada. Skip seeding.
-2026-11-28 20:05:33,854 [INFO] sagedral_ml.api.websocket: WebSocket client connected. Total active connections: 1
+2026-11-28 20:07:03,905 [INFO] sagedral_ml.features.extractor: Flow timed out (61.2s) and queued: ('10.10.10.2', '8.8.8.8', 54090, 53, 17) (pkts=2)
+2026-11-28 20:07:19,314 [INFO] sagedral_ml.features.extractor: Flow timed out (65.0s) and queued: ('10.10.10.2', '8.8.8.8', 57164, 53, 17) (pkts=2)
+2026-11-28 20:07:24,391 [INFO] sagedral_ml.features.extractor: Flow timed out (63.2s) and queued: ('10.10.10.2', '1.1.1.1', 0, 0, 1) (pkts=2)
+2026-11-28 20:07:24,391 [INFO] sagedral_ml.features.extractor: Flow timed out (63.3s) and queued: ('10.10.10.2', '8.8.8.8', 59972, 53, 17) (pkts=2)
+2026-11-28 20:07:24,391 [INFO] sagedral_ml.features.extractor: Flow timed out (63.2s) and queued: ('10.10.10.2', '1.1.1.1', 59972, 53, 17) (pkts=2)
+2026-11-28 20:07:34,617 [INFO] sagedral_ml.features.extractor: Flow timed out (63.6s) and queued: ('10.10.10.2', '8.8.8.8', 63089, 53, 17) (pkts=2)
+2026-11-28 20:07:34,618 [INFO] sagedral_ml.features.extractor: Flow timed out (61.0s) and queued: ('10.10.10.2', '8.8.8.8', 64667, 53, 17) (pkts=2)
+2026-11-28 20:07:49,945 [INFO] sagedral_ml.features.extractor: Flow timed out (63.0s) and queued: ('10.10.10.2', '8.8.8.8', 56797, 53, 17) (pkts=2)
+2026-11-28 20:07:49,945 [INFO] sagedral_ml.features.extractor: Flow timed out (63.3s) and queued: ('10.10.10.2', '8.8.8.8', 49239, 53, 17) (pkts=2)
+2026-11-28 20:07:49,945 [INFO] sagedral_ml.features.extractor: Flow timed out (63.2s) and queued: ('10.10.10.2', '8.8.8.8', 58830, 53, 17) (pkts=2)
+2026-11-28 20:07:49,945 [INFO] sagedral_ml.features.extractor: Flow timed out (63.2s) and queued: ('10.10.10.2', '8.8.8.8', 49685, 53, 17) (pkts=2)
+2026-11-28 20:07:49,945 [INFO] sagedral_ml.features.extractor: Flow timed out (63.0s) and queued: ('10.10.10.2', '8.8.8.8', 54036, 53, 17) (pkts=2)
+2026-11-28 20:07:49,946 [INFO] sagedral_ml.features.extractor: Flow timed out (63.0s) and queued: ('10.10.10.2', '8.8.8.8', 55571, 53, 17) (pkts=2)
+2026-11-28 20:07:49,946 [INFO] sagedral_ml.features.extractor: Flow timed out (62.9s) and queued: ('10.10.10.2', '8.8.8.8', 64499, 53, 17) (pkts=2)
+2026-11-28 20:07:49,946 [INFO] sagedral_ml.features.extractor: Flow timed out (62.9s) and queued: ('10.10.10.2', '8.8.8.8', 60804, 53, 17) (pkts=2)
+2026-11-28 20:07:49,946 [INFO] sagedral_ml.features.extractor: Flow timed out (62.7s) and queued: ('10.10.10.2', '8.8.8.8', 51077, 53, 17) (pkts=2)
+2026-11-28 20:07:49,946 [INFO] sagedral_ml.features.extractor: Flow timed out (62.6s) and queued: ('10.10.10.2', '8.8.8.8', 52712, 53, 17) (pkts=2)
+2026-11-28 20:07:49,946 [INFO] sagedral_ml.features.extractor: Flow timed out (62.6s) and queued: ('10.10.10.2', '8.8.8.8', 62869, 53, 17) (pkts=2)
+2026-11-28 20:07:49,946 [INFO] sagedral_ml.features.extractor: Flow timed out (62.2s) and queued: ('10.10.10.2', '8.8.8.8', 64310, 53, 17) (pkts=2)
+2026-11-28 20:07:49,947 [INFO] sagedral_ml.features.extractor: Flow timed out (61.3s) and queued: ('10.10.10.2', '8.8.8.8', 62739, 53, 17) (pkts=2)
+2026-11-28 20:07:49,947 [INFO] sagedral_ml.features.extractor: Flow timed out (61.2s) and queued: ('10.10.10.2', '8.8.8.8', 54062, 53, 17) (pkts=2)
+2026-11-28 20:07:49,947 [INFO] sagedral_ml.features.extractor: Flow timed out (61.1s) and queued: ('10.10.10.2', '8.8.8.8', 53408, 53, 17) (pkts=2)
+2026-11-28 20:07:55,087 [INFO] sagedral_ml.features.extractor: Flow timed out (64.9s) and queued: ('10.10.10.2', '8.8.8.8', 59042, 53, 17) (pkts=2)
+2026-11-28 20:07:55,087 [INFO] sagedral_ml.features.extractor: Flow timed out (62.5s) and queued: ('10.10.10.2', '8.8.8.8', 57484, 53, 17) (pkts=2)
+2026-11-28 20:08:05,357 [INFO] sagedral_ml.features.extractor: Flow timed out (61.5s) and queued: ('10.10.10.2', '8.8.8.8', 64751, 53, 17) (pkts=2)
+2026-11-28 20:08:15,440 [INFO] sagedral_ml.features.extractor: Flow timed out (60.8s) and queued: ('10.10.10.2', '8.8.8.8', 62704, 53, 17) (pkts=2)
+2026-11-28 20:08:20,515 [INFO] sagedral_ml.features.extractor: Flow timed out (64.4s) and queued: ('10.10.10.2', '8.8.8.8', 60354, 53, 17) (pkts=2)
+2026-11-28 20:08:25,708 [INFO] sagedral_ml.features.extractor: Flow timed out (62.9s) and queued: ('10.10.10.2', '8.8.8.8', 52391, 53, 17) (pkts=2)
+2026-11-28 20:08:40,873 [INFO] sagedral_ml.features.extractor: Flow timed out (62.7s) and queued: ('10.10.10.2', '8.8.8.8', 53271, 53, 17) (pkts=2)
+2026-11-28 20:08:40,873 [INFO] sagedral_ml.features.extractor: Flow timed out (62.6s) and queued: ('10.10.10.2', '1.1.1.1', 53271, 53, 17) (pkts=2)
+2026-11-28 20:08:51,074 [INFO] sagedral_ml.features.extractor: Flow timed out (64.4s) and queued: ('10.10.10.2', '8.8.8.8', 0, 0, 1) (pkts=5)
+2026-11-28 20:08:51,075 [INFO] sagedral_ml.features.extractor: Flow timed out (64.4s) and queued: ('10.10.10.2', '8.8.8.8', 57412, 53, 17) (pkts=2)
+2026-11-28 20:08:51,075 [INFO] sagedral_ml.features.extractor: Flow timed out (63.6s) and queued: ('10.10.10.2', '8.8.8.8', 59829, 53, 17) (pkts=2)
+2026-11-28 20:08:51,075 [INFO] sagedral_ml.features.extractor: Flow timed out (63.0s) and queued: ('10.10.10.2', '8.8.8.8', 54759, 53, 17) (pkts=2)
+2026-11-28 20:08:56,136 [INFO] sagedral_ml.features.extractor: Flow timed out (65.0s) and queued: ('10.10.10.2', '8.8.8.8', 59547, 53, 17) (pkts=2)
+2026-11-28 20:08:56,136 [INFO] sagedral_ml.features.extractor: Flow timed out (60.1s) and queued: ('10.10.10.2', '8.8.8.8', 63095, 53, 17) (pkts=2)
+2026-11-28 20:09:01,260 [INFO] sagedral_ml.features.extractor: Flow timed out (61.5s) and queued: ('10.10.10.2', '8.8.8.8', 49696, 53, 17) (pkts=2)
+2026-11-28 20:09:11,387 [INFO] sagedral_ml.features.extractor: Flow timed out (61.6s) and queued: ('10.10.10.2', '8.8.8.8', 53249, 53, 17) (pkts=2)
+2026-11-28 20:09:16,575 [INFO] sagedral_ml.features.extractor: Flow timed out (61.8s) and queued: ('10.10.10.2', '8.8.8.8', 59795, 53, 17) (pkts=2)
+2026-11-28 20:09:21,771 [INFO] sagedral_ml.features.extractor: Flow timed out (64.0s) and queued: ('10.10.10.2', '8.8.8.8', 57852, 53, 17) (pkts=2)
+2026-11-28 20:09:21,771 [INFO] sagedral_ml.features.extractor: Flow timed out (63.9s) and queued: ('10.10.10.2', '1.1.1.1', 57852, 53, 17) (pkts=2)
+2026-11-28 20:09:47,177 [INFO] sagedral_ml.features.extractor: Flow timed out (62.6s) and queued: ('10.10.10.2', '8.8.8.8', 62260, 53, 17) (pkts=2)
+2026-11-28 20:09:47,177 [INFO] sagedral_ml.features.extractor: Flow timed out (60.5s) and queued: ('10.10.10.2', '8.8.8.8', 63978, 53, 17) (pkts=2)
+2026-11-28 20:09:47,177 [INFO] sagedral_ml.features.extractor: Flow timed out (60.5s) and queued: ('10.10.10.2', '8.8.8.8', 53551, 53, 17) (pkts=2)
+2026-11-28 20:09:52,302 [INFO] sagedral_ml.features.extractor: Flow timed out (64.0s) and queued: ('10.10.10.2', '8.8.8.8', 49235, 53, 17) (pkts=2)
+2026-11-28 20:09:52,302 [INFO] sagedral_ml.features.extractor: Flow timed out (63.5s) and queued: ('10.10.10.2', '8.8.8.8', 54740, 53, 17) (pkts=2)
+2026-11-28 20:09:52,302 [INFO] sagedral_ml.features.extractor: Flow timed out (62.6s) and queued: ('10.10.10.2', '8.8.8.8', 65397, 53, 17) (pkts=2)
+2026-11-28 20:09:52,302 [INFO] sagedral_ml.features.extractor: Flow timed out (62.3s) and queued: ('10.10.10.2', '8.8.8.8', 59965, 53, 17) (pkts=2)
+2026-11-28 20:09:52,302 [INFO] sagedral_ml.features.extractor: Flow timed out (62.2s) and queued: ('10.10.10.2', '1.1.1.1', 59965, 53, 17) (pkts=2)
+2026-11-28 20:09:52,302 [INFO] sagedral_ml.features.extractor: Flow timed out (60.9s) and queued: ('10.10.10.2', '8.8.8.8', 55094, 53, 17) (pkts=2)
+2026-11-28 20:09:57,377 [INFO] sagedral_ml.features.extractor: Flow timed out (62.7s) and queued: ('10.10.10.2', '8.8.8.8', 62469, 53, 17) (pkts=2)
+2026-11-28 20:09:57,377 [INFO] sagedral_ml.features.extractor: Flow timed out (62.7s) and queued: ('10.10.10.2', '1.1.1.1', 62469, 53, 17) (pkts=2)
+2026-11-28 20:10:07,484 [INFO] sagedral_ml.features.extractor: Flow timed out (61.4s) and queued: ('10.10.10.2', '8.8.8.8', 63712, 53, 17) (pkts=2)
+2026-11-28 20:10:12,494 [INFO] sagedral_ml.features.extractor: Flow timed out (64.9s) and queued: ('10.10.10.2', '8.8.8.8', 50870, 53, 17) (pkts=2)
+2026-11-28 20:10:22,667 [INFO] sagedral_ml.features.extractor: Flow timed out (63.1s) and queued: ('10.10.10.2', '8.8.8.8', 62901, 53, 17) (pkts=2)
+2026-11-28 20:10:27,763 [INFO] sagedral_ml.features.extractor: Flow timed out (63.2s) and queued: ('10.10.10.2', '8.8.8.8', 62893, 53, 17) (pkts=2)
+2026-11-28 20:10:27,764 [INFO] sagedral_ml.features.extractor: Flow timed out (62.1s) and queued: ('10.10.10.2', '8.8.8.8', 63701, 53, 17) (pkts=2)
+2026-11-28 20:10:27,764 [INFO] sagedral_ml.features.extractor: Flow timed out (62.0s) and queued: ('10.10.10.2', '1.1.1.1', 63701, 53, 17) (pkts=2)
+2026-11-28 20:10:38,004 [INFO] sagedral_ml.features.extractor: Flow timed out (62.7s) and queued: ('10.10.10.2', '8.8.8.8', 50537, 53, 17) (pkts=2)
+2026-11-28 20:10:38,004 [INFO] sagedral_ml.features.extractor: Flow timed out (62.3s) and queued: ('10.10.10.2', '8.8.8.8', 53803, 53, 17) (pkts=2)
+2026-11-28 20:10:42,556 [INFO] sagedral_ml.api: SAGEDRAL-ML API server shutdown.
+2026-11-28 20:10:42,556 [INFO] sagedral_ml.main: Signal received: shutting down SAGEDRAL-ML...
+2026-11-28 20:10:42,647 [INFO] sagedral_ml.core.pipeline: Processing worker thread exiting.
+2026-11-28 20:10:42,788 [INFO] sagedral_ml.main: Capture thread exiting.
+2026-11-28 20:10:46,826 [INFO] sagedral_ml.main: === Starting SAGEDRAL-ML NIDPS System ===
+2026-11-28 20:10:46,826 [INFO] sagedral_ml.main: Logging initialized: Level=INFO | File=/var/log/sagedral-ml.log
+2026-11-28 20:10:46,839 [INFO] sagedral_ml.detection.ml: Successfully loaded ML detection models.
+2026-11-28 20:10:46,958 [INFO] sagedral_ml.ips.response: nftables table 'inet sagedral' initialized.
+2026-11-28 20:10:46,980 [INFO] sagedral_ml.detection.signature: Loaded 0 custom signature rules from database.
+2026-11-28 20:10:46,980 [INFO] sagedral_ml.main: Loaded 0 custom signature rule(s) from database.
+2026-11-28 20:10:46,992 [INFO] sagedral_ml.ips.response: Reconciling 0 active blocked IPs from database...
+2026-11-28 20:10:46,993 [INFO] sagedral_ml.ips.response: IPS reconcile complete: success=0, skipped_whitelisted=0, failed=0
+2026-11-28 20:10:46,993 [INFO] sagedral_ml.core.pipeline: Processing worker thread started.
+2026-11-28 20:10:46,994 [INFO] sagedral_ml.main: Starting packet capture on interface 'enxc817f57cadc8' (explicit='enxc817f57cadc8')
+2026-11-28 20:10:46,994 [INFO] sagedral_ml.main: Starting FastAPI Web Server & Dashboard at http://0.0.0.0:8000
+2026-11-28 20:10:47,008 [INFO] sagedral_ml.capture.sniffer: AF_PACKET PACKET_RX_RING started on enxc817f57cadc8 (4096 frames).
+2026-11-28 20:10:47,008 [INFO] sagedral_ml.main: Capture thread active on 'enxc817f57cadc8' (restart #0)
+2026-11-28 20:10:47,023 [INFO] sagedral_ml.api: Initializing SAGEDRAL-ML API server...
+2026-11-28 20:10:47,073 [INFO] alembic.runtime.migration: Context impl SQLiteImpl.
+2026-11-28 20:10:47,073 [INFO] alembic.runtime.migration: Will assume non-transactional DDL.
+2026-11-28 20:10:47,083 [INFO] sagedral_ml.auth.security: Admin user 'admin' sudah ada. Skip seeding.
+2026-11-28 20:10:47,341 [INFO] sagedral_ml.api.websocket: WebSocket client connected. Total active connections: 1
+2026-11-28 20:10:50,316 [INFO] sagedral_ml.api.websocket: WebSocket client connected. Total active connections: 1
+2026-11-28 20:10:51,345 [INFO] sagedral_ml.api.websocket: WebSocket client connected. Total active connections: 1
+2026-11-28 20:11:40,082 [INFO] sagedral_ml.detection.ml: Successfully loaded ML detection models.
+2026-11-28 20:11:43,644 [INFO] sagedral_ml.api.websocket: WebSocket client connected. Total active connections: 1
+2026-11-28 20:11:48,153 [INFO] sagedral_ml.features.extractor: Flow timed out (60.5s) and queued: ('10.10.10.2', '8.8.8.8', 64267, 53, 17) (pkts=2)
+2026-11-28 20:11:58,465 [INFO] sagedral_ml.features.extractor: Flow timed out (60.7s) and queued: ('10.10.10.2', '8.8.8.8', 50268, 53, 17) (pkts=2)
+2026-11-28 20:12:03,626 [INFO] sagedral_ml.features.extractor: Flow timed out (61.6s) and queued: ('10.10.10.2', '8.8.8.8', 53372, 53, 17) (pkts=2)
+2026-11-28 20:12:08,749 [INFO] sagedral_ml.features.extractor: Flow timed out (60.6s) and queued: ('10.10.10.2', '8.8.8.8', 59064, 53, 17) (pkts=2)
+2026-11-28 20:12:13,876 [INFO] sagedral_ml.features.extractor: Flow timed out (63.2s) and queued: ('10.10.10.2', '8.8.8.8', 58669, 53, 17) (pkts=2)
+2026-11-28 20:12:13,877 [INFO] sagedral_ml.features.extractor: Flow timed out (63.1s) and queued: ('10.10.10.2', '1.1.1.1', 58669, 53, 17) (pkts=2)
+2026-11-28 20:12:19,039 [INFO] sagedral_ml.features.extractor: Flow timed out (60.4s) and queued: ('10.10.10.2', '8.8.8.8', 56044, 53, 17) (pkts=2)
+2026-11-28 20:12:19,039 [INFO] sagedral_ml.features.extractor: Flow timed out (60.3s) and queued: ('10.10.10.2', '1.1.1.1', 56044, 53, 17) (pkts=2)
+2026-11-28 20:12:24,075 [INFO] sagedral_ml.features.extractor: Flow timed out (60.0s) and queued: ('10.10.10.2', '8.8.8.8', 59933, 53, 17) (pkts=2)
