@@ -623,5 +623,77 @@ Setelah `ping 10.10.10.2` sukses, **update §12.5 lalu commit+push**.
 3. Instance lain: `git pull` sebelum mulai kerja dan sebelum menulis log, untuk menghindari konflik.
 4. Satu entri = satu langkah selesai / satu pertanyaan. Jangan hapus entri lama (append-only).
 
+### 12.6 Desain Deteksi NYATA (R2) — Victim di AP milik Linux
+
+> [!IMPORTANT]
+> **Keputusan pemilik (2026-11-28): pakai R2.** Victim konek ke **AP Wi-Fi milik laptop Linux SAGEDRAL-ML** (bukan SSID MikroTik). Tujuannya: attacker dan victim berada di **sisi berlawanan** dari sensor inline (`enxc8`), sehingga traffic attacker→victim **wajib melintasi sensor** dan benar-benar diinspeksi/diblok (bukan sekadar "tembus").
+
+**Alasan teknis:** apa pun yang di belakang MikroTik (ether2/ether3/Wi-Fi MikroTik) berada di **satu sisi** sensor → traffic antar-mereka di-switch lokal di MikroTik, tidak pernah naik ke `enxc8`, jadi IPS buta. Dengan victim di AP Linux, Linux yang me-*route* antar segmen → FORWARD → NFQUEUE → IPS melihat IP asli.
+
+**Topologi R2:**
+```
+Attacker 192.168.88.x ─(kabel ether2 MikroTik)─► MikroTik ─► ether1/enxc8 ─► [LINUX: route + IPS inline] ─► AP Wi-Fi Linux ─► Victim 192.168.20.x
+                                                                                   ▲ attacker→victim WAJIB lewat sini = terinspeksi
+```
+
+**Rencana IP final:**
+| Segmen | Subnet | Gateway | Perangkat |
+|---|---|---|---|
+| Attacker | `192.168.88.0/24` | `192.168.88.1` (MikroTik) | Laptop Windows (kabel `ether2`); chat tetap via Wi-Fi rumah |
+| **Victim (BARU, AP Linux)** | `192.168.20.0/24` | `192.168.20.1` (Linux) | Laptop victim via Wi-Fi ke SSID Linux |
+| Dashboard view | `192.168.88.0/24` | `192.168.88.1` | Laptop di `ether3` → `http://192.168.88.1:8000` |
+
+- **Target serangan = IP asli victim, mis. `192.168.20.50`** (bukan `.20`, bukan `10.10.10.1`).
+
+**Sudah dikerjakan instance WIN di MikroTik (via API):**
+- Tambah route `192.168.20.0/24 → 10.10.10.1` (active). *MikroTik tidak perlu perubahan lain.*
+
+**➡️ TUGAS instance LNX (Linux) untuk R2:**
+```bash
+# 0. Cek Wi-Fi internal dukung AP mode (cari '* AP' di output)
+iw list | grep -A10 "Supported interface modes"
+#    Jika built-in tidak bisa AP -> pakai USB Wi-Fi dongle yang support AP/hostapd.
+
+# 1. Interface AP (ganti wlanX sesuai nama interface Wi-Fi Linux)
+sudo ip addr flush dev wlanX
+sudo ip addr add 192.168.20.1/24 dev wlanX
+sudo ip link set wlanX up
+
+# 2. hostapd (SSID khusus victim, mis. SAGEDRAL-VICTIM)
+#    /etc/hostapd/hostapd.conf :
+#      interface=wlanX
+#      ssid=SAGEDRAL-VICTIM
+#      hw_mode=g
+#      channel=6
+#      wpa=2
+#      wpa_passphrase=<passlab>      # JANGAN commit password ke repo publik
+#      wpa_key_mgmt=WPA-PSK
+#      rsn_pairwise=CCMP
+sudo systemctl unmask hostapd; sudo systemctl enable --now hostapd
+
+# 3. DHCP untuk segmen victim (dnsmasq)
+#    /etc/dnsmasq.d/victim.conf :
+#      interface=wlanX
+#      dhcp-range=192.168.20.50,192.168.20.200,255.255.255.0,12h
+#      dhcp-option=3,192.168.20.1
+#      dhcp-option=6,8.8.8.8,1.1.1.1
+sudo systemctl restart dnsmasq
+
+# 4. Forwarding + route balik ke segmen attacker (lewat MikroTik)
+sudo sysctl -w net.ipv4.ip_forward=1
+sudo ip route replace 192.168.88.0/24 via 10.10.10.2 dev enxc8
+
+# 5. PENTING: JANGAN NAT traffic antar-LAN. MASQUERADE HANYA ke internet:
+sudo iptables -t nat -C POSTROUTING -o enp1s0 -j MASQUERADE 2>/dev/null || \
+  sudo iptables -t nat -A POSTROUTING -o enp1s0 -j MASQUERADE
+#    (kalau ada MASQUERADE umum tanpa -o enp1s0, HAPUS supaya IPS lihat IP asli)
+
+# 6. Verifikasi dari Linux:
+ping -c2 192.168.20.50      # ke victim (setelah victim konek)
+ping -c2 192.168.88.245     # ke attacker (lewat MikroTik)
+```
+Setelah victim dapat IP `192.168.20.x` dan Linux bisa ping keduanya, **lapor di §12.5** supaya WIN lanjut uji dari attacker: `ping 192.168.20.50` lalu jalankan skenario serangan dengan `--target 192.168.20.50`.
+
 ### 12.5 Log Koordinasi (append-only)
-- `[2026-11-28] [WIN]` Audit MikroTik selesai via API. Semua config inti sesuai doc. Perbaiki 2 DNS kosong (`/ip dns` + DHCP network → `8.8.8.8,1.1.1.1`). `ether1` link up, default route active. **Bloker:** MikroTik tak bisa ping `10.10.10.1` → menunggu LNX menghidupkan `enxc8 @ 10.10.10.1/24`. Target (`ether3`) belum dicolok. **@LNX: kerjakan §12.3, lalu lapor di sini.**
+- `[2026-11-28] [WIN]` Audit MikroTik selesai via API. Semua config inti sesuai doc. Perbaiki 2 DNS kosong (`/ip dns` + DHCP network → `8.8.8.8,1.1.1.1`). `ether1` link up, default route active. **Bloker:** MikroTik tak bisa ping `10.10.10.1` → menunggu LNX menghidupkan `enxc8 @ 10.10.10.1/24`.
+- `[2026-11-28] [WIN]` Desain deteksi dikunci ke **R2** (lihat §12.6): victim di **AP Wi-Fi Linux** `192.168.20.0/24`, attacker di `192.168.88.x` (kabel), target serangan = IP asli victim `192.168.20.50`. Route `192.168.20.0/24 → 10.10.10.1` sudah ditambah di MikroTik (active). **@LNX: (1) hidupkan `enxc8 @ 10.10.10.1` dulu (§12.3), (2) lalu kerjakan §12.6 (hostapd AP + dnsmasq + route balik + NAT hanya ke internet). Lapor di sini setelah victim dapat IP.**
