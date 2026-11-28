@@ -39,10 +39,10 @@ Dokumen ini adalah panduan teknis *end-to-end* untuk pengujian **SAGEDRAL-ML** d
 |---|---|---|---|
 | 1 | **Modem ISP** | Technicolor DJA0230 (LAN: `192.168.0.1/24`) | Sumber internet |
 | 2 | **Laptop Linux (SAGEDRAL-ML)** | • `enp1s0` → WAN ke Modem<br>• `enxc8` (USB dongle) → LAN ke MikroTik<br>• `wlan0` (Wi-Fi internal/USB) → **AP Victim** | Gateway Inline + IPS + **Access Point untuk Victim** |
-| 3 | **Router MikroTik** | `RB951Ui-2HnD`<br>• `ether1`: WAN ke `enxc8`<br>• `ether2`: Attacker<br>• `ether3`: **Dashboard View**<br>• `wlan1`: AP admin (opsional) | Router/switch segmen attacker & akses dashboard |
+| 3 | **Router MikroTik** | `RB951Ui-2HnD`<br>• `ether1`: WAN ke `enxc8`<br>• `ether2`: Attacker<br>• `ether3`: **Dashboard View**<br>• `wlan1`: **dinonaktifkan** (tidak dipakai) | Router/switch segmen attacker & akses dashboard |
 | 4 | **Laptop Attacker** (Windows) | Kabel → `ether2` MikroTik | Peluncur traffic uji & serangan |
 | 5 | **Laptop Victim** (Windows, **Wi-Fi only**) | Wi-Fi → **AP Linux `SAGEDRAL-VICTIM`** | Web Server korban (Port 80) |
-| 6 | **Perangkat Admin (Dashboard)** | Kabel ke `ether3` MikroTik, atau Wi-Fi `wlan1` | Monitoring Web Dashboard |
+| 6 | **Perangkat Admin (Dashboard)** | **Kabel → `ether3` MikroTik** (hanya kabel) | Monitoring Web Dashboard |
 
 **Koneksi fisik:**
 ```text
@@ -79,7 +79,6 @@ flowchart LR
         E1["ether1-gateway WAN<br/>10.10.10.2/24 | GW 10.10.10.1"]
         E2["ether2 → Attacker"]
         E3["ether3 → Dashboard View"]
-        WLAN1["wlan1 AP admin<br/>SAGEDRAL-MGMT-WIFI (opsional)"]
     end
 
     ATK["💻 Attacker (Windows)<br/>192.168.88.x (kabel)"]
@@ -90,7 +89,6 @@ flowchart LR
     LAN_NIC -->|kabel| E1
     E2 -->|kabel| ATK
     E3 -->|kabel| VIEW
-    WLAN1 -.->|Wi-Fi| VIEW
     VWIFI -.->|Wi-Fi SAGEDRAL-VICTIM| VICT
 
     ATK ==>|"serang 192.168.20.50"| E1
@@ -128,7 +126,7 @@ flowchart LR
     |   (GW 10.10.10.1, +route           |            | GW  : 192.168.20.1 (Linux) |
     |    192.168.20.0/24 -> 10.10.10.1)  |            | Web Server :80             |
     | bridge-local   : 192.168.88.1/24   |            +----------------------------+
-    | wlan1 AP (opsional, admin)         |
+    | wlan1          : DINONAKTIFKAN     |
     +---+----------------------+---------+
         | ether2               | ether3
         v                      v
@@ -152,7 +150,7 @@ flowchart LR
 | **MikroTik** | `ether1-gateway` | `10.10.10.0/24` | `10.10.10.2/24` | `10.10.10.1` | WAN ke Linux |
 | **MikroTik** | `bridge-local` | `192.168.88.0/24` | `192.168.88.1/24` | - | Segmen attacker + dashboard |
 | **Attacker** | Ethernet (`ether2`) | `192.168.88.0/24` | `192.168.88.x` (DHCP) | `192.168.88.1` | Peluncur serangan |
-| **Admin Dashboard** | Ethernet (`ether3`) / Wi-Fi `wlan1` | `192.168.88.0/24` | `192.168.88.x` (DHCP) | `192.168.88.1` | Buka dashboard |
+| **Admin Dashboard** | Ethernet (`ether3`) | `192.168.88.0/24` | `192.168.88.x` (DHCP) | `192.168.88.1` | Buka dashboard |
 | **Victim** | Wi-Fi (ke AP Linux) | `192.168.20.0/24` | `192.168.20.50` | `192.168.20.1` | Web Server korban (**target serangan**) |
 
 > **MikroTik route tambahan (sudah dipasang):** `192.168.20.0/24 → 10.10.10.1` agar segmen victim dikenal lewat Linux.
@@ -221,7 +219,7 @@ sudo ip route replace 192.168.88.0/24 via 10.10.10.2 dev enxc8
 # Route segmen VICTIM (lewat Linux) — WAJIB untuk R2
 /ip route add dst-address=192.168.20.0/24 gateway=10.10.10.1 comment="Victim subnet via SAGEDRAL-ML Linux AP"
 
-# Segmen attacker + dashboard (bridge-local: ether2, ether3, wlan1)
+# Segmen attacker + dashboard (bridge-local: ether2 + ether3 via switch-group; wlan1 TIDAK dipakai)
 /ip address add address=192.168.88.1/24 interface=bridge-local comment="LAN attacker/dashboard"
 /ip pool add name=default-dhcp ranges=192.168.88.10-192.168.88.254
 /ip dhcp-server add address-pool=default-dhcp interface=bridge-local name=default disabled=no
@@ -234,11 +232,12 @@ sudo ip route replace 192.168.88.0/24 via 10.10.10.2 dev enxc8
 /ip firewall nat add chain=dstnat protocol=tcp dst-port=8000 action=dst-nat to-addresses=10.10.10.1 to-ports=8000 comment="Forward Dashboard"
 /ip firewall nat add chain=srcnat src-address=192.168.88.0/24 dst-address=10.10.10.1 protocol=tcp dst-port=8000 action=masquerade comment="Hairpin Dashboard"
 
-# (opsional) AP admin
-/interface wireless set wlan1 ssid="SAGEDRAL-MGMT-WIFI" mode=ap-bridge band=2ghz-b/g/n disabled=no
+# Wi-Fi MikroTik TIDAK dipakai — dimatikan & dikeluarkan dari bridge
+/interface wireless set wlan1 disabled=yes
+/interface bridge port remove [find interface=wlan1]
 ```
 
-> **Peran port:** `ether2` = Attacker, `ether3` = **Dashboard View**, `wlan1` = akses admin opsional. **Victim TIDAK lagi di `ether3`** — victim ada di AP Linux.
+> **Peran port:** `ether2` = Attacker, `ether3` = **Dashboard View**. **`wlan1` dinonaktifkan** (management dipindah sepenuhnya ke kabel `ether3`). **Victim ada di AP Linux**, bukan di MikroTik.
 
 ---
 
@@ -453,9 +452,10 @@ python scripts\testing\spoofed_brute_force.py --target 192.168.20.50 --ports 80,
 
 ## 11. FASE 8: Monitoring Dashboard
 
-Akses dashboard dari perangkat admin:
-- **Kabel `ether3`** (`192.168.88.x`) → `http://192.168.88.1:8000` (hairpin) atau `http://10.10.10.1:8000`
-- **Wi-Fi `wlan1`** (opsional) → sama
+Akses dashboard dari perangkat admin **lewat kabel `ether3`** (`192.168.88.x`):
+- `http://192.168.88.1:8000` (hairpin) atau `http://10.10.10.1:8000`
+
+> Wi-Fi MikroTik (`wlan1`) sudah dinonaktifkan — management **hanya** via kabel `ether3`.
 
 Poin evaluasi:
 1. **Tab Alerts** — kolom `Action` (`ALERT` vs `BLOCK/DROP`).
@@ -480,7 +480,7 @@ Poin evaluasi:
 - `wlan0` punya `192.168.20.1/24` dan UP.
 
 ### 3. Serangan "tembus" tapi TIDAK terdeteksi
-- **Penyebab utama:** victim & attacker ternyata di segmen yang sama (victim salah konek ke Wi-Fi MikroTik/ether3, bukan AP Linux). Pastikan victim di `192.168.20.x`.
+- **Penyebab utama:** victim & attacker ternyata di segmen yang sama (victim salah colok ke `ether2`/`ether3` MikroTik, bukan konek ke AP Linux). Pastikan victim di `192.168.20.x`.
 - Pastikan **tidak ada NAT antar-LAN** (MASQUERADE hanya `-o enp1s0`). Kalau ada `MASQUERADE` umum, hapus.
 - Pastikan target serangan = `192.168.20.50` (bukan `192.168.88.x`).
 - `ip route` di Linux punya `192.168.88.0/24 via 10.10.10.2`.
@@ -519,7 +519,8 @@ Poin evaluasi:
 - IP `10.10.10.2/24` @ `ether1`, `192.168.88.1/24` @ `bridge-local`; default route active.
 - **Route `192.168.20.0/24 → 10.10.10.1` (R2) sudah ditambah & active.**
 - DHCP pool `88.10–254`; **DNS diperbaiki** → `/ip dns` & DHCP network = `8.8.8.8,1.1.1.1`.
-- NAT: masquerade WAN + dstnat `:8000` + hairpin. Wi-Fi `SAGEDRAL-MGMT-WIFI` aktif.
+- NAT: masquerade WAN + dstnat `:8000` + hairpin.
+- **Wi-Fi `wlan1` DINONAKTIFKAN** & dikeluarkan dari `bridge-local` (management pindah 100% ke kabel `ether3`).
 - `ether3` = dashboard view (slave switch-group `192.168.88.0/24`). **MikroTik tak perlu ubahan lain.**
 
 **Windows Attacker — SELESAI ✅ (oleh WIN):**
@@ -544,4 +545,5 @@ Poin evaluasi:
 ### 13.5 Log Koordinasi (append-only)
 - `[2026-11-28] [WIN]` Audit MikroTik selesai via API. Config inti sesuai. Perbaiki 2 DNS kosong → `8.8.8.8,1.1.1.1`. `ether1` link up, default route active. Bloker: MikroTik tak bisa ping `10.10.10.1` (menunggu LNX hidupkan `enxc8`).
 - `[2026-11-28] [WIN]` Desain dikunci **R2**: victim di **AP Wi-Fi Linux** `192.168.20.0/24`, attacker `192.168.88.x` (kabel), target serangan = IP asli victim `192.168.20.50`. Route `192.168.20.0/24 → 10.10.10.1` ditambah di MikroTik (active).
-- `[2026-11-28] [WIN]` **Dokumen di-refactor penuh ke desain R2** (diagram Mermaid/ASCII, semua tabel, FASE 1–8, skenario serangan → `192.168.20.50`, troubleshooting). Kredensial diganti placeholder. **@LNX: kerjakan §13.3 secara berurutan, lapor di sini setelah victim dapat IP.**
+- `[2026-11-28] [WIN]` **Dokumen di-refactor penuh ke desain R2** (diagram Mermaid/ASCII, semua tabel, FASE 1–8, skenario serangan → `192.168.20.50`, troubleshooting). Kredensial diganti placeholder.
+- `[2026-11-28] [WIN]` **Wi-Fi MikroTik dibuang total.** `wlan1` di-`disabled=yes` & dikeluarkan dari `bridge-local` via API (bridge-local kini hanya `ether2-master-local`). Management/dashboard **hanya via kabel `ether3`**. Dokumen disesuaikan (hardware table, diagram, IP table, FASE 2, FASE 8, §13). **@LNX: kerjakan §13.3 secara berurutan, lapor di sini setelah victim dapat IP.**
