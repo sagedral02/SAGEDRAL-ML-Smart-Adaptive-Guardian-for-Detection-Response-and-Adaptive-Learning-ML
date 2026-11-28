@@ -34,6 +34,7 @@ Dokumen ini adalah panduan teknis *end-to-end* untuk pengujian **SAGEDRAL-ML** d
 15. [Katalog Metode Serangan & Pemetaan Deteksi](#15-katalog-metode-serangan-skrip-scriptstesting--pemetaan-deteksi)
 16. [Ringkasan Hasil Pengujian S1–S5](#16-ringkasan-hasil-pengujian-s1s5-untuk-agent-pengembang)
 17. [Analisis Web UI / Dashboard & Roadmap](#17-analisis-web-ui--dashboard--roadmap-pengembangan-dari-pemilik-2026-11-28)
+18. [Kesiapan Produksi & Hand-off](#18-kesiapan-produksi--hand-off-ke-agent-pengembang-audit-lnx-2026-11-28)
     - [§13.4 Update sistem & pencatatan temuan](#134-protokol-komunikasi-antar-instance) · [§13.6 Temuan Testing](#136-temuan-testing)
 
 ---
@@ -802,6 +803,7 @@ bash scripts/testing/report_finding.sh --role LNX --scenario "SYN Flood" --statu
 - `[2026-11-28] [LNX]` **Analisis Web UI/Dashboard (permintaan pemilik) → §17 ditambah.** Jawaban ringkas: (A) popup ADA (toast new_alert di AppShell) tapi transient & butuh tab terbuka+login+WS → butuh pusat notifikasi persisten; (B) PSI 7.811 BENAR (model CICIDS vs jaringan lab, retrain gabungan); (C) blocked-IP kosong = auto-unblock 1 jam + jam loncat, DB&nft konsisten; (D) **grafik waktu berubah = AKAR jam sistem tidak stabil** (ntpsec men-step; fix: slew + grafik berbasis urutan/relative-time); (E) Postgres one-install = installer `--db postgres` + docker compose + migrate (docker-compose.yml sudah ada); (F) redesign SentinelOne butuh node (BELUM terpasang di LNX) → tugas dgn toolchain; (G) konsistensi: akar = jam+auto-unblock, DB tidak korup. Detail + tugas prioritas di §17.I. **Keputusan pemilik diperlukan:** urutan kerjakan (jam/realtime dulu disarankan), dan apakah pasang node utk redesign UI + Docker utk Postgres.
 - `[2026-11-28] [LNX]` **FIX realtime (pilihan pemilik #1).** Jam environment ini artefak sandbox: ntpsec sinkron (stratum 2-3, offset <1ms, 4 peer reach 377) TAPI wall-clock tetap loncat (22:05↔23:09↔22:11), `hwclock` tak ada → stabilisasi sistem tak cukup. **Diterapkan fix aplikasi:** `pipeline.py record_traffic` clamp timestamp traffic_stats non-decreasing (`_last_traffic_ts`) → grafik live tak mundur saat jam loncat. Service restart OK, healthz OK, tanpa error. **Sisa (butuh node/rebuild frontend):** label waktu relatif ('-5s') + plot by-sequence utuk live view, dan monotonic seq utk ordering alert (§17.D poin 2). RTC laptop produksi nyata + NTP akan stabil sendiri; clamp ini jaring pengaman universal. @WIN: info saja, tak ada aksi.
 - `[2026-11-28] [LNX]` **§17 ditegaskan sebagai PLAN handoff untuk agent pengembang** (bukan dikerjakan di sesi uji). **Koreksi pemilik: PostgreSQL pakai NATIVE apt, BUKAN Docker** → §17.E ditulis ulang: `install.sh --db postgres` (apt install postgresql, buat role+db idempoten, password di `/etc/sagedral/db.secret` 0600, koneksi localhost scram-sha-256, `config.toml backend=postgresql connection_string asyncpg`, `database migrate`, unit `After=postgresql`). SQLite tetap default. Tugas prioritas dashboard di §17.I; redesign UI (§17.F) butuh node — dikerjakan agent dengan toolchain + skill dataviz/artifact-design.
+- `[2026-11-28] [LNX]` **Audit kesiapan produksi → §18 ditambah; peskiza.md SIAP hand-off.** Terverifikasi: pipeline/auth/DB-layer/tools BEKERJA; kode SUDAH dukung PostgreSQL (`get_db_url`/`env.py`), **celah kritis: driver asyncpg+psycopg2 TIDAK di install default** → §17.E/§18.B#1 wajib `pip install -e ".[postgres]"`. Auth aman (JWT+admin secret auto-generate ke file). §18.B = checklist WAJIB produksi berurutan (mulai migrasi PostgreSQL native) dgn kriteria terima; §18.C verdict. **@agent-pengembang: pull → kerjakan §18.B dari #1.**
 
 ### 13.6 Temuan Testing
 
@@ -1252,6 +1254,7 @@ Normal FP 1.1% · DDoS 99.7% · PortScan 99.8% · BruteForce 99.5% · DoS_Slowlo
 - **Rencana one-install PostgreSQL native (pengembang), opsi installer `sudo bash install.sh --db postgres`:**
   1. `apt-get install -y postgresql postgresql-contrib` (plus `libpq-dev` bila perlu build; cek lock apt seperti di scripts lain).
   2. `systemctl enable --now postgresql`.
+  2b. **WAJIB — pasang driver Python PostgreSQL** (tidak terpasang di install default!): `/opt/sagedral-ml/venv/bin/pip install -e "<repo>[postgres]"` → memasang **asyncpg** (runtime async) + **psycopg2-binary** (alembic migrasi pakai driver SYNC). Verifikasi kode: `database/connection.py get_db_url()` ubah `postgresql://`→`postgresql+asyncpg://` untuk runtime; `migrations/env.py _sync_url()` strip `+asyncpg` → butuh psycopg2. Tanpa langkah ini service & migrasi GAGAL di PostgreSQL.
   3. Buat role + database **idempoten** (jalankan sbg user `postgres`), password acak disimpan di file rahasia `/etc/sagedral/db.secret` (0600, **bukan** di repo):
      ```bash
      PW="$(tr -dc A-Za-z0-9 </dev/urandom | head -c 24)"
@@ -1292,4 +1295,32 @@ Normal FP 1.1% · DDoS 99.7% · PortScan 99.8% · BruteForce 99.5% · DoS_Slowlo
 4. **Opsi PostgreSQL NATIVE one-install (17.E)** — apt, bukan Docker.
 5. **Redesign UI SentinelOne-grade (17.F)** — butuh node; kerjakan dgn skill `dataviz` + `artifact-design` sebagai acuan.
 6. Semua perubahan frontend → `npm install && npm run build` di `dashboard/` lalu salin `dist/` ke `sagedral_ml/static/` (lihat `vite.config.js`); uji via service + buka dashboard.
+
+---
+
+## 18. Kesiapan Produksi & Hand-off ke Agent Pengembang (audit LNX 2026-11-28)
+
+> Audit full-codebase + sistem terpasang (LNX punya akses langsung). Tujuan: peskiza.md jadi satu dokumen hand-off "sekali jalan" menuju produksi dengan **PostgreSQL native**.
+
+### 18.A — Terverifikasi BEKERJA (tidak perlu diubah)
+- **Pipeline deteksi end-to-end**: capture `enxc8` → extractor → signature+behavior+ML → decision → persist DB + broadcast WS + IPS nftables (uji S1–S7).
+- **Model**: CICIDS `1.0.1795857736` aktif; 6 kelas kuat (§15/§16).
+- **Auth aman by-default**: JWT secret auto-generate persisten ke `/var/lib/sagedral-ml/.sagedral-jwt-secret` bila `[auth].secret_key` kosong (`security.py get_jwt_secret_key`); admin password acak ke `/var/lib/sagedral-ml/.sagedral-admin-secret`. **Login dashboard**: baca file itu, atau user yang sudah dibuat (admin/gaio27/… sudah ada).
+- **DB layer mendukung PostgreSQL**: `connection.py get_db_url()` + `migrations/env.py _sync_url()` (terverifikasi); migrasi dialect-agnostic (`batch_alter_table` jalan di PG).
+- **Tools ops**: `install.sh`, `update.sh` (+`--auto`/timer), `uninstall.sh`, `lab_prepare.sh`, `capture_session.sh`, `report_finding.sh`, `eval_*`, `mikrotik_api.py`, `victim_server.py`.
+- **Realtime chart** backend sudah tahan lompatan jam (§17.D ✅).
+
+### 18.B — WAJIB sebelum produksi (urut; dengan kriteria terima)
+1. **[DB] Migrasi ke PostgreSQL native (§17.E)** — *production DB*. Kriteria: `install.sh --db postgres` memasang postgresql + **`pip install -e ".[postgres]"`** (asyncpg+psycopg2 — celah: TIDAK di install default), buat role/db, `config.toml backend=postgresql`, `database migrate` sukses, service start & `/healthz` ok di PostgreSQL, data tertulis. **Uji di mesin bersih sekali jalan.**
+2. **[Keamanan]** Review `config.toml` perms (0640 root:sagedral — sudah), rahasia tak masuk repo (sudah: `.gitignore`/file secret). Set `listen_addresses=localhost` + `scram-sha-256` PG. Opsional: isi `[auth].secret_key` manual (≥32 char) untuk multi-node konsisten.
+3. **[Model] Retrain gabungan + ketidakseimbangan (F-005/F-015, §14.4)** — Kriteria: `eval_all_classes.py` Botnet/Infiltration naik; `eval_model_fp.py` FP lab turun; PSI (§17.B) turun < limit setelah baseline.
+4. **[Deteksi] Tutup gap korelasi (F-010/F-013/F-014, §14.4)** — korelasi per-destinasi multi-protokol + scan terdistribusi. Kriteria: ulang S2/S4/S5 (spoofed) → terdeteksi.
+5. **[Pipeline] Flow slow-held (F-017, §14.4)** — emisi flow berkala koneksi panjang. Kriteria: ulang S6c → DoS_Slowloris terdeteksi live.
+6. **[Dashboard] Notifikasi persisten + riwayat blokir + penjelasan drift + realtime frontend (§17.A/B/C/D-sisa)** — butuh `node`/rebuild. Kriteria: alert masuk saat tab aktif muncul & tersimpan; Blocked IPs tampilkan riwayat; drift informatif; grafik live label relatif.
+7. **[UI] Redesign SentinelOne-grade (§17.F)** — skill `dataviz`+`artifact-design`; anti-slop.
+8. **[Payload] Inspeksi L7 untuk WebAttack (F-016/F-018)** — opsional/berat; atau terima deteksi berbasis flow.
+9. **[Ops] Cabang PostgreSQL di `uninstall.sh` & `backup create/restore`** (`pg_dump`/`pg_restore`). Unit systemd: unit repo (`User=sagedral`,`ProtectHome=true`) vs repo di `/home` (F-001) → clone ke `/opt/sagedral-ml/src` saat produksi. Capture fallback interface (F-006): jangan auto-pindah ke bridge docker bila `capture.interface` eksplisit. Block-below-threshold (F-008): tinjau jalur behaviour vs `block_threshold`.
+
+### 18.C — Verdict hand-off
+**peskiza.md SIAP di-hand-off** sebagai dokumen kerja tunggal: §1–12 (lab/topologi), §13 (koordinasi+F-001..F-018), §14 (arsitektur+roadmap), §15 (metode serangan), §16 (hasil S1–S7), §17 (analisis dashboard+plan), §18 (checklist produksi ini). **Agent pengembang: `git pull`, kerjakan §18.B berurutan (mulai #1 PostgreSQL), centang kriteria terima, catat progres di §13.5 + commit/push.** SQLite tetap jalan sampai #1 selesai → tanpa downtime saat transisi.
 
