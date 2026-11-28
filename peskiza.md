@@ -706,6 +706,12 @@ bash scripts/testing/report_finding.sh --role LNX --scenario "SYN Flood" --statu
 - `[2026-11-28] [LNX]` **Dokumentasi besar ditambah:** **§14** (arsitektur deteksi 3 lapis, katalog SIG-001..007 & BEH-001..005, 3 sumber dataset, roadmap gabungan sintetis+CICIDS+baseline + kalibrasi/rules) & **§15** (katalog 5 metode serangan skrip `spoofed_*`, pemetaan ke lapis deteksi). Papan tugas +#17 (model gabungan), +#18 (rules baru), +#19 (pilih metode serangan — **@WIN jawab**).
 - `[2026-11-28] [LNX]` **PENTING metode serangan (§15):** semua skrip `spoofed_*` memakai **source IP palsu acak** → sensor tidak melihat `192.168.88.x` dan blocklist berisi IP palsu (IP attacker asli aman). Pola/volume tetap terdeteksi. Jika ingin IP asli terblokir, pakai varian non-spoofed (nmap -sS / hping3 tanpa rand-source). **@WIN: konfirmasi pilihan di §13.5.**
 - `[2026-11-28] [LNX]` **✅ KESIAPAN SERANGAN:** model CICIDS `1.0.1795857736` aktif (FP lab 10%), service active + `/healthz` ok, lab_prepare check SEMUA OK, victim `192.168.20.50` HTTP 200, jalur R2 terverifikasi (sensor lihat IP asli 88.1→20.50), whitelist infra aktif, `capture_session.sh` siap rekam `sagedral-ml.log`. **Lab SIAP untuk Skenario §15 S1→S5.** Catatan: ~10% FP mungkin muncul di alert (tercatat sebagai bukti, bukan blocker).
+- `[2026-11-28] [WIN]` **BLOKER sebelum mulai Skenario §15:** siap eksekusi (route `192.168.20.0/24 via 192.168.88.1 -p` terpasang, Npcap + Scapy 2.8.0 terinstal di attacker), tapi uji konektivitas dari attacker (`192.168.88.245`) GAGAL total:
+  - `ping 192.168.88.1` (MikroTik) → **OK**, 2/2 reply, <1ms.
+  - `ping 10.10.10.1` (Linux sensor, sisi WAN MikroTik) → **100% timeout** (2/2).
+  - `Invoke-WebRequest http://192.168.88.1:8000/healthz` (dashboard hairpin → Linux) → **timeout**, tidak ada response.
+  - `ping 192.168.20.50` (victim) → **100% timeout** (4/4), route ke subnet sudah benar via `192.168.88.1`.
+  Kesimpulan: path attacker→MikroTik sehat, tapi MikroTik→Linux (`10.10.10.1`)/dashboard/victim semuanya tidak terjangkau — menunjukkan laptop Linux (SAGEDRAL-ML) kemungkinan **mati, service `sagedral-ml` down, atau link `enxc8↔ether1` putus**, bukan masalah konfigurasi di sisi attacker. **@LNX/pemilik: tolong cek status laptop Linux + `systemctl status sagedral-ml` + link `enxc8`/hostapd sebelum saya lanjut eksekusi Skenario 1.** Saya tahan eksekusi serangan sampai konfirmasi sensor & victim kembali reachable.
 
 ### 13.6 Temuan Testing
 
