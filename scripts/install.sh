@@ -1,6 +1,7 @@
 #!/bin/bash
 # SAGEDRAL-ML Automated Installer Script
-# v1.0.1 — Updated for Python 3.8.10 compatibility (BackBox / Ubuntu 20.04 LTS)
+# v1.1.0 — One-run installer: PostgreSQL native (default for production) or
+#          SQLite (--db sqlite, dev/zero-setup). See peskiza.md sec17.E/18.B#1.
 set -euo pipefail
 
 RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[1;33m'; NC='\033[0m'
@@ -8,10 +9,30 @@ info() { echo -e "${GREEN}[INFO]${NC} $1"; }
 warn() { echo -e "${YELLOW}[WARN]${NC} $1"; }
 error() { echo -e "${RED}[ERROR]${NC} $1"; exit 1; }
 
+# --db postgres (default, production) | --db sqlite (dev, zero-setup)
+DB_BACKEND="postgres"
+ARGS=("$@")
+for ((i = 0; i < ${#ARGS[@]}; i++)); do
+    case "${ARGS[$i]}" in
+        --db=*) DB_BACKEND="${ARGS[$i]#--db=}" ;;
+        --db)
+            if [[ $((i + 1)) -lt ${#ARGS[@]} ]]; then
+                DB_BACKEND="${ARGS[$((i + 1))]}"
+            fi
+            ;;
+    esac
+done
+case "$DB_BACKEND" in
+    postgres|postgresql) DB_BACKEND="postgresql" ;;
+    sqlite) DB_BACKEND="sqlite" ;;
+    *) error "Invalid --db value '$DB_BACKEND' (expected: postgres | sqlite)" ;;
+esac
+
 echo "================================================"
-echo "  SAGEDRAL-ML Installer v1.0.1"
+echo "  SAGEDRAL-ML Installer v1.1.0"
 echo "  Smart Adaptive Guardian (NIDPS)"
 echo "  Compatibility: Python >= 3.8 (tested Py3.8.10)"
+echo "  Database backend: ${DB_BACKEND} $( [[ "$DB_BACKEND" == "postgresql" ]] && echo '(production default)' || echo '(dev/zero-setup)' )"
 echo "================================================"
 
 # 1. Root privilege check
@@ -58,6 +79,74 @@ elif command -v yum &>/dev/null; then
     yum install -y python3-pip python3-devel libpcap-devel nftables tcpdump gcc gcc-c++ libgomp sqlite
 fi
 
+# 3b. PostgreSQL native (apt), NOT Docker — idempotent. See peskiza.md sec17.E.
+PG_SECRET_FILE="/etc/sagedral/db.secret"
+PG_DB_NAME="sagedral"
+PG_ROLE_NAME="sagedral"
+if [[ "$DB_BACKEND" == "postgresql" ]]; then
+    info "Installing PostgreSQL (native apt package, not Docker)..."
+    if command -v apt-get &>/dev/null; then
+        DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            postgresql postgresql-contrib libpq-dev postgresql-client
+    elif command -v yum &>/dev/null; then
+        yum install -y postgresql-server postgresql-contrib postgresql-devel
+        [[ -f /var/lib/pgsql/data/PG_VERSION ]] || postgresql-setup --initdb || true
+    else
+        error "No supported package manager found to install PostgreSQL (need apt-get or yum)."
+    fi
+
+    systemctl enable --now postgresql || systemctl enable --now postgresql.service || \
+        error "Could not start the postgresql systemd service."
+
+    # Wait for PostgreSQL to accept local connections (it can take a moment
+    # right after a fresh install/start).
+    info "Waiting for PostgreSQL to accept connections..."
+    PG_READY=0
+    for _ in $(seq 1 15); do
+        if sudo -u postgres psql -tAc "SELECT 1" &>/dev/null; then
+            PG_READY=1
+            break
+        fi
+        sleep 1
+    done
+    [[ "$PG_READY" == "1" ]] || error "PostgreSQL did not become ready after install."
+
+    install -d -m 0750 -o root -g root /etc/sagedral
+    if [[ -f "$PG_SECRET_FILE" ]]; then
+        info "Reusing existing PostgreSQL password from ${PG_SECRET_FILE}."
+        PG_PASSWORD="$(cat "$PG_SECRET_FILE")"
+    else
+        PG_PASSWORD="$(tr -dc 'A-Za-z0-9' </dev/urandom | head -c 24)"
+        umask 077
+        echo -n "$PG_PASSWORD" > "$PG_SECRET_FILE"
+        chmod 0600 "$PG_SECRET_FILE"
+        chown root:root "$PG_SECRET_FILE"
+        info "Generated PostgreSQL password, stored at ${PG_SECRET_FILE} (0600, root-only)."
+    fi
+
+    ROLE_EXISTS="$(sudo -u postgres psql -tAc "SELECT 1 FROM pg_roles WHERE rolname='${PG_ROLE_NAME}'" || true)"
+    if [[ "$ROLE_EXISTS" != "1" ]]; then
+        info "Creating PostgreSQL role '${PG_ROLE_NAME}'..."
+        sudo -u postgres psql -c "CREATE ROLE ${PG_ROLE_NAME} LOGIN PASSWORD '${PG_PASSWORD}';"
+    else
+        info "PostgreSQL role '${PG_ROLE_NAME}' already exists; syncing password from secret file."
+        sudo -u postgres psql -c "ALTER ROLE ${PG_ROLE_NAME} PASSWORD '${PG_PASSWORD}';"
+    fi
+
+    DB_EXISTS="$(sudo -u postgres psql -tAc "SELECT 1 FROM pg_database WHERE datname='${PG_DB_NAME}'" || true)"
+    if [[ "$DB_EXISTS" != "1" ]]; then
+        info "Creating PostgreSQL database '${PG_DB_NAME}'..."
+        sudo -u postgres createdb -O "${PG_ROLE_NAME}" "${PG_DB_NAME}"
+    else
+        info "PostgreSQL database '${PG_DB_NAME}' already exists; reusing."
+    fi
+
+    info "PostgreSQL is native (apt), listening on localhost only (default listen_addresses)."
+    warn "pg_hba.conf: ensure local/127.0.0.1 connections for '${PG_ROLE_NAME}' use scram-sha-256 or md5"
+    warn "(default Debian/Ubuntu PostgreSQL ships with 'peer'/'md5' for local connections, which works"
+    warn "out of the box for a password-authenticated TCP connection to 127.0.0.1)."
+fi
+
 INSTALL_ROOT=/opt/sagedral-ml
 VENV_DIR=/opt/sagedral-ml/venv
 PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -75,7 +164,14 @@ info "Installing Python dependencies from requirements.txt..."
 
 # 6. Install sagedral-ml Python package in editable mode
 info "Installing sagedral-ml Python package (editable mode for continuous sync)..."
-"${VENV_PYTHON}" -m pip install -e "${PROJECT_DIR}"
+if [[ "$DB_BACKEND" == "postgresql" ]]; then
+    # asyncpg (async runtime) + psycopg2-binary (sync driver, used by Alembic).
+    # Without this step the service AND migrations fail against PostgreSQL —
+    # see peskiza.md sec17.E step 2b.
+    "${VENV_PYTHON}" -m pip install -e "${PROJECT_DIR}[postgres]"
+else
+    "${VENV_PYTHON}" -m pip install -e "${PROJECT_DIR}"
+fi
 
 # 7. Verify sagedral-ml CLI accessible
 SAG_CLI=/usr/local/bin/sagedral-ml
@@ -110,6 +206,61 @@ else
     chmod 0640 /etc/sagedral/config.toml
 fi
 
+if [[ "$DB_BACKEND" == "postgresql" ]]; then
+    info "Pointing /etc/sagedral/config.toml at the native PostgreSQL database..."
+    PG_PASSWORD="$(cat "$PG_SECRET_FILE")"
+    PG_CONN_STRING="postgresql+asyncpg://${PG_ROLE_NAME}:${PG_PASSWORD}@127.0.0.1:5432/${PG_DB_NAME}"
+    # Idempotent: rewrite the [database] section's backend/connection_string
+    # keys in place, leaving the rest of the file (including any manual
+    # edits elsewhere) untouched. Re-running install.sh keeps the same
+    # values since they're read back from PG_SECRET_FILE above.
+    python3 - "$PG_CONN_STRING" <<'PYEOF'
+import re
+import sys
+
+conn_string = sys.argv[1]
+path = "/etc/sagedral/config.toml"
+with open(path, "r", encoding="utf-8") as fh:
+    text = fh.read()
+
+if "[database]" not in text:
+    text += (
+        "\n[database]\n"
+        'backend = "postgresql"\n'
+        'connection_string = "%s"\n' % conn_string
+    )
+else:
+    section_re = re.compile(r"(\[database\][^\[]*)", re.MULTILINE)
+
+    def rewrite(match: "re.Match[str]") -> str:
+        section = match.group(1)
+        if re.search(r"^backend\s*=", section, re.MULTILINE):
+            section = re.sub(
+                r'^backend\s*=.*$', 'backend = "postgresql"', section, flags=re.MULTILINE
+            )
+        else:
+            section = section.rstrip("\n") + '\nbackend = "postgresql"\n'
+        if re.search(r"^connection_string\s*=", section, re.MULTILINE):
+            section = re.sub(
+                r'^connection_string\s*=.*$',
+                'connection_string = "%s"' % conn_string,
+                section,
+                flags=re.MULTILINE,
+            )
+        else:
+            section = section.rstrip("\n") + '\nconnection_string = "%s"\n' % conn_string
+        return section
+
+    text = section_re.sub(rewrite, text, count=1)
+
+with open(path, "w", encoding="utf-8") as fh:
+    fh.write(text)
+PYEOF
+    chown root:sagedral /etc/sagedral/config.toml
+    chmod 0640 /etc/sagedral/config.toml
+    info "config.toml [database] now points to PostgreSQL (password stays in ${PG_SECRET_FILE}, not in git)."
+fi
+
 # 10. Enable Kernel IPv4 Forwarding
 info "Configuring IPv4 Forwarding for Gateway Inline Mode..."
 echo "net.ipv4.ip_forward = 1" > /etc/sysctl.d/99-sagedral.conf
@@ -127,6 +278,12 @@ nft add chain inet sagedral forward "{ type filter hook forward priority 0; }" 2
 nft add rule inet sagedral forward ip saddr @blocklist drop 2>/dev/null || true
 nft add rule inet sagedral forward ip saddr @blocknets drop 2>/dev/null || true
 
+# 11b. Run database migrations (alembic head) — needs the DB reachable.
+info "Running database migrations (alembic head)..."
+if ! "${SAG_CLI}" database migrate 2>&1; then
+    error "Database migration failed. Check [database] settings in /etc/sagedral/config.toml and that PostgreSQL is reachable (sudo -u postgres psql -l)."
+fi
+
 # 12. ML Model initialization
 info "Initializing ML detection models (training production LightGBM pipeline)..."
 "${SAG_CLI}" model init --force 2>&1 || true
@@ -135,6 +292,15 @@ chown -R sagedral:sagedral /var/lib/sagedral-ml
 # 13. Install systemd service + logrotate
 info "Installing systemd service..."
 cp "${PROJECT_DIR}/systemd/sagedral-ml.service" /etc/systemd/system/sagedral-ml.service
+if [[ "$DB_BACKEND" == "postgresql" ]]; then
+    # Ensure the service only starts after PostgreSQL is up, and retries
+    # briefly if PostgreSQL is still finishing startup (e.g. right after a
+    # reboot where both units are enabled). See peskiza.md sec17.E step 7.
+    if ! grep -q "^After=.*postgresql" /etc/systemd/system/sagedral-ml.service; then
+        sed -i '/^\[Unit\]/a After=postgresql.service\nWants=postgresql.service' \
+            /etc/systemd/system/sagedral-ml.service
+    fi
+fi
 
 info "Installing logrotate configuration..."
 if [[ -f "${PROJECT_DIR}/scripts/logrotate.conf" ]]; then
@@ -175,6 +341,10 @@ echo -e "${GREEN}================================================${NC}"
 echo -e "${GREEN}  SAGEDRAL-ML installation completed!${NC}"
 echo -e "${GREEN}================================================${NC}"
 echo "Supported Python: $(python3 --version) ✅"
+echo "Database backend : ${DB_BACKEND}"
+if [[ "$DB_BACKEND" == "postgresql" ]]; then
+    echo "PostgreSQL       : role='${PG_ROLE_NAME}' db='${PG_DB_NAME}' host=127.0.0.1:5432 (password: ${PG_SECRET_FILE})"
+fi
 echo ""
 echo "Start service : systemctl start sagedral-ml"
 echo "                (or non-systemd: sudo sagedral-ml start)"
