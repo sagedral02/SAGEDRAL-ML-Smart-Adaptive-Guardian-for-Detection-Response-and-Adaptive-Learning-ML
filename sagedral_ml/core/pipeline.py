@@ -55,6 +55,11 @@ class DetectionPipeline:
             window_seconds=int(config.get("ips", "rate_limit_window_seconds", 60) or 60),
         )
         self._lock = threading.Lock()
+        # Monotonic floor for the live traffic-graph timestamp. The system wall
+        # clock can jump (NTP step / unstable RTC), which makes the realtime
+        # chart's time axis go backwards. We keep the broadcast/stored stat
+        # timestamp non-decreasing so the graph stays stable regardless.
+        self._last_traffic_ts = 0.0
         self.apply_config(config)
         self.flows_processed = 0
         self.flows_skipped_self = 0
@@ -234,6 +239,12 @@ class DetectionPipeline:
 
         bridge = self.bridge
         ws = self.ws_manager
+
+        # Keep the stat timestamp non-decreasing so a backward wall-clock jump
+        # never rewinds the live chart's time axis (see _last_traffic_ts).
+        if now <= self._last_traffic_ts:
+            now = self._last_traffic_ts + 1.0
+        self._last_traffic_ts = now
 
         async def _save():
             factory = bridge.session_factory
