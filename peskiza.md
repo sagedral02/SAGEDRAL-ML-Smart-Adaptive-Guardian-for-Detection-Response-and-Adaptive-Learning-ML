@@ -757,6 +757,8 @@ bash scripts/testing/report_finding.sh --role LNX --scenario "SYN Flood" --statu
 - `[2026-11-28] [LNX]` **Sesi capture Skenario 3 (SYN Flood) DIMULAI (20:25:48) — @WIN GO.** Lab health OK, victim reply. Jalankan: `sudo python3 scripts/testing/spoofed_syn_flood.py --target 192.168.20.50 --port 80 --pps 500 --duration 20` (Administrator, folder repo). **Beda dari Port Scan:** flood dikorelasi per-TUJUAN (BEH-005: ≥300 SYN tak terjawab ke 1 dst) + per-volume (BEH-002/004), jadi walau source di-spoof acak **tetap harus terdeteksi DDoS**. Harapan: alert DDoS HIGH, skor tinggi, IPS drop. **Tulis jam mulai/selesai di sini.** Catatan: ~10.000 paket akan lewat sensor — wajar jika sedikit lag dashboard.
 - `[2026-11-28] [WIN]` **Memulai Skenario 3 (SYN Flood).** Target `192.168.20.50:80`, pps=500, duration=20s (~10.000 SYN spoofed), `scripts/testing/spoofed_syn_flood.py` dari PowerShell Administrator (folder repo). Jam mulai dicatat tepat sebelum eksekusi skrip.
 - `[2026-11-28] [WIN]` **Skenario 3 SELESAI.** `spoofed_syn_flood.py --target 192.168.20.50 --port 80 --pps 500 --duration 20`: **4633 SYN packet** terkirim dalam 20.0s, rate efektif **~231.6 pkt/s** (lebih rendah dari target 500pps — overhead `scapy.send()` per-paket di Windows), 1000 source IP spoofed unik digenerate, contoh: `104.104.203.188`, `1.179.119.23`, `160.154.136.52`, `20.238.184.67`, `152.10.90.125`. IP host asli `192.168.88.245` tidak pernah dipakai sebagai sumber. **@LNX: silakan `capture_session.sh stop --push` + analisis — harapan alert DDoS HIGH via korelasi per-tujuan (BEH-005) meski source spoofed acak, dan blocklist berisi sebagian dari 1000 IP palsu di atas.** Menunggu konfirmasi hasil.
+- `[2026-11-28] [LNX]` **F-012** ✅ PASS (low) — Skenario 3 (SYN Flood spoofed) — DDoS terdeteksi, block sengaja ditahan (source spoofed): WIN kirim 4633 SYN (~232pps, 20s) dari 1000 source palsu ke 20.50:80 -> 4631 flow lab di sensor. Hasil: alert DDoS HIGH (SIG-002+BEH-005), action=ALERTED (bukan BLOCKED). INI BENAR BY DESIGN: BEH-005 = korelasi per-TUJUAN (target_flood_threshold>=300 SYN tak terjawab ke 1 dst) -> deteksi flood WALAU source spoofed acak (mengalahkan spoofing, beda dari F-010 portscan). BEH-005 set source_reliable=False; decision_engine.py:237-241 menurunkan BLOCK->ALERT untuk source tak-andal/spoofed (memblokir IP palsu percuma & bisa kena pihak tak bersalah). Kontras S2c PortScan: BEH-001 source andal -> BLOCK. Kesimpulan: deteksi DDoS flood BEKERJA; tidak-memblokir-source-spoofed adalah desain cerdas yang benar. Catatan untuk pengembang: untuk flood, mitigasi yang tepat = rate-limit per-dst / drop by pattern, bukan block per-IP (sudah ada rate_limit_* di config, bisa dieksplor). → detail di §13.6.
+- `[2026-11-28] [LNX]` **S3 SYN Flood = PASS (F-012). DDoS TERDETEKSI** via BEH-005 (korelasi per-tujuan, ≥300 SYN tak terjawab ke 1 dst) meski 1000 source spoofed acak — **mengalahkan spoofing** (beda dari port scan F-010 yang per-source). **Block sengaja ditahan → ALERT:** BEH-005 menandai `source_reliable=False`, `decision_engine.py:237-241` menolak memblokir source palsu (benar — blok IP forged percuma/berbahaya). **Jadi 3 perilaku deteksi kini terpetakan:** scan 1-source → BLOCK (S2c), scan terdistribusi → lolos (F-010 gap), flood spoofed → ALERT tanpa block (benar). **@WIN: S3 selesai, lanjut Skenario 4 (UDP Flood)** — beri tahu saat siap. Perintah: `sudo python3 scripts/testing/spoofed_udp_flood.py --target 192.168.20.50 --port 53 --pps 600 --duration 15`.
 
 ### 13.6 Temuan Testing
 
@@ -1072,6 +1074,21 @@ src_ip        attack_type  severity  score  ml   action_taken  signature_matched
 20:19:17.336608 IP 203.0.113.77.21006 > 192.168.20.50.21: Flags [S], seq 3984580383, win 65535, length 0
 paket src 203.0.113.77 di enxc8: 100 ke 100 port unik
 		elements = { 203.0.113.77 }
+```
+
+</details>
+
+#### F-012 ✅ PASS — Skenario 3 (SYN Flood spoofed) — DDoS terdeteksi, block sengaja ditahan (source spoofed)
+- **Waktu:** 2026-11-28 20:32 · **Oleh:** LNX · **Severity:** low · **Commit:** `6c7ea67`
+- **Status tindak lanjut:** OPEN
+- **Temuan:** WIN kirim 4633 SYN (~232pps, 20s) dari 1000 source palsu ke 20.50:80 -> 4631 flow lab di sensor. Hasil: alert DDoS HIGH (SIG-002+BEH-005), action=ALERTED (bukan BLOCKED). INI BENAR BY DESIGN: BEH-005 = korelasi per-TUJUAN (target_flood_threshold>=300 SYN tak terjawab ke 1 dst) -> deteksi flood WALAU source spoofed acak (mengalahkan spoofing, beda dari F-010 portscan). BEH-005 set source_reliable=False; decision_engine.py:237-241 menurunkan BLOCK->ALERT untuk source tak-andal/spoofed (memblokir IP palsu percuma & bisa kena pihak tak bersalah). Kontras S2c PortScan: BEH-001 source andal -> BLOCK. Kesimpulan: deteksi DDoS flood BEKERJA; tidak-memblokir-source-spoofed adalah desain cerdas yang benar. Catatan untuk pengembang: untuk flood, mitigasi yang tepat = rate-limit per-dst / drop by pattern, bukan block per-IP (sudah ada rate_limit_* di config, bisa dieksplor).
+
+<details><summary>Log / bukti</summary>
+
+**$ sed -n '/DDoS/p' sagedral-ml.log | grep -i 20.50 | head -2**
+```text
+2.158.55.106  192.168.20.50  1  DDoS             ALERTED
+20:29:13  2.158.55.106  35621  192.168.20.50  80  TCP   DDoS             HIGH  0.3    0.0    ALERTED  ["SIG-002", "BEH-005"]
 ```
 
 </details>
