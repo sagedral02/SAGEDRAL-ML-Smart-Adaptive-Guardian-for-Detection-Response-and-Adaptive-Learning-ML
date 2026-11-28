@@ -61,19 +61,22 @@ def _random_spoofed_src_ip() -> str:
         return f"{a}.{b}.{random.randint(0,255)}.{random.randint(1,254)}"
 
 
-def port_scan(target_ip: str, ports, interval_s: float) -> None:
+def port_scan(target_ip: str, ports, interval_s: float, src_ip: str = None) -> None:
     print("=" * 70)
     print(f"  SPOOFED PORT SCAN -- Target: {target_ip}")
     print(f"  Ports: {len(ports)} ports | Inter-packet: {interval_s}s")
-    print(f"  SAFETY: EACH SYN uses a NEW random spoofed source IP.")
-    print(f"          Your real host IP is NEVER the scanner source [OK]")
+    if src_ip:
+        print(f"  SOURCE: SATU IP spoofed tetap = {src_ip} (uji korelasi scan per-source BEH-001)")
+    else:
+        print(f"  SAFETY: EACH SYN uses a NEW random spoofed source IP.")
+        print(f"          Your real host IP is NEVER the scanner source [OK]")
     print("=" * 70)
     time.sleep(2)
 
     sent = 0
     try:
         for port in ports:
-            src = _random_spoofed_src_ip()
+            src = src_ip if src_ip else _random_spoofed_src_ip()
             pkt = IP(src=src, dst=target_ip) / TCP(
                 sport=random.randint(1024, 65535),
                 dport=port,
@@ -121,13 +124,14 @@ def main():
     p.add_argument("--target", "-t", required=True, help="Target BackBox VM IP (bridged)")
     p.add_argument("--ports", default="top100", help="Port spec: 'top100', '1-1000', '22,80,443,3306,8080', 'all' (default: top100)")
     p.add_argument("--interval", type=float, default=0.02, help="Seconds between probes (default: 0.02 = fast, ~50/s)")
+    p.add_argument("--src-ip", default=None, help="Pakai SATU IP spoofed tetap untuk semua probe (uji deteksi PortScan/BEH-001 yang korelasi per-source). Jangan pakai IP asli host. Default: acak per probe.")
     args = p.parse_args()
     ports = _parse_port_spec(args.ports)
     if not ports:
         print("FATAL: no ports to scan.")
         sys.exit(2)
     print(f"[+] Port list prepared: {len(ports)} unique ports.")
-    port_scan(args.target, ports, args.interval)
+    port_scan(args.target, ports, args.interval, args.src_ip)
 
 
 if __name__ == "__main__":
