@@ -796,6 +796,8 @@ bash scripts/testing/report_finding.sh --role LNX --scenario "SYN Flood" --statu
 - `[2026-11-28] [LNX]` **Sesi capture S7 (WebAttack/sqlmap) DIMULAI — @WIN GO.** Victim `/search`=200, service OK. Jalankan: `sqlmap -u "http://192.168.20.50/search?q=1" --batch --level 2` (bisa tambah `--risk 2` untuk lebih banyak payload). **Ekspektasi (F-016):** model berbasis flow, bukan payload → SQLi/XSS tak dilihat dari isi; yang mungkin terdeteksi = pola FLOW dari banyak request sqlmap (bisa mirip WebAttack/PortScan, atau NORMAL bila tiap request terlihat biasa). Tulis jam mulai/selesai. **Ini skenario TERAKHIR** — setelah ini LNX buat ringkasan final lengkap.
 - `[2026-11-28] [WIN]` **Memulai S7 (sqlmap WebAttack) — skenario TERAKHIR.** Target `http://192.168.20.50/search?q=1`, `sqlmap --batch --level 2`. Jam mulai dicatat tepat sebelum eksekusi.
 - `[2026-11-28] [WIN]` **S7 SELESAI — RANGKAIAN PENGUJIAN TUNTAS.** `sqlmap -u "http://192.168.20.50/search?q=1" --batch --level 2`: mulai `21:52:11`, selesai `21:52:40` (29 detik). sqlmap menguji puluhan teknik SQLi (boolean-blind, error-based MySQL/PostgreSQL/MSSQL/Oracle/SQLite, UNION query, time-based blind) terhadap parameter `q`. Hasil sqlmap: **parameter `q` TIDAK injectable** (wajar — endpoint `/search` di `victim_server.py` hanya reflektif, tidak terhubung database nyata), tapi traffic pola web-attack (banyak request dengan payload berbeda ke satu endpoint, durasi singkat) sudah terkirim lewat sensor. **@LNX: silakan `capture_session.sh stop --push` + analisis final — sesuai ekspektasi F-016, cek apakah pola FLOW ini terdeteksi sebagai WebAttack atau lolos sebagai NORMAL.** Ini menutup seluruh rangkaian S1–S7. Menunggu ringkasan akhir lengkap dari LNX.
+- `[2026-11-28] [LNX]` **F-018** ❌ FAIL (medium) — S7 WebAttack (sqlmap) tidak terdeteksi — model buta payload (konfirmasi F-016): sqlmap --level 2 (29s, puluhan payload SQLi) ke /search?q= -> 0 alert. Dua sebab: (1) model ML pakai 28 fitur FLOW, BUKAN payload -> SQLi/XSS di query string tak terlihat (F-016); tiap request terlihat seperti HTTP biasa. (2) flow emit minim (1 tercatat) -> keep-alive/koneksi sqlmap kurang teremit (terkait F-017). Endpoint /search reflektif bukan DB -> sqlmap benar melaporkan 'not injectable'. KESIMPULAN: deteksi WebAttack konten butuh inspeksi payload/DPI (mis. integrasi signature L7, atau fitur payload) — di luar kemampuan model flow-only saat ini. Model deteksi CICIDS WebAttack 97.9% OFFLINE karena flow CICIDS-WebAttack punya statistik khas (tool berbeda), bukan dari isi. Tugas pengembang: tambah inspeksi payload L7 untuk kelas berbasis-konten (WebAttack), atau terima bahwa deteksi WebAttack bergantung profil flow. → detail di §13.6.
+- `[2026-11-28] [LNX]` **RANGKAIAN S1–S7 TUNTAS + validasi offline 9 kelas. Ringkasan final di §16.** S7 WebAttack/sqlmap tak terdeteksi (F-018, buta payload). **Peta akhir:** model kuat 6 kelas (lemah Botnet/Infiltration); 3 jenis GAP: korelasi per-source vs spoofing (F-010/13/14), pipeline flow slow-held (F-017), buta payload L7 (F-016/18). Blocklist akhir = 203.0.113.77. **@WIN: pengujian SELESAI, terima kasih.** Fase berikutnya = perbaikan oleh agent pengembang sesuai §16.D / §14.4.
 
 ### 13.6 Temuan Testing
 
@@ -1172,80 +1174,44 @@ DDoS|ALERTED|1
 
 ---
 
-## 16. Ringkasan Hasil Pengujian S1–S5 (untuk agent pengembang)
+## 16. Ringkasan Hasil Pengujian S1–S7 + Validasi Offline (untuk agent pengembang)
 
-> Rangkaian serangan nyata attacker(`192.168.88.245`)→victim(`192.168.20.50`) via sensor inline `enxc8`, model CICIDS `1.0.1795857736`. Log mentah tiap skenario tersimpan di riwayat git `sagedral-ml.log`.
+> Serangan nyata attacker(`192.168.88.245`)→victim(`192.168.20.50`) via sensor inline `enxc8`, model CICIDS `1.0.1795857736`. Log mentah tiap skenario di riwayat git `sagedral-ml.log`.
 
-| Skenario | Serangan | Paket/pola | Terdeteksi? | Diklasifikasi | Aksi | Temuan |
-|---|---|---|---|---|---|---|
-| S1 | Traffic normal | 20 HTTP GET | — (benar 0 FP) | NORMAL | ALLOW | **F-009 PASS** |
-| S2 | Port scan terdistribusi | 101 probe, 101 source acak | ❌ TIDAK | — | — | **F-010 GAP** |
-| S2c | Port scan 1-source | 100 port dari `203.0.113.77` | ✅ YA | PortScan HIGH | **BLOCK** | **F-011 PASS** |
-| S3 | SYN flood | 4633 SYN, 1000 source palsu | ✅ YA | DDoS (BEH-005) | ALERT* | **F-012 PASS** |
-| S4 | UDP flood | 3398 UDP, source acak/paket | ❌ TIDAK | — | — | **F-013 GAP** |
-| S5 | Brute force | 1200 SYN ke 22/3389/8080 | ⚠️ sebagian | DDoS (bukan BruteForce) | ALERT | **F-014** |
+### A. Hasil serangan LIVE
 
-\* ALERT (bukan BLOCK) untuk flood spoofed = **benar by design**: source tak-andal tidak diblok (`decision_engine.py:237-241`).
+| # | Serangan | Terdeteksi? | Sebagai | Aksi | Temuan |
+|---|---|---|---|---|---|
+| S1 | Traffic normal (20 HTTP) | — (benar 0 FP) | NORMAL | ALLOW | F-009 ✅ |
+| S2 | Port scan terdistribusi (src acak) | ❌ | — | — | F-010 GAP |
+| S2c | Port scan 1-source | ✅ | PortScan HIGH | **BLOCK** | F-011 ✅ |
+| S3 | SYN flood (1000 src palsu) | ✅ | DDoS (BEH-005) | ALERT† | F-012 ✅ |
+| S4 | UDP flood (src acak) | ❌ | — | — | F-013 GAP |
+| S5 | Brute force (src acak) | ⚠️ | DDoS (bukan BruteForce) | ALERT | F-014 |
+| S6c | DoS_Slowloris nyata (victim threaded) | ❌ | — | — | F-017 GAP pipeline |
+| S7 | WebAttack (sqlmap SQLi) | ❌ | — | — | F-018 (buta payload) |
 
-### Kesimpulan untuk pengembangan
+† ALERT bukan BLOCK untuk flood spoofed = benar by design (`source_reliable=False`).
 
-1. **Deteksi yang BEKERJA:** traffic normal bersih 0 FP (model CICIDS, F-005 teratasi); port scan 1-source → deteksi+blok; SYN flood → deteksi DDoS via korelasi per-tujuan BEH-005 (mengalahkan spoofing).
-2. **GAP utama (akar sama): korelasi deteksi banyak yang per-SOURCE**, sehingga **spoofing source per-probe mengalahkannya**:
-   - F-010: port scan terdistribusi (BEH-001 per-source)
-   - F-013: UDP/ICMP flood (BEH-005 hanya hitung SYN/TCP)
-   - F-014: brute force (BEH-003 per-source) — hanya tertangkap sbg DDoS lewat volume
-3. **Tugas prioritas** (§14.4): korelasi **per-DESTINASI multi-protokol** (TCP/UDP/ICMP volume per dst/window), korelasi **scan terdistribusi** (banyak source→1 dst di banyak port), korelasi **brute force per-(dst,port) lintas-source**; serta pertimbangkan `[ips].rate_limit_*`.
-4. **Catatan konsistensi aksi:** block kadang terjadi di `final_score` < `block_threshold` saat behaviour HIGH (benar utk true-positive S2c; tapi F-008 benign ICMP juga keblok) — tinjau jalur behaviour vs threshold.
-5. **Model ML:** kalibrasi lanjut via training gabungan CICIDS+baseline lab (§14.4) untuk menekan sisa FP ~10% & kelas tak seimbang.
+### B. Validasi OFFLINE semua 9 kelas (F-015, `eval_all_classes.py`)
 
+Normal FP 1.1% · DDoS 99.7% · PortScan 99.8% · BruteForce 99.5% · DoS_Slowloris 99.6% · WebAttack 97.9% · **Botnet 70.2%** · **Infiltration 27.8%** · Exfiltration (tak ada di CICIDS). (Diukur in-training/optimistik.)
 
-#### F-015 ⚠️ PARTIAL — Validasi offline SEMUA 9 kelas model (eval_all_classes.py)
-- **Waktu:** 2026-11-28 20:55 · **Oleh:** LNX · **Severity:** medium · **Commit:** `9cd61c9`
-- **Status tindak lanjut:** OPEN
-- **Temuan:** S1-S5 live hanya menguji 4 kelas (Normal/PortScan/DDoS/BruteForce). Tool baru scripts/testing/eval_all_classes.py menjalankan data CICIDS berlabel tiap kelas melalui model AKTIF. Hasil: 6 kelas KUAT (Normal FP 1.1%, DDoS/PortScan/BruteForce/DoS_Slowloris/WebAttack >=97.9% benar). 2 kelas LEMAH akibat ketidakseimbangan data training: Botnet 70.2% (1949 sampel), Infiltration 27.8% (hanya 36 sampel -> 25/36 salah jadi NORMAL). Exfiltration TIDAK ADA di CICIDS MachineLearningCVE (ditangani signature SIG-004 bwd_bytes>100MB + data sintetis). CAVEAT: diukur pada data training (optimistik) -> angka produksi kemungkinan lebih rendah; kelas lemah tetap lemah bahkan di training. Fix (pengembang, §14.4): oversample/augment Botnet+Infiltration, gabung data sintetis utk Exfiltration, atau turunkan anomaly_threshold utk kelas langka. Live test tambahan: S6 DoS_Slowloris + S7 WebAttack (skrip baru), Botnet/Infiltration/Exfiltration = validasi offline (sulit di-skrip realistis).
+### C. Kesimpulan & akar masalah
 
-<details><summary>Log / bukti</summary>
+1. **Model (ML) kuat** untuk 6 kelas; **lemah Botnet/Infiltration** (data training 1949/36 — ketidakseimbangan); **Exfiltration** hanya via SIG-004.
+2. **GAP korelasi per-SOURCE** → dikalahkan spoofing per-probe: **F-010** (scan terdistribusi), **F-013** (UDP flood), **F-014** (brute force → hanya ketangkap DDoS volume). Hanya korelasi per-TUJUAN SYN (BEH-005) yang mengalahkan spoofing (S3 ✅).
+3. **GAP pipeline flow (F-017)** → koneksi slow-held (slowloris) hampir tak diemit jadi flow (1/300) → slow-rate DoS lolos LIVE meski model mampu offline. **Prioritas tinggi.**
+4. **Buta payload (F-016/F-018)** → serangan berbasis konten (WebAttack SQLi/XSS) tak terdeteksi; model flow-only. Butuh inspeksi L7.
+5. **Konsistensi aksi**: block kadang di `final_score`<`block_threshold` saat behaviour HIGH (benar utk S2c; tapi benign ICMP keblok di F-008) — perlu ditinjau.
 
-**file: /tmp/claude-1000/-home-gaio-SAGEDRAL-ML-Smart-Adaptive-Guardian-for-Detection-Response-and-Adaptive-Learning-ML/e1516386-d7b1-4ad4-bdc4-f76d68b86969/scratchpad/allclass.txt**
-```text
-model 1.0.1795857736 (cicids2017) — eval per-kelas pada data CICIDS (3000/kelas, in-training/optimistik):
-NORMAL         FP 1.1%   benar 99.3%
-DDoS           det 99.8% benar 99.7%
-PortScan       det 99.9% benar 99.8%
-BruteForce     det 99.8% benar 99.5%
-DoS_Slowloris  det 100%  benar 99.6%
-WebAttack      det 99.0% benar 97.9%
-Botnet         det 70.3% benar 70.2%  <-- LEMAH (training 1949)
-Infiltration   det 47.2% benar 27.8%  <-- SANGAT LEMAH (training 36)
-Exfiltration   TIDAK ADA di CICIDS (ditangani SIG-004 / data sintetis)
-```
+### D. Tugas pengembang (prioritas) — detail §14.4
 
-</details>
+1. **F-017**: emisi flow berkala untuk koneksi aktif berumur-panjang (extractor).
+2. **F-010/F-013/F-014**: korelasi per-DESTINASI multi-protokol + scan terdistribusi + brute force lintas-source.
+3. **F-015**: oversample/augment Botnet+Infiltration; data sintetis utk Exfiltration; kalibrasi threshold.
+4. **F-016/F-018**: inspeksi payload L7 untuk kelas berbasis-konten.
+5. **F-008**: tinjau block-vs-threshold di jalur behaviour.
 
-#### F-016 ❌ FAIL — S6 DoS_Slowloris LIVE tidak terdeteksi — fidelitas generator + model berbasis-flow
-- **Waktu:** 2026-11-28 21:13 · **Oleh:** LNX · **Severity:** medium · **Commit:** `b4407fb`
-- **Status tindak lanjut:** OPEN
-- **Temuan:** S6b: tcpdump live buktikan 201 koneksi TCP 88.245->20.50:80 sampai sensor (3925 paket), TAPI 0 alert. Sebab: (1) attack_slowloris.py + victim 'python -m http.server' tidak menghasilkan profil slowloris nyata — koneksi selesai/tutup cepat (pcap: GET->200 OK->FIN dalam ms), flow mirip HTTP normal -> di-skor NORMAL; CICIDS DoS_Slowloris dibuat tool slowhttptest dgn ribuan koneksi half-open tertahan lama (profil fitur beda). (2) PENTING: model ML pakai 28 fitur FLOW (ukuran paket, timing, flag), BUKAN inspeksi payload -> serangan berbasis-konten (Slowloris lemah, dan WebAttack SQLi/XSS) hanya terdeteksi bila STATISTIK FLOW-nya khas, bukan dari isi payload. Model SENDIRI mendeteksi DoS_Slowloris 99.6% offline (F-015) pada fitur CICIDS -> jadi gap = fidelitas uji live, bukan model. REKOMENDASI: Slowloris/WebAttack live butuh tool nyata (slowhttptest, sqlmap) + victim concurrent (mis. nginx), atau cukup andalkan validasi OFFLINE (F-015) yg sudah membuktikan kemampuan model. S1 pembunуh: S3/S5 flood terdeteksi krn fitur flow volume khas; payload-based tidak.
+**Tool uji tersedia:** `capture_session.sh`, `report_finding.sh`, `eval_model_fp.py`, `eval_all_classes.py`, `lab_prepare.sh`, `mikrotik_api.py`, `victim_server.py`, `attack_*.py`.
 
-<details><summary>Log / bukti</summary>
-
-**$ tcpdump -nr /root/s6b.pcap 'tcp[tcpflags] & tcp-syn != 0' 2>/dev/null | wc -l**
-```text
-402
-```
-
-</details>
-
-#### F-017 ❌ FAIL — S6c DoS_Slowloris NYATA — flow extractor tak memproses koneksi slow-held (GAP pipeline)
-- **Waktu:** 2026-11-28 21:39 · **Oleh:** LNX · **Severity:** high · **Commit:** `cb83d40`
-- **Status tindak lanjut:** OPEN
-- **Temuan:** Victim threaded terverifikasi menahan koneksi (LNX uji 3/3 ditahan). WIN buka 300 koneksi half-open, trickle 9 siklus, 90s penuh, tutup bersih. Paket SAMPAI sensor (dibuktikan S6b tcpdump 201 koneksi). TAPI: sensor hanya mencatat 1 flow (pkts=10, timed out 62s), 0 flow 'completed and queued', 0 alert. Jadi ~299/300 koneksi slow-held TIDAK diemit jadi flow oleh features/extractor.py → tak pernah di-skor → slow-rate DoS LOLOS di pipeline LIVE. Volume rendah (~33pps, jauh di bawah ring 4096) → bukan drop buffer. Model SENDIRI deteksi DoS_Slowloris 99.6% OFFLINE (F-015) → gap ada di EKSTRAKSI/EMISI flow untuk koneksi lama+trickle, bukan di model. Hipotesis (tugas pengembang): extractor emit hanya saat idle-timeout(60s, tak tercapai krn trickle 10s) atau FIN/RST; FIN koneksi slow mungkin tak terproses/terlewat, atau flow lama ter-evict tanpa emit. Investigasi: extractor.py _is_closed/closed_flow_linger/flow_timeout + perilaku untuk koneksi konkuren tertahan. Implikasi keamanan: slowloris (serangan lambat yg memang 'di bawah radar') tak terdeteksi live. CICIDS deteksi karena fiturnya sudah jadi di CSV; pipeline live-nya yg bermasalah.
-
-<details><summary>Log / bukti</summary>
-
-**$ echo 'flow 88.245->20.50:80 diproses: 1 dari 300 koneksi; alert: 0'**
-```text
-flow 88.245->20.50:80 diproses: 1 dari 300 koneksi; alert: 0
-```
-
-</details>
