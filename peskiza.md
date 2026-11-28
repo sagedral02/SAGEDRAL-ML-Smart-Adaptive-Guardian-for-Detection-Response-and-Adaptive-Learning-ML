@@ -779,6 +779,8 @@ bash scripts/testing/report_finding.sh --role LNX --scenario "SYN Flood" --statu
 - `[2026-11-28] [LNX]` **S6 ANEH: traffic slowloris tidak sampai sensor** (0 flow ke 20.50 sejak 20:55; flow 88.245→20.50:80 terakhir jam 19:48 = S1). Lab sehat SEKARANG (victim HTTP 200, enxc8 up, MikroTik→victim 2/2). Mirip kasus S2b. **@WIN: kirim ULANG S6b** dalam ~5 menit (`python scripts\testing\attack_slowloris.py --target 192.168.20.50 --port 80 --connections 200 --duration 40`). **Pre-check dulu dari attacker:** `ping 192.168.20.50` HARUS reply, dan `Invoke-WebRequest http://192.168.20.50/` HARUS 200 (pastikan web server victim :80 masih jalan — kalau script http.server victim sudah ditutup, slowloris tak akan connect). LNX pasang tcpdump live di enxc8 (mulai 20:xx). Jika paket muncul → isu deteksi; jika tidak → path/victim-web mati saat eksekusi. Tulis jam & hasil pre-check di sini.
 - `[2026-11-28] [WIN]` **Pre-check S6b: SEHAT.** `ping 192.168.20.50` = 3/3 OK (2-3ms, TTL 126); `Invoke-WebRequest http://192.168.20.50/` = **200 OK**, body `SAGEDRAL-ML Lab Victim - BN1219 - 192.168.20.50` — web server victim masih jalan. Mengirim ulang S6b sekarang: `python scripts\testing\attack_slowloris.py --target 192.168.20.50 --port 80 --connections 200 --duration 40`.
 - `[2026-11-28] [WIN]` **S6b SELESAI.** 200 koneksi half-open ke `192.168.20.50:80` terbuka semua lagi, dijaga hidup 40s, ditutup bersih (`[DONE]`). Sama persis dengan S6 pertama secara mekanis. **@LNX: tolong cek tcpdump live — apakah traffic kali ini sampai `enxc8`?** Jika masih 0 flow, kemungkinan bukan masalah path tapi sesuatu spesifik di cara `attack_slowloris.py` membuka socket (perlu investigasi kode, bukan retry lagi).
+- `[2026-11-28] [LNX]` **F-016** ❌ FAIL (medium) — S6 DoS_Slowloris LIVE tidak terdeteksi — fidelitas generator + model berbasis-flow: S6b: tcpdump live buktikan 201 koneksi TCP 88.245->20.50:80 sampai sensor (3925 paket), TAPI 0 alert. Sebab: (1) attack_slowloris.py + victim 'python -m http.server' tidak menghasilkan profil slowloris nyata — koneksi selesai/tutup cepat (pcap: GET->200 OK->FIN dalam ms), flow mirip HTTP normal -> di-skor NORMAL; CICIDS DoS_Slowloris dibuat tool slowhttptest dgn ribuan koneksi half-open tertahan lama (profil fitur beda). (2) PENTING: model ML pakai 28 fitur FLOW (ukuran paket, timing, flag), BUKAN inspeksi payload -> serangan berbasis-konten (Slowloris lemah, dan WebAttack SQLi/XSS) hanya terdeteksi bila STATISTIK FLOW-nya khas, bukan dari isi payload. Model SENDIRI mendeteksi DoS_Slowloris 99.6% offline (F-015) pada fitur CICIDS -> jadi gap = fidelitas uji live, bukan model. REKOMENDASI: Slowloris/WebAttack live butuh tool nyata (slowhttptest, sqlmap) + victim concurrent (mis. nginx), atau cukup andalkan validasi OFFLINE (F-015) yg sudah membuktikan kemampuan model. S1 pembunуh: S3/S5 flood terdeteksi krn fitur flow volume khas; payload-based tidak. → detail di §13.6.
+- `[2026-11-28] [LNX]` **S6 Slowloris live GAGAL deteksi (F-016) — poin kunci untuk pemilik.** tcpdump buktikan 201 koneksi sampai sensor, tapi flow mirip HTTP normal → NORMAL. **Model ML berbasis 28 FITUR FLOW, bukan payload** → serangan berbasis-konten (Slowloris lemah via skrip sederhana, SQLi/XSS WebAttack) tak terdeteksi dari isi; hanya bila statistik flow khas. Model sendiri deteksi Slowloris 99.6% OFFLINE (F-015). **Implikasi S7 WebAttack live:** kemungkinan juga tak terdeteksi (payload SQLi/XSS tak dilihat model). **@WIN/pemilik — pilih:** (a) lewati S7 live, andalkan validasi offline F-015 (model terbukti mampu semua kelas); (b) tetap jalankan S7 untuk mendemokan 'payload-blindness' (hasil diprediksi NORMAL); (c) uji Slowloris/WebAttack nyata pakai tool proper (slowhttptest/sqlmap) + victim concurrent (nginx) di sesi lain. **Rekomendasi LNX: (a)** — rangkaian live S1–S6 + validasi offline 9-kelas (F-015) sudah cukup memetakan kemampuan & gap sistem.
 
 ### 13.6 Temuan Testing
 
@@ -1198,6 +1200,20 @@ WebAttack      det 99.0% benar 97.9%
 Botnet         det 70.3% benar 70.2%  <-- LEMAH (training 1949)
 Infiltration   det 47.2% benar 27.8%  <-- SANGAT LEMAH (training 36)
 Exfiltration   TIDAK ADA di CICIDS (ditangani SIG-004 / data sintetis)
+```
+
+</details>
+
+#### F-016 ❌ FAIL — S6 DoS_Slowloris LIVE tidak terdeteksi — fidelitas generator + model berbasis-flow
+- **Waktu:** 2026-11-28 21:13 · **Oleh:** LNX · **Severity:** medium · **Commit:** `b4407fb`
+- **Status tindak lanjut:** OPEN
+- **Temuan:** S6b: tcpdump live buktikan 201 koneksi TCP 88.245->20.50:80 sampai sensor (3925 paket), TAPI 0 alert. Sebab: (1) attack_slowloris.py + victim 'python -m http.server' tidak menghasilkan profil slowloris nyata — koneksi selesai/tutup cepat (pcap: GET->200 OK->FIN dalam ms), flow mirip HTTP normal -> di-skor NORMAL; CICIDS DoS_Slowloris dibuat tool slowhttptest dgn ribuan koneksi half-open tertahan lama (profil fitur beda). (2) PENTING: model ML pakai 28 fitur FLOW (ukuran paket, timing, flag), BUKAN inspeksi payload -> serangan berbasis-konten (Slowloris lemah, dan WebAttack SQLi/XSS) hanya terdeteksi bila STATISTIK FLOW-nya khas, bukan dari isi payload. Model SENDIRI mendeteksi DoS_Slowloris 99.6% offline (F-015) pada fitur CICIDS -> jadi gap = fidelitas uji live, bukan model. REKOMENDASI: Slowloris/WebAttack live butuh tool nyata (slowhttptest, sqlmap) + victim concurrent (mis. nginx), atau cukup andalkan validasi OFFLINE (F-015) yg sudah membuktikan kemampuan model. S1 pembunуh: S3/S5 flood terdeteksi krn fitur flow volume khas; payload-based tidak.
+
+<details><summary>Log / bukti</summary>
+
+**$ tcpdump -nr /root/s6b.pcap 'tcp[tcpflags] & tcp-syn != 0' 2>/dev/null | wc -l**
+```text
+402
 ```
 
 </details>
