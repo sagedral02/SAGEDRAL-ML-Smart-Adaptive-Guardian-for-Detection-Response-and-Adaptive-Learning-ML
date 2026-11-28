@@ -47,6 +47,13 @@ class _SourceState:
         self.last_seen = 0.0
 
 
+# (timestamp, src_ip, dst_port) — one entry per failed probe hitting a
+# destination, used by BEH-001b to spot distributed port scans where each
+# source only probes a handful of ports (so BEH-001's per-source count never
+# crosses `port_scan_distinct_ports`).
+_DestProbe = Tuple[float, str, int]
+
+
 class BehaviorTracker:
     """Sliding-window per-source and per-destination behaviour tracker."""
 
@@ -60,6 +67,8 @@ class BehaviorTracker:
         new_flows_threshold: int = 400,
         target_flood_threshold: int = 300,
         target_flood_any_protocol_threshold: int = 300,
+        distributed_scan_distinct_sources: int = 15,
+        distributed_scan_distinct_ports: int = 15,
         max_tracked_sources: int = 20000,
         enabled: bool = True,
     ) -> None:
@@ -80,6 +89,20 @@ class BehaviorTracker:
         self.target_flood_any_protocol_threshold = max(
             2, int(target_flood_any_protocol_threshold)
         )
+        # F-010 fix: a distributed port scan (many spoofed sources, each
+        # probing only a few ports of ONE destination) defeats BEH-001
+        # because no single source ever crosses port_scan_distinct_ports.
+        # These two thresholds gate BEH-001b: it fires only when BOTH the
+        # number of distinct sources AND the number of distinct ports
+        # probed on one destination cross their threshold in the window,
+        # so a handful of legitimate clients hitting a few ports (e.g.
+        # normal web traffic) never trips it.
+        self.distributed_scan_distinct_sources = max(
+            2, int(distributed_scan_distinct_sources)
+        )
+        self.distributed_scan_distinct_ports = max(
+            2, int(distributed_scan_distinct_ports)
+        )
         self.max_tracked_sources = max(100, int(max_tracked_sources))
         self._sources = {}  # type: Dict[str, _SourceState]
         self._targets = defaultdict(deque)  # type: Dict[str, Deque[float]]
@@ -88,6 +111,10 @@ class BehaviorTracker:
         # BEH-005b to catch floods that BEH-005's SYN-only tracking misses.
         self._targets_any = defaultdict(deque)  # type: Dict[str, Deque[float]]
         self._target_any_alerted = {}  # type: Dict[str, float]
+        # dst_ip -> deque[(timestamp, src_ip, dst_port)] of failed probes,
+        # used by BEH-001b to spot distributed scans across many sources.
+        self._dest_probes = defaultdict(deque)  # type: Dict[str, Deque[_DestProbe]]
+        self._dest_scan_alerted = {}  # type: Dict[str, float]
         self._lock = threading.Lock()
 
     @classmethod
@@ -104,6 +131,12 @@ class BehaviorTracker:
             target_flood_threshold=section.get("target_flood_threshold", 300),
             target_flood_any_protocol_threshold=section.get(
                 "target_flood_any_protocol_threshold", 300
+            ),
+            distributed_scan_distinct_sources=section.get(
+                "distributed_scan_distinct_sources", 15
+            ),
+            distributed_scan_distinct_ports=section.get(
+                "distributed_scan_distinct_ports", 15
             ),
             max_tracked_sources=section.get("max_tracked_sources", 20000),
         )
@@ -165,6 +198,30 @@ class BehaviorTracker:
                 result.add("BEH-001", "PortScan", "HIGH")
             elif len(failed_targets) >= self.port_scan_distinct_ports // 2:
                 result.add("BEH-001", "PortScan", "MEDIUM")
+
+            # F-010 fix (BEH-001b): distributed port scan — one destination
+            # probed on many distinct ports by many distinct (often
+            # spoofed) sources. BEH-001 above tracks per-SOURCE history and
+            # never fires if each source only touches a few ports; this
+            # tracks per-DESTINATION history across all sources instead.
+            if failed and dst_ip:
+                probes = self._dest_probes[dst_ip]
+                probes.append((now, src_ip, dst_port))
+                while probes and probes[0][0] < cutoff:
+                    probes.popleft()
+                distinct_sources = {p[1] for p in probes}
+                distinct_ports = {p[2] for p in probes}
+                if (
+                    len(distinct_sources) >= self.distributed_scan_distinct_sources
+                    and len(distinct_ports) >= self.distributed_scan_distinct_ports
+                ):
+                    last_scan = self._dest_scan_alerted.get(dst_ip, 0.0)
+                    if now - last_scan >= self.window:
+                        self._dest_scan_alerted[dst_ip] = now
+                        result.add("BEH-001b", "PortScan", "HIGH")
+                        result.source_reliable = False
+                if len(self._dest_probes) > self.max_tracked_sources:
+                    self._prune_targets(cutoff)
 
             unanswered_count = sum(1 for e in events if e[5])
             if unanswered_count >= self.syn_unanswered_threshold:
@@ -230,6 +287,11 @@ class BehaviorTracker:
         for key in [k for k, v in self._targets_any.items() if not v or v[-1] < cutoff]:
             self._targets_any.pop(key, None)
             self._target_any_alerted.pop(key, None)
+        for key in [
+            k for k, v in self._dest_probes.items() if not v or v[-1][0] < cutoff
+        ]:
+            self._dest_probes.pop(key, None)
+            self._dest_scan_alerted.pop(key, None)
 
     def tracked_sources(self) -> int:
         with self._lock:
@@ -244,6 +306,8 @@ class BehaviorTracker:
                 self._target_alerted.clear()
                 self._targets_any.clear()
                 self._target_any_alerted.clear()
+                self._dest_probes.clear()
+                self._dest_scan_alerted.clear()
             else:
                 for ip in ips:
                     self._sources.pop(ip, None)

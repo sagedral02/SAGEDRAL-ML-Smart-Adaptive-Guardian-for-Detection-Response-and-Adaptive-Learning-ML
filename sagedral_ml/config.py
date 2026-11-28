@@ -69,6 +69,11 @@ DEFAULT_CONFIG_DICT: Dict[str, Any] = {
         # F-013 fix: any-protocol (TCP/UDP/ICMP) flow volume per destination,
         # independent of the SYN-only target_flood_threshold above.
         "target_flood_any_protocol_threshold": 300,
+        # F-010 fix: distributed port scan — fires only when a destination
+        # sees failed probes from at least this many distinct sources AND
+        # covering at least this many distinct ports in the same window.
+        "distributed_scan_distinct_sources": 15,
+        "distributed_scan_distinct_ports": 15,
         "max_tracked_sources": 20000,
     },
     "signature": {
@@ -238,6 +243,8 @@ brute_force_ports = [21, 22, 23, 3389, 5900]
 new_flows_threshold = 400               # New flows per window from one source => flood
 target_flood_threshold = 300            # Unanswered SYN flows per window towards one destination
 target_flood_any_protocol_threshold = 300  # F-013: any-protocol (TCP/UDP/ICMP) flows per window towards one destination
+distributed_scan_distinct_sources = 15  # F-010: distinct sources probing one destination in-window => distributed scan
+distributed_scan_distinct_ports = 15    # F-010: AND distinct ports probed on that destination in-window
 max_tracked_sources = 20000
 
 [signature]
@@ -397,6 +404,8 @@ class Config:
         "behavior.new_flows_threshold",
         "behavior.target_flood_threshold",
         "behavior.target_flood_any_protocol_threshold",
+        "behavior.distributed_scan_distinct_sources",
+        "behavior.distributed_scan_distinct_ports",
         "behavior.max_tracked_sources",
         "signature.enabled",
         "signature.custom_rules_file",

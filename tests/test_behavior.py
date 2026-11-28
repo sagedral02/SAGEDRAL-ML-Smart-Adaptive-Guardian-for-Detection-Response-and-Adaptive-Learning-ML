@@ -100,3 +100,75 @@ def test_tcp_syn_flood_still_detected_via_beh005_unchanged():
             assert result.source_reliable is False
             break
     assert matched_any
+
+
+def _failed_tcp_probe_vector(dst_port: int) -> dict:
+    """A short, unanswered TCP SYN probe — a single scan packet (F-010's
+    spoofed_portscan.py sends exactly this: 1 SYN per probe, per source).
+    """
+    return {
+        "dst_port": dst_port,
+        "protocol": 6,
+        "total_fwd_packets": 1,
+        "total_bwd_packets": 0,
+        "syn_flag_count": 1,
+        "rst_flag_count": 0,
+    }
+
+
+def test_distributed_port_scan_is_detected_via_beh001b():
+    """F-010 regression: spoofed_portscan.py (original S2) used a DIFFERENT
+    random source IP per probe, so each source only ever touched ONE port
+    and BEH-001's per-source distinct-port count never crossed its
+    threshold — the scan was invisible. BEH-001b correlates by destination
+    across all sources and must catch this pattern.
+    """
+    tracker = BehaviorTracker(
+        window_seconds=60,
+        port_scan_distinct_ports=20,  # unreachable per-source in this test
+        distributed_scan_distinct_sources=10,
+        distributed_scan_distinct_ports=10,
+    )
+    now = 4_000_000.0
+    matched_any = False
+    for i in range(30):
+        # Every probe: new spoofed source, new destination port — exactly
+        # spoofed_portscan.py's default behaviour without --src-ip.
+        result = tracker.observe(
+            src_ip=f"203.0.113.{i}",
+            dst_ip="192.168.20.50",
+            vector=_failed_tcp_probe_vector(dst_port=1000 + i),
+            now=now + i * 0.02,
+        )
+        assert "BEH-001" not in result.matched_rules, (
+            "per-source BEH-001 should never fire here (1 port per source)"
+        )
+        if "BEH-001b" in result.matched_rules:
+            matched_any = True
+            assert result.source_reliable is False
+            assert "PortScan" in result.attack_types
+            break
+
+    assert matched_any, "distributed port scan across many sources was not detected (F-010)"
+
+
+def test_distributed_scan_requires_both_sources_and_ports_thresholds():
+    """A handful of distinct sources hammering the SAME one or two ports
+    (e.g. ordinary clients retrying a connection) must not be mistaken for
+    a distributed scan — BEH-001b needs breadth in both dimensions.
+    """
+    tracker = BehaviorTracker(
+        window_seconds=60,
+        distributed_scan_distinct_sources=5,
+        distributed_scan_distinct_ports=10,
+    )
+    now = 5_000_000.0
+    for i in range(20):
+        result = tracker.observe(
+            src_ip=f"198.51.100.{i}",
+            dst_ip="192.168.20.50",
+            # Only 2 distinct ports no matter how many sources hit them.
+            vector=_failed_tcp_probe_vector(dst_port=80 + (i % 2)),
+            now=now + i * 0.02,
+        )
+        assert "BEH-001b" not in result.matched_rules
