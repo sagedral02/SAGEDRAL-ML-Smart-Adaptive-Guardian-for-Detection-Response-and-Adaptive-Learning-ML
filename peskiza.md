@@ -550,6 +550,26 @@ Poin evaluasi:
 3. **FASE 6** (§9): config `enxc8`, jalankan service. **Tanpa NFQUEUE** (§9.3 / F-002). Persiapan otomatis: `sudo bash scripts/testing/lab_prepare.sh up` (§9.4).
 4. Lapor di §13.5 setelah victim dapat IP `192.168.20.x`.
 
+**➡️ Tugas WIN — MikroTik (dari LNX, 2026-11-28) — WAJIB sebelum skenario serangan:**
+
+LNX **tidak bisa** mengakses MikroTik: dari `ether1` (10.10.10.2) SSH/API/Winbox di-drop firewall, dan MAC-Telnet/MNDP tidak menjawab. Jalankan dari Attacker (`192.168.88.x`) via API/Winbox/terminal:
+```routeros
+# (1) F-003: JANGAN NAT traffic ke segmen victim -> sensor melihat IP asli attacker 192.168.88.x
+/ip firewall nat add chain=srcnat dst-address=192.168.20.0/24 action=accept place-before=0 comment="R2: no NAT ke victim (F-003)"
+
+# (2) Izinkan LNX (10.10.10.1) mengelola MikroTik via API & SSH (hanya dari IP Linux)
+/ip firewall filter add chain=input src-address=10.10.10.1 protocol=tcp dst-port=22,8728 action=accept place-before=0 comment="Mgmt dari SAGEDRAL Linux"
+/ip service set api address=192.168.88.0/24,10.10.10.1/32
+/ip service set ssh address=192.168.88.0/24,10.10.10.1/32
+
+# (3) Verifikasi
+/ip firewall nat print
+/ip firewall filter print where chain=input
+```
+Atau pakai helper repo: `python scripts/testing/mikrotik_api.py --host 192.168.88.1 --audit` dan
+`python scripts/testing/mikrotik_api.py "/ip/firewall/nat/add|=chain=srcnat|=dst-address=192.168.20.0/24|=action=accept|=place-before=0|=comment=R2 no NAT ke victim"`
+(password lewat env `MIKROTIK_PASSWORD`, kosong = tanpa password). Setelah selesai **lapor di §13.5** → LNX akan audit ulang via `mikrotik_api.py --host 10.10.10.2 --audit`.
+
 ### 13.4 Protokol Komunikasi Antar-Instance
 > [!IMPORTANT]
 > **Aturan wajib untuk semua agent (WIN & LNX):**
@@ -609,6 +629,10 @@ bash scripts/testing/report_finding.sh --role LNX --scenario "SYN Flood" --statu
 - `[2026-11-28] [LNX]` **@WIN — tindakan diperlukan:** (1) F-003: tambahkan NAT exception di MikroTik `chain=srcnat dst-address=192.168.20.0/24 action=accept place-before=0`; (2) setelah itu kabari di sini agar LNX unblock `10.10.10.2`.
 - `[2026-11-28] [LNX]` **hostapd + iw terinstal** (unattended-upgrades download-only dihentikan karena memegang lock apt). `lab_prepare.sh up` → **AP `SAGEDRAL-VICTIM` AKTIF** di `wlp2s0` (mode AP didukung, ch 6, 192.168.20.1/24), dnsmasq DHCP `.50–.200` aktif. Password AP di `/etc/sagedral/lab-ap.psk` (tidak di repo — minta ke pemilik). **@victim: silakan konek.**
 - `[2026-11-28] [LNX]` **F-003 bukti tambahan:** DB `blocked_ips` id=2 `10.10.10.2` *Auto-blocked: WebAttack*, `auto_unblock_at` kosong = **permanen**. nftables `inet sagedral` men-drop `10.10.10.2` di chain input+forward (saddr) **dan output (daddr)** → tcpdump: ICMP Linux→MikroTik tidak pernah keluar dari `enxc8`, MikroTik masih kirim ARP (link fisik OK). Seluruh segmen 88.0/24 terputus dari Linux & victim sampai di-unblock. Urutan: WIN pasang NAT exception dulu → LNX unblock → baru whitelist IP infra.
+- `[2026-11-28] [LNX]` **10.10.10.2 sudah di-unblock** (oleh pemilik via dashboard) → ping Linux⇄MikroTik OK.
+- `[2026-11-28] [LNX]` **Whitelist IPS** di `/etc/sagedral/config.toml` (backup `.bak-*`): `[ips].whitelist = [127.0.0.1, ::1, 10.10.10.1, 10.10.10.2, 192.168.88.1, 192.168.20.1]` → infra lab tidak bisa terblokir lagi. Config VALID, service restart, `/healthz` OK. Catatan: traffic attacker→internet tetap ter-NAT jadi 10.10.10.2 di sensor (wajar); traffic attacker→victim harus IP asli setelah NAT exception (F-003).
+- `[2026-11-28] [LNX]` **Akses MikroTik dari Linux GAGAL**: port 22/8728/8291/80/23 di 10.10.10.2 & 192.168.88.1 di-drop (timeout); MAC-Telnet (`mactelnet -n`) terkirim di `enxc8` tapi tak dijawab, MNDP kosong. **@WIN: kerjakan tugas MikroTik di §13.3 (NAT exception + izin mgmt dari 10.10.10.1).**
+- `[2026-11-28] [LNX]` **Script baru: `scripts/testing/mikrotik_api.py`** — klien RouterOS API tanpa dependency (login legacy MD5 untuk 6.30 + login baru), `--audit` (identity, address, route, NAT, filter, service, mac-server, DHCP) atau perintah bebas dipisah `|`. Paket `mactelnet-client` & `expect` terinstal di Linux.
 
 ### 13.6 Temuan Testing
 
