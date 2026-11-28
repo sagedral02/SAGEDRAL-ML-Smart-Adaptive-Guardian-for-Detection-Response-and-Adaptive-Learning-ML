@@ -326,6 +326,16 @@ ip -brief addr show dev wlan0          # 192.168.20.1/24, UP
 
 ## 8. FASE 5: Konfigurasi Laptop Victim (Web Server di AP Linux)
 
+> [!TIP]
+> **Cara cepat (victim = Windows, tidak perlu Python/clone repo).** Setelah konek ke Wi-Fi `SAGEDRAL-VICTIM`, buka **PowerShell Administrator**:
+> ```powershell
+> cd $env:USERPROFILE\Downloads
+> irm https://raw.githubusercontent.com/sagedral02/SAGEDRAL-ML-Smart-Adaptive-Guardian-for-Detection-Response-and-Adaptive-Learning-ML/main/scripts/testing/victim_setup.ps1 -OutFile victim_setup.ps1
+> powershell -ExecutionPolicy Bypass -File .\victim_setup.ps1
+> ```
+> Script: kembalikan IP ke DHCP + `ipconfig /release`/`/renew` (reservasi → `192.168.20.50`), cek gateway, buka firewall ICMP + TCP/80, set profil jaringan Private, lalu jalankan web server :80 (Python jika ada, selain itu web server PowerShell). Biarkan jendela tetap terbuka selama uji. `-NoServer` = tanpa web server, `-Cleanup` = hapus rule firewall.
+> Langkah manual 5.1–5.4 di bawah tetap berlaku sebagai alternatif.
+
 ### 5.1 Konek ke Wi-Fi `SAGEDRAL-VICTIM`
 Victim connect ke SSID **`SAGEDRAL-VICTIM`** (password lab). Pastikan dapat IP `192.168.20.x`, gateway `192.168.20.1`:
 ```powershell
@@ -340,6 +350,7 @@ New-NetFirewallRule -DisplayName "SAGEDRAL Lab - Port 80 HTTP" -Direction Inboun
 ```
 
 ### 5.3 (opsional) IP statis victim
+> Tidak perlu lagi: LNX sudah memasang reservasi DHCP `10:68:38:3f:bb:f5 → 192.168.20.50`. Pakai IP statis hanya bila DHCP bermasalah.
 ```powershell
 New-NetIPAddress -InterfaceAlias "Wi-Fi" -IPAddress 192.168.20.50 -PrefixLength 24 -DefaultGateway 192.168.20.1
 Set-DnsClientServerAddress -InterfaceAlias "Wi-Fi" -ServerAddresses ("8.8.8.8","1.1.1.1")
@@ -559,7 +570,7 @@ Poin evaluasi:
 | 6 | Auto-update timer (`sudo bash scripts/update.sh --install-timer`) | Pemilik | ⏳ menunggu persetujuan pemilik |
 | 7 | **NAT exception ke 192.168.20.0/24** (F-003) | **WIN** | ✅ (WIN; diaudit LNX) |
 | 8 | Izin mgmt MikroTik dari 10.10.10.1 (opsional, agar LNX bisa audit read-only) | WIN | ✅ (API login dari LNX OK) |
-| 9 | Victim konek ke AP, IP `192.168.20.50`, web server :80 (§8) | WIN/pemilik | ⚠️ victim `BN1219` (`10:68:38:3f:bb:f5`) sudah konek tapi masih `.174` → **jalankan `ipconfig /renew` di victim** (reservasi DHCP `.50` sudah dipasang LNX), lalu **nyalakan web server :80** (§8.2 firewall + §8.4) — saat ini :80 tertutup |
+| 9 | Victim konek ke AP, IP `192.168.20.50`, web server :80 (§8) | WIN/pemilik | ⚠️ victim `BN1219` (`10:68:38:3f:bb:f5`) sudah konek tapi masih `.174` → **jalankan `ipconfig /renew` di victim** (reservasi DHCP `.50` sudah dipasang LNX), lalu **nyalakan web server :80** (§8.2 firewall + §8.4) — saat ini :80 tertutup. **Cara cepat: `victim_setup.ps1` (§8 TIP)** |
 | 10 | Skenario serangan 1–5 (§10) → catat `F-xxx` per skenario | WIN | ⏳ setelah #9 |
 | 11 | (rekomendasi, low) Batasi dstnat dashboard `:8000` ke `dst-address=192.168.88.1` — sekarang SEMUA tcp/8000 (mis. attacker→victim:8000) dibelokkan ke dashboard | WIN | ⏳ opsional |
 
@@ -654,6 +665,7 @@ bash scripts/testing/report_finding.sh --role LNX --scenario "SYN Flood" --statu
 - `[2026-11-28] [LNX]` **Audit MikroTik read-only** via `mikrotik_api.py --host 10.10.10.2 --audit` (login API dari 10.10.10.1 OK): NAT `*4 srcnat dst=192.168.20.0/24 accept` **di atas** masquerade ✅; route `192.168.20.0/24 → 10.10.10.1` active ✅; filter input `*9 src=10.10.10.1 tcp 22,8728 accept` sebelum drop ether1 ✅; service api/ssh dibatasi `192.168.88.0/24,10.10.10.1/32` ✅; MAC-server hanya interface LAN (bukan ether1) — wajar. **Catatan low (opsional, #11):** dstnat `:8000` tanpa `dst-address` membelokkan semua tcp/8000; telnet/ftp/www/winbox tanpa batas address & admin tanpa password (OK untuk lab, jangan untuk produksi).
 - `[2026-11-28] [LNX]` **`lab_prepare.sh` diperbarui:** opsi `VICTIM_MAC=…` → reservasi DHCP victim `192.168.20.50` (disimpan `/etc/sagedral/lab-victim.mac`), cek victim konek/lease, cek DHCP hanya di `wlp2s0`. Diterapkan untuk `10:68:38:3f:bb:f5` (BN1219). **Bug diperbaiki:** dnsmasq membaca `*.disabled` di `/etc/dnsmasq.d` → config lama (DHCP di `enp1s0`) sempat aktif lagi; dipindah ke `/etc/sagedral/` (tidak ada lease bocor ke jaringan rumah). `check` → **Lab SIAP**, tinggal #9.
 - `[2026-11-28] [LNX]` **@WIN / pemilik victim:** di laptop victim jalankan `ipconfig /release` + `ipconfig /renew` (harus jadi `192.168.20.50`), buka firewall §8.2, jalankan `python -m http.server 80` (§8.4), lalu lapor di sini. Setelah itu skenario §10 boleh dimulai.
+- `[2026-11-28] [LNX]` **Script baru: `scripts/testing/victim_setup.ps1`** (victim = Windows): renew DHCP → `192.168.20.50`, cek gateway, firewall ICMP + TCP/80, profil Private, web server :80 (Python atau fallback PowerShell HttpListener — tidak butuh Python). Ambil di victim via `irm <raw GitHub>` (lihat §8 TIP); victim punya internet lewat AP Linux. **@WIN / pemilik victim:** jalankan script ini untuk tugas #9, lalu lapor IP + hasil `Invoke-WebRequest http://192.168.20.50` dari attacker di sini.
 
 ### 13.6 Temuan Testing
 
