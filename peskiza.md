@@ -818,6 +818,7 @@ bash scripts/testing/report_finding.sh --role LNX --scenario "SYN Flood" --statu
   - **Verifikasi:** `pytest tests/` penuh → **234/234 passed**.
   - **@LNX:** `git pull` + `update.sh`. Item #9 lain yang masih terbuka (tidak bisa dikerjakan tanpa akses mesin Linux): F-001 (clone repo ke `/opt/sagedral-ml/src` saat produksi vs unit systemd saat ini), F-008 (tinjau jalur behaviour-vs-threshold — perlu keputusan produk: apakah behaviour HIGH harus selalu memaksa block, lihat catatan di bawah).
   - **Catatan F-008 (belum diubah, perlu keputusan pemilik):** `decision_engine.py` saat ini membiarkan behaviour severity HIGH memaksa `action=BLOCK` walau `final_score < block_threshold` (begitulah S2c bisa blok PortScan HIGH meski score cuma 0.3). Ini **disengaja** dan benar untuk serangan nyata (S2c), tapi juga sebabnya F-008 (ICMP benign) sempat ke-block. Opsi: (a) biarkan — risiko sesekali FP seperti F-008, tapi menangkap serangan low-ML-score seperti S2c; (b) hanya biarkan behaviour HIGH memaksa block utk rule tertentu yang reliable (bukan semua BEH-*); (c) naikkan ambang severity→action mapping. **Belum saya ubah** karena ini trade-off produk, bukan bug murni — menunggu arahan sebelum mengubah.
+- `[2026-11-28] [LNX]` **REVIEW pekerjaan agent dev — SESUAI plan & benar.** `1b89857` (F-017 active-flow-timeout CICFlowMeter-style + F-013 BEH-005b any-protocol flood), `ecd6e27` (F-006 retry interface+backoff, tak pindah diam-diam ke bridge), `f8fab9f` (ops#9 PostgreSQL restore via psql + uninstall PRESERVE data PG). **Semua punya unit test; 39 test (behavior/extractor/cli/core_paths) LOLOS** (pytest kupasang; dev-env belum ada → saran installer sertakan dev-deps). Review kode: pendekatan tepat. Service restart dgn kode baru → active + healthz OK, tanpa error. **6 test API gagal `ConfigError` = PRA-ADA (bukan regresi dev), perlu fixture diperbaiki utk CI.** **SISA (kriteria terima §18.B): re-run LIVE S4 (UDP→BEH-005b) & S6c (slowloris→active-timeout) lewat sensor — butuh WIN.** Status kode F-006/F-013/F-017 → FIXED.
 
 ### 13.6 Temuan Testing
 
@@ -966,7 +967,7 @@ Infiltration|1|0.997|0.997
 
 #### F-006 ❌ FAIL — Capture — fallback interface saat dongle hilang
 - **Waktu:** 2026-11-28 18:08 · **Oleh:** LNX · **Severity:** high · **Commit:** `633ecff`
-- **Status tindak lanjut:** OPEN
+- **Status tindak lanjut:** FIXED (agent dev) — `ecd6e27`: `main.py _wait_for_explicit_interface` retry+backoff sebelum fallback. Test lolos.
 - **Temuan:** Saat interface capture yang dikonfigurasi (enxc817f57cadc8) hilang, main.py auto-detect interface lain (enp1s0, lalu bridge Docker br-0799e0702c1d) TANPA berhenti/alert. Akibatnya sensor menginspeksi jaringan yang salah dan IPS memblokir container Docker 172.21.0.2 (ML 0.999, Unknown_Anomaly). Setelah dongle kembali, sniffer baru pindah ke enxc8 saat service restart. Saran: jika capture.interface diisi eksplisit, jangan fallback — tunggu/retry interface tsb + emit status unhealthy; atau exclude bridge docker/veth dari kandidat auto-detect.
 
 <details><summary>Log / bukti</summary>
@@ -1181,7 +1182,7 @@ paket src 203.0.113.77 di enxc8: 100 ke 100 port unik
 
 #### F-013 ❌ FAIL — Skenario 4 (UDP Flood spoofed) TIDAK terdeteksi — gap korelasi volume UDP per-tujuan
 - **Waktu:** 2026-11-28 20:42 · **Oleh:** LNX · **Severity:** high · **Commit:** `79c57cb`
-- **Status tindak lanjut:** OPEN
+- **Status tindak lanjut:** FIXED (agent dev) — `1b89857`: `behavior.py` BEH-005b korelasi semua-protokol per-tujuan. Test lolos. **Verifikasi live: ulang S4.**
 - **Temuan:** 3398 UDP ke 20.50:53 (source+sport acak per-paket = 3398 flow 1-paket) sampai sensor, 0 alert, blocklist tak bertambah. Sebab: (1) SIG-007 UDP flood butuh >=50 fwd pkt dalam SATU flow (5-tuple) -> tiap flow 1 paket, tak terpicu; (2) BEH-005 (flood per-tujuan) HANYA menghitung unanswered SYN (proto=6 TCP), UDP proto=17 tidak dihitung; (3) BEH-004 per-source (>=400 flow) tak terpicu krn source tersebar. Jadi UDP flood spoofed LOLOS total — gap serupa F-010 tapi untuk UDP. FIX (agent pengembang): perluas BEH-005 / tambah BEH baru untuk korelasi VOLUME paket (TCP+UDP+ICMP) per-DESTINASI per-window, bukan hanya unanswered SYN; infrastruktur self._targets[dst_ip] di behavior.py sudah ada, tinggal increment untuk semua protokol rate-tinggi. Bisa juga aktifkan rate_limit_* di [ips]. Verifikasi: 3398 src+sport unik -> 20.50:53.
 
 <details><summary>Log / bukti</summary>
@@ -1349,7 +1350,7 @@ Normal FP 1.1% · DDoS 99.7% · PortScan 99.8% · BruteForce 99.5% · DoS_Slowlo
 2. **[Keamanan]** Review `config.toml` perms (0640 root:sagedral — sudah), rahasia tak masuk repo (sudah: `.gitignore`/file secret). Set `listen_addresses=localhost` + `scram-sha-256` PG. Opsional: isi `[auth].secret_key` manual (≥32 char) untuk multi-node konsisten.
 3. **[Model] Retrain gabungan + ketidakseimbangan + ADAPTIF auto-retrain-on-drift (F-005/F-015, §14.4, §14.5)** — Kriteria: `eval_all_classes.py` Botnet/Infiltration naik; `eval_model_fp.py` FP lab turun; PSI (§17.B) turun < limit setelah baseline.
 4. **[Deteksi] Tutup gap korelasi (F-010/F-013/F-014, §14.4)** — korelasi per-destinasi multi-protokol + scan terdistribusi. Kriteria: ulang S2/S4/S5 (spoofed) → terdeteksi.
-5. **[Pipeline] Flow slow-held (F-017, §14.4)** — emisi flow berkala koneksi panjang. Kriteria: ulang S6c → DoS_Slowloris terdeteksi live.
+5. **[Pipeline] Flow slow-held (F-017, §14.4)** ✅ kode+test (dev `1b89857` active-flow-timeout). Kriteria SISA: ulang S6c → DoS_Slowloris terdeteksi live.
 6. **[Dashboard] Notifikasi persisten + riwayat blokir + penjelasan drift + realtime frontend (§17.A/B/C/D-sisa)** — butuh `node`/rebuild. Kriteria: alert masuk saat tab aktif muncul & tersimpan; Blocked IPs tampilkan riwayat; drift informatif; grafik live label relatif.
 7. **[UI] Redesign SentinelOne-grade (§17.F)** — skill `dataviz`+`artifact-design`; anti-slop.
 8. **[Payload] Inspeksi L7 untuk WebAttack (F-016/F-018)** — opsional/berat; atau terima deteksi berbasis flow.
