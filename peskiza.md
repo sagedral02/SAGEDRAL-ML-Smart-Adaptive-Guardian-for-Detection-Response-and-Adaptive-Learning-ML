@@ -576,7 +576,8 @@ Poin evaluasi:
 | 12 | Matikan klien **BitTorrent** di perangkat segmen `192.168.88.x` selama uji — sensor mencatat ±186 flow UDP/6881 per 10 menit (noise, bisa memicu alert palsu & mengotori dataset) | WIN/pemilik | ⏳ sebelum #10 |
 | 13 | Capture log sesi uji ke `sagedral-ml.log` (`capture_session.sh`) | LNX | ✅ siap — LNX `start` sebelum serangan, `mark` per skenario, `stop --push` sesudahnya |
 | 14 | **Perbaiki F-005 (ML false positive ~0.999 pada traffic normal)** & F-006 (fallback interface) — bukti di `sagedral-ml.log` | agent perbaikan | ⏳ prioritas tinggi (Skenario 1 baseline diprediksi gagal) |
-| 15 | **Training ulang model dengan CICIDS2017** (`~/MachineLearningCSV.zip` → `/var/lib/sagedral-ml/datasets/MachineLearningCVE`) + rekam baseline normal lab 10 menit | LNX | 🔄 berjalan — **WIN: JANGAN menyerang dulu** sampai LNX lapor selesai |
+| 15 | **Training ulang model dengan CICIDS2017** (`~/MachineLearningCSV.zip`) | LNX | ✅ model `1.0.1795857736` (`cicids2017`) AKTIF — FP lab turun 97.5% → 10% |
+| 16 | **Skenario 1 (traffic normal) dari attacker ±10–15 menit** sambil LNX merekam baseline → training gabungan CICIDS + baseline lab untuk menekan FP 10% sisanya | WIN + LNX | ⏳ **berikutnya** (sebelum skenario 2–5) |
 
 **Alur per sesi uji:** WIN `git pull` → kerjakan tugas → catat di §13.5/§13.6 → push → LNX `git pull` + `sudo bash scripts/update.sh` (jika ada perubahan kode) → LNX lampirkan log sisi sensor (`report_finding.sh --journal 80 --alerts 20`) → push.
 
@@ -640,6 +641,11 @@ sudo bash scripts/testing/capture_session.sh stop --push               # akhiri 
 ```
 Isi `sagedral-ml.log` (secret disensor): header (commit, interface sniffer aktif, health) → **1** timeline marker → **2** ringkasan & agregat alert → **3** detail alert dari DB → **4** blokir DB + nftables → **5** ERROR/Traceback → **6** WARNING dikelompokkan → **7** keputusan deteksi/IPS → **8** flow segmen lab (88.x/20.x) → **9** noise non-lab per port → **10** state sistem (config, lab check, counter firewall, AP) → **11** log mentah terakhir. Slice berbasis **offset byte** log (jam sistem pernah melompat). pcap ring-buffer lokal di `/var/lib/sagedral-ml/pcap/` (**tidak** di-commit). **Agent perbaikan:** `git pull` → baca `sagedral-ml.log` bagian 2–6 → perbaiki → catat `FIXED` di §13.6.
 
+**Evaluasi model offline (FP di traffic nyata):**
+```bash
+sudo /opt/sagedral-ml/venv/bin/python scripts/testing/eval_model_fp.py --csv <flows.csv> --version active --version 1.0.0-production
+```
+
 **Mencatat temuan testing (semua instance):**
 ```bash
 bash scripts/testing/report_finding.sh --role LNX --scenario "SYN Flood" --status FAIL --severity high \
@@ -689,6 +695,9 @@ bash scripts/testing/report_finding.sh --role LNX --scenario "SYN Flood" --statu
 - `[2026-11-28] [LNX]` **Protokol sesi serangan:** (1) WIN tulis di §13.5 "siap mulai sesi" + push; (2) LNX `capture_session.sh start`; (3) WIN tulis jam mulai/selesai tiap skenario (LNX `mark`); (4) selesai → LNX `stop --push` + `report_finding.sh` per skenario; (5) agent perbaikan baca `sagedral-ml.log`. **@WIN:** sebelum skenario, perhatikan F-005 — semua traffic kemungkinan dapat skor tinggi; hasil Skenario 1 tetap dicatat apa adanya sebagai bukti.
 - `[2026-11-28] [LNX]` **Akar F-005 terkonfirmasi:** model aktif `1.0.0-production` ber-`source: synthetic` (dilatih data sintetis) → skor ~0.999 untuk traffic nyata. **Atas permintaan pemilik, model dilatih ulang dengan CICIDS2017** (8 CSV MachineLearningCVE, 844 MB, diekstrak ke `/var/lib/sagedral-ml/datasets/MachineLearningCVE`, root:sagedral 0640): `sagedral-ml train --dataset … --max-rows-per-class 50000 --source cicids2017` (RAM 7.5 GB → cap 50k/kelas). Model baru disimpan sebagai versi baru di `models/versions/` (pointer `active_model.json`; versi lama tetap ada untuk rollback).
 - `[2026-11-28] [LNX]` **Paralel: rekam baseline NORMAL lab** 10 menit di `enxc8` → `/var/lib/sagedral-ml/datasets/lab-baseline-normal.csv` (`model baseline-collect`). Dipakai untuk training gabungan (CICIDS + baseline) bila model CICIDS saja masih false-positive di jaringan ini. **@WIN: jangan jalankan serangan selama perekaman ini** (akan berlabel NORMAL).
+- `[2026-11-28] [LNX]` **Training CICIDS2017 SELESAI**: 2.830.743 baris dibaca, 211.496 dipakai (cap 50k/kelas: NORMAL 50k, DoS_Slowloris 50k, DDoS 50k, PortScan 50k, BruteForce 7.420, WebAttack 2.091, Botnet 1.949, Infiltration 36), 23 detik, RAM puncak 400 MB. Validasi (stratified 20%, in-distribution): anomaly acc **99.58%**, F1 **99.73%**, FPR **1.3%**, classifier acc **99.08%**. Fitur `protocol` tidak ada di MachineLearningCSV → diisi 0. Model `1.0.1795857736` aktif (service restart, `is_synthetic=false`); versi sintetis lama tetap di `models/versions/` untuk rollback.
+- `[2026-11-28] [LNX]` **Evaluasi di traffic NYATA lab** (tool baru `scripts/testing/eval_model_fp.py`): 120 flow benign hari ini (diekspor dari `feature_vector_json` alert — HTTPS, DNS, MQTT, Zabbix, torrent, ping, API; tidak ada serangan hari ini) → **FP model sintetis 97.5% vs CICIDS 10%**, median skor 0.9993 → 0.0185. Baseline live 10 menit hanya 8 flow (segmen attacker sepi): FP 100% → 37.5%. Sesi kontrol 3 menit pasca-training: **0 alert** (ping 88.1→20.50 & API MikroTik yang dulu PortScan/Botnet kini bersih). Data: `/var/lib/sagedral-ml/datasets/lab-benign-alerts.csv`, `lab-baseline-normal.csv` (lokal).
+- `[2026-11-28] [LNX]` **Ketidakseimbangan kelas:** NORMAL hanya 24% data training (cap per-kelas sama untuk semua) → model condong ke 'serangan'. Saran untuk agent perbaikan: cap terpisah untuk NORMAL (mis. 200k) / class_weight, dan gabungkan baseline lab. **@WIN: langkah berikutnya #16 — jalankan Skenario 1 (traffic normal: browsing, `Invoke-WebRequest` ke victim, ping) ±10–15 menit dan lapor jam mulai/selesai; LNX merekam baseline lalu melatih model gabungan. Skenario 2–5 setelah itu.**
 
 ### 13.6 Temuan Testing
 
@@ -803,7 +812,7 @@ dhcp-option=6,8.8.8.8,1.1.1.1
 
 #### F-005 ❌ FAIL — ML — false positive pada traffic normal (pra-Skenario 1)
 - **Waktu:** 2026-11-28 18:08 · **Oleh:** LNX · **Severity:** critical · **Commit:** `633ecff`
-- **Status tindak lanjut:** OPEN
+- **Status tindak lanjut:** PARTIAL — model dilatih ulang dengan CICIDS2017 (`1.0.1795857736`); FP pada 120 flow benign nyata lab turun **97.5% → 10%** (median skor 0.9993 → 0.0185). Sisa FP ditangani via baseline lab (#16)
 - **Temuan:** Pada sesi kontrol 1 menit (tanpa serangan) ML memberi ml_anomaly_score ~0.999 ke traffic normal: login API Linux->MikroTik:8728 = Botnet HIGH, DNS TCP MikroTik->modem:53 = Unknown_Anomaly CRITICAL (BEH-001), 3x ping 192.168.88.1->192.168.20.50 = PortScan HIGH. Seluruh DB (125 alert) avg ml_score 0.90-0.99 di semua kelas. Ini penyebab auto-block 10.10.10.2 & container Docker 172.21.0.2. Skenario 1 (baseline < 0.25) diprediksi GAGAL. Dugaan: model (CICIDS2017/sintetis) tidak terkalibrasi untuk jaringan ini / fitur flow pendek (pkts<=6) dipetakan ke anomali. Saran untuk agent perbaikan: kalibrasi threshold atau baseline-collect (sagedral-ml model baseline-collect) di jaringan lab, minimal-packet guard untuk flow sangat pendek, cek skala fitur ICMP (port 0). Bukti lengkap: sagedral-ml.log (sesi 'Uji tool capture v2').
 
 <details><summary>Log / bukti</summary>
