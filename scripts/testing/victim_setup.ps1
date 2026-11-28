@@ -72,8 +72,23 @@ Set-Content -Path (Join-Path $root 'index.html') -Encoding UTF8 -Value "<html><b
 
 $py = Get-Command python -ErrorAction SilentlyContinue
 if ($py -and $py.Source -notmatch 'WindowsApps') {
-    Ok "Menjalankan: python -m http.server $Port (folder $root). Ctrl+C untuk stop."
-    Set-Location $root; & $py.Source -m http.server $Port --bind 0.0.0.0
+    # Prefer the threaded victim_server.py (concurrent conns + /search endpoint),
+    # needed for a REAL Slowloris test and a sqlmap/WebAttack target (F-016).
+    $vsrv = Join-Path $PSScriptRoot 'victim_server.py'
+    if (-not (Test-Path $vsrv)) {
+        $vsrv = Join-Path $root 'victim_server.py'
+        try {
+            Invoke-WebRequest -UseBasicParsing -OutFile $vsrv `
+              -Uri 'https://raw.githubusercontent.com/sagedral02/SAGEDRAL-ML-Smart-Adaptive-Guardian-for-Detection-Response-and-Adaptive-Learning-ML/main/scripts/testing/victim_server.py'
+        } catch { $vsrv = $null }
+    }
+    if ($vsrv) {
+        Ok "Menjalankan victim_server.py (threaded, /search) di :$Port. Ctrl+C untuk stop."
+        & $py.Source $vsrv --port $Port --bind 0.0.0.0
+    } else {
+        Ok "victim_server.py tak tersedia -> fallback python -m http.server $Port (single-thread)."
+        Set-Location $root; & $py.Source -m http.server $Port --bind 0.0.0.0
+    }
 } else {
     Ok "Python tidak ada -> web server PowerShell di http://+:$Port/ (folder $root). Ctrl+C untuk stop."
     $l = New-Object System.Net.HttpListener; $l.Prefixes.Add("http://+:$Port/"); $l.Start()
