@@ -30,6 +30,8 @@ Dokumen ini adalah panduan teknis *end-to-end* untuk pengujian **SAGEDRAL-ML** d
 11. [FASE 8: Monitoring Dashboard](#11-fase-8-monitoring-dashboard)
 12. [Troubleshooting](#12-troubleshooting)
 13. [Status Lab & Koordinasi Antar-Instance (Windows ⇄ Linux)](#13-status-lab--koordinasi-antar-instance-windows--linux)
+14. [Arsitektur Deteksi, Dataset & Roadmap Pengembangan](#14-arsitektur-deteksi-dataset--roadmap-pengembangan-untuk-agent-pengembang)
+15. [Katalog Metode Serangan & Pemetaan Deteksi](#15-katalog-metode-serangan-skrip-scriptstesting--pemetaan-deteksi)
     - [§13.4 Update sistem & pencatatan temuan](#134-protokol-komunikasi-antar-instance) · [§13.6 Temuan Testing](#136-temuan-testing)
 
 ---
@@ -577,7 +579,10 @@ Poin evaluasi:
 | 13 | Capture log sesi uji ke `sagedral-ml.log` (`capture_session.sh`) | LNX | ✅ siap — LNX `start` sebelum serangan, `mark` per skenario, `stop --push` sesudahnya |
 | 14 | **Perbaiki F-005 (ML false positive ~0.999 pada traffic normal)** & F-006 (fallback interface) — bukti di `sagedral-ml.log` | agent perbaikan | ⏳ prioritas tinggi (Skenario 1 baseline diprediksi gagal) |
 | 15 | **Training ulang model dengan CICIDS2017** (`~/MachineLearningCSV.zip`) | LNX | ✅ model `1.0.1795857736` (`cicids2017`) AKTIF — FP lab turun 97.5% → 10% |
-| 16 | **Skenario 1 (traffic normal) dari attacker ±10–15 menit** sambil LNX merekam baseline → training gabungan CICIDS + baseline lab untuk menekan FP 10% sisanya | WIN + LNX | ⏳ **berikutnya** (sebelum skenario 2–5) |
+| 16 | Skenario 1 (traffic normal) dari attacker + LNX rekam baseline | WIN + LNX | ⏳ opsional sebelum skenario 2–5 (menekan FP) |
+| 17 | **Model gabungan sintetis+CICIDS+baseline lab, kalibrasi threshold & class imbalance** — detail di §14.4 | agent pengembang | ⏳ pengembangan |
+| 18 | **Rules/signature baru** (Slowloris per-flow, amplification, spoofed-source, exfil bertahap) — §14.4 #5, §14.2 | agent pengembang | ⏳ pengembangan |
+| 19 | **Pilih metode serangan & urutan** (spoofed vs non-spoofed; metode tambahan) — §15 | WIN | ⏳ jawab di §13.5 |
 
 **Alur per sesi uji:** WIN `git pull` → kerjakan tugas → catat di §13.5/§13.6 → push → LNX `git pull` + `sudo bash scripts/update.sh` (jika ada perubahan kode) → LNX lampirkan log sisi sensor (`report_finding.sh --journal 80 --alerts 20`) → push.
 
@@ -698,6 +703,9 @@ bash scripts/testing/report_finding.sh --role LNX --scenario "SYN Flood" --statu
 - `[2026-11-28] [LNX]` **Training CICIDS2017 SELESAI**: 2.830.743 baris dibaca, 211.496 dipakai (cap 50k/kelas: NORMAL 50k, DoS_Slowloris 50k, DDoS 50k, PortScan 50k, BruteForce 7.420, WebAttack 2.091, Botnet 1.949, Infiltration 36), 23 detik, RAM puncak 400 MB. Validasi (stratified 20%, in-distribution): anomaly acc **99.58%**, F1 **99.73%**, FPR **1.3%**, classifier acc **99.08%**. Fitur `protocol` tidak ada di MachineLearningCSV → diisi 0. Model `1.0.1795857736` aktif (service restart, `is_synthetic=false`); versi sintetis lama tetap di `models/versions/` untuk rollback.
 - `[2026-11-28] [LNX]` **Evaluasi di traffic NYATA lab** (tool baru `scripts/testing/eval_model_fp.py`): 120 flow benign hari ini (diekspor dari `feature_vector_json` alert — HTTPS, DNS, MQTT, Zabbix, torrent, ping, API; tidak ada serangan hari ini) → **FP model sintetis 97.5% vs CICIDS 10%**, median skor 0.9993 → 0.0185. Baseline live 10 menit hanya 8 flow (segmen attacker sepi): FP 100% → 37.5%. Sesi kontrol 3 menit pasca-training: **0 alert** (ping 88.1→20.50 & API MikroTik yang dulu PortScan/Botnet kini bersih). Data: `/var/lib/sagedral-ml/datasets/lab-benign-alerts.csv`, `lab-baseline-normal.csv` (lokal).
 - `[2026-11-28] [LNX]` **Ketidakseimbangan kelas:** NORMAL hanya 24% data training (cap per-kelas sama untuk semua) → model condong ke 'serangan'. Saran untuk agent perbaikan: cap terpisah untuk NORMAL (mis. 200k) / class_weight, dan gabungkan baseline lab. **@WIN: langkah berikutnya #16 — jalankan Skenario 1 (traffic normal: browsing, `Invoke-WebRequest` ke victim, ping) ±10–15 menit dan lapor jam mulai/selesai; LNX merekam baseline lalu melatih model gabungan. Skenario 2–5 setelah itu.**
+- `[2026-11-28] [LNX]` **Dokumentasi besar ditambah:** **§14** (arsitektur deteksi 3 lapis, katalog SIG-001..007 & BEH-001..005, 3 sumber dataset, roadmap gabungan sintetis+CICIDS+baseline + kalibrasi/rules) & **§15** (katalog 5 metode serangan skrip `spoofed_*`, pemetaan ke lapis deteksi). Papan tugas +#17 (model gabungan), +#18 (rules baru), +#19 (pilih metode serangan — **@WIN jawab**).
+- `[2026-11-28] [LNX]` **PENTING metode serangan (§15):** semua skrip `spoofed_*` memakai **source IP palsu acak** → sensor tidak melihat `192.168.88.x` dan blocklist berisi IP palsu (IP attacker asli aman). Pola/volume tetap terdeteksi. Jika ingin IP asli terblokir, pakai varian non-spoofed (nmap -sS / hping3 tanpa rand-source). **@WIN: konfirmasi pilihan di §13.5.**
+- `[2026-11-28] [LNX]` **✅ KESIAPAN SERANGAN:** model CICIDS `1.0.1795857736` aktif (FP lab 10%), service active + `/healthz` ok, lab_prepare check SEMUA OK, victim `192.168.20.50` HTTP 200, jalur R2 terverifikasi (sensor lihat IP asli 88.1→20.50), whitelist infra aktif, `capture_session.sh` siap rekam `sagedral-ml.log`. **Lab SIAP untuk Skenario §15 S1→S5.** Catatan: ~10% FP mungkin muncul di alert (tercatat sebagai bukti, bukan blocker).
 
 ### 13.6 Temuan Testing
 
@@ -862,3 +870,81 @@ Infiltration|1|0.997|0.997
 ```
 
 </details>
+
+## 14. Arsitektur Deteksi, Dataset & Roadmap Pengembangan (untuk agent pengembang)
+
+> [!NOTE]
+> Bagian ini mendokumentasikan SEMUA komponen deteksi + rencana penggabungan dataset (sintetis + CICIDS2017 + baseline lab) dan pengembangan rules/signature, supaya **agent di laptop lain** dapat melanjutkan pengembangan tanpa membaca ulang seluruh kode.
+
+### 14.1 Pipeline deteksi 3 lapis (kode: `sagedral_ml/detection/`, `core/pipeline`)
+
+Satu flow selesai (timeout `feature_extraction.flow_timeout=60s`, atau min `ml.min_packets=3`) → 28 fitur kanonik (`FEATURE_NAMES` di `ml_engine.py`) → 3 detektor paralel → `decision_engine.py` menggabung skor:
+
+| Lapis | Modul | Output | Catatan |
+|---|---|---|---|
+| **Signature** (per-flow) | `detection/rules/default_rules.py` | `SIG-001..007` | Cepat, deterministik; HIGH per-flow saja → hanya ALERT (butuh korroborasi untuk BLOCK) |
+| **Behaviour** (per-source, window 60s) | `detection/behavior.py` | `BEH-001..005` | Korelasi lintas-flow (scan/brute/flood) |
+| **ML 2-tahap** (LightGBM) | `detection/ml_engine.py` | anomaly_score + attack_class | Tahap 1 anomaly (threshold `ml.anomaly_threshold=0.7`), tahap 2 multiclass (`classifier_threshold=0.6`) |
+
+**Decision engine** (`[decision]`): `final_score = weight_signature*sig + weight_ml*ml` (0.4/0.6). `alert_threshold=0.5` → ALERT; `block_threshold=0.7` → BLOCK (nftables set `inet sagedral blocklist`). `require_corroboration=true`: signature HIGH sendirian TIDAK memblokir; perlu bukti ML atau behaviour. Whitelist IP infra (§13.5) & `min_packets=3` melindungi dari FP.
+
+### 14.2 Katalog Signature & Behaviour rules (saat ini)
+
+| ID | Nama | attack_type | Sev | Kondisi inti (lihat `default_rules.py` / `behavior.py`) |
+|---|---|---|---|---|
+| SIG-001 | SYN Flood | DDoS | HIGH | `syn_count > min_syn` & `ack < max_ack` & `duration < max` (per-flow) |
+| SIG-002 | Port Scan (SYN) | PortScan | LOW | sedikit fwd pkt, `syn>=1`, `fin=0`, `bwd=0` (lemah sendiri; BEH-001 korelasi) |
+| SIG-003 | ICMP Flood | DDoS | HIGH | `proto=1` & `fwd_pkts>=50` & `pps>min` |
+| SIG-004 | Large Outbound Transfer | Exfiltration | MED | `bwd_bytes > min` (>100MB) |
+| SIG-005 | Brute Force SSH | BruteForce | MED | `dst_port=22` & `fwd_pkts>min` & `duration<max` |
+| SIG-006 | Brute Force RDP | BruteForce | MED | `dst_port=3389` & `fwd_pkts>min` & `duration<max` |
+| SIG-007 | UDP Flood | DDoS | HIGH | `proto=17` & `fwd_pkts>=50` & `pps>min` |
+| BEH-001 | Port scan lintas-flow | PortScan | HIGH/MED | `>=20` port tujuan gagal berbeda / window 60s |
+| BEH-002 | SYN flood 1 sumber | DDoS | HIGH | `>=40` SYN tak terjawab / window |
+| BEH-003 | Brute force lintas-flow | BruteForce | HIGH | `>=15` flow baru ke port auth (21/22/23/3389/5900) / window |
+| BEH-004 | Flood umum 1 sumber | DDoS | HIGH/MED | `>=400` flow baru / window |
+| BEH-005 | Flood ke 1 target | DDoS | HIGH | `>=300` SYN tak terjawab ke satu dst / window |
+
+Override tanpa ubah kode: `[signature.params.SIG-00X]`, `disabled_rules=[...]`, `whitelist_overrides`, atau file di `signature.custom_rules_dir=/var/lib/sagedral-ml/custom-rules`. Threshold behaviour di `[behavior]`.
+
+### 14.3 Dataset & training (kode: `sagedral_ml/data/`, `sagedral_ml/scripts/train_model.py`)
+
+9 kelas (`ATTACK_CLASSES`): NORMAL, DDoS, PortScan, BruteForce, DoS_Slowloris, WebAttack, Botnet, Infiltration, Exfiltration. 3 sumber data:
+
+1. **Sintetis** — `data/production_dataset.py` (`generate_canonical_dataset(samples_per_class)`), zero-download, deterministik. **Masalah: FP 97.5% di traffic nyata (F-005).**
+2. **CICIDS2017** — `/var/lib/sagedral-ml/datasets/MachineLearningCVE/` (8 CSV, 2.83jt baris). Label dipetakan oleh `_map_label()`. **FP 10% di lab (F-005 PARTIAL).** Fitur `protocol` tidak ada → diisi 0.
+3. **Baseline lab** — `model baseline-collect` → CSV fitur kanonik + label (NORMAL default, atau `--attack IP=Label@start-end`). Data lab nyata = paling cocok untuk menekan FP.
+
+`sagedral-ml train` menerima **banyak `--dataset` sekaligus** (file/dir) → otomatis digabung (`_dataset_files` union). `train_models(dataset_path=[...])` sudah mendukung list. Publikasi atomik ke `models/versions/<ver>-<uuid>/` + pointer `active_model.json` (versi lama disimpan → rollback). `quality_gate` opsional memblokir publish bila metrik di bawah minimum.
+
+### 14.4 ➡️ TUGAS PENGEMBANGAN untuk agent lain (gabungan sintetis + CICIDS + baseline)
+
+> Tujuan: satu model yang akurat di CICIDS **dan** rendah FP di jaringan lab, plus rules/signature yang matang.
+
+1. **Model gabungan**: `sudo sagedral-ml train --dataset /var/lib/sagedral-ml/datasets/MachineLearningCVE --dataset /var/lib/sagedral-ml/datasets/lab-baseline-normal.csv --dataset <sintetis.csv> --max-rows-per-class 50000 --source dataset --hot-reload`. Verifikasi FP: `scripts/testing/eval_model_fp.py --csv lab-benign-alerts.csv --version active`.
+2. **Ketidakseimbangan kelas** (F-007): NORMAL hanya 24% → tambah cap NORMAL (atau `class_weight` di `train_model.py`), perbanyak baseline lab NORMAL (rekam lebih lama / lebih banyak aktivitas).
+3. **Kalibrasi threshold**: naikkan `ml.anomaly_threshold`/`decision.block_threshold`, atau terapkan `quality_gate` (`anomaly_false_positive_rate` max) sebelum publish.
+4. **Fitur `protocol` hilang di CICIDS** → pertimbangkan drop fitur itu dari training gabungan atau isi konsisten.
+5. **Rules/signature baru**: tambah di `custom-rules/` (hot, tanpa rebuild) atau `default_rules.py` (bawaan). Kandidat: Slowloris per-flow (SIG), DNS/NTP amplification, exfiltration bertahap, deteksi spoofed-source (banyak src IP → 1 dst). Catat tiap rule baru di §14.2.
+6. **Dataset dari serangan lab**: hasil skrip §15 bisa direkam (`baseline-collect --attack 192.168.88.0/24=PortScan@...`) → jadi data latih berlabel nyata, lalu digabung.
+
+Setiap pengembangan model/rule → tulis di §13.5 + commit artefak/konfig + update tabel §14.2/§14.3.
+
+---
+
+## 15. Katalog Metode Serangan (skrip `scripts/testing/`) & Pemetaan Deteksi
+
+> [!IMPORTANT]
+> Semua skrip memakai **SPOOFED source IP acak** (bukan IP asli attacker) demi keamanan host. **Konsekuensi R2:** sensor melihat sumber = IP acak (bukan `192.168.88.x`), dan nftables memblokir IP palsu — IP attacker asli AMAN/tidak terblokir. Pola/volume serangan tetap terdeteksi. Target selalu **`192.168.20.50`** (victim). Jalankan di attacker Windows: `sudo python3 <skrip>` (butuh Npcap/scapy). ⚠️ Skrip raw-socket spoofing di Windows butuh **Npcap + Python scapy**.
+
+| # (ref §10) | Skrip | Nama serangan | Dideteksi sebagai | Lapis yang menangkap | Perintah |
+|---|---|---|---|---|---|
+| S1 | — (manual) | Traffic Normal (baseline) | NORMAL (skor < 0.25) | — | `Invoke-WebRequest http://192.168.20.50/` berulang |
+| S2 | `spoofed_portscan.py` | Port Scan | PortScan | SIG-002 (lemah) + **BEH-001** + ML | `--target 192.168.20.50 --ports top100 --interval 0.02` |
+| S3 | `spoofed_syn_flood.py` | SYN Flood (DoS/DDoS) | DDoS | SIG-001 + **BEH-002/005** + ML | `--target 192.168.20.50 --port 80 --pps 500 --duration 20` |
+| S4 | `spoofed_udp_flood.py` | UDP Flood | DDoS | SIG-007 + ML | `--target 192.168.20.50 --port 53 --pps 600 --duration 15` |
+| S5 | `spoofed_brute_force.py` | Brute Force / Web | BruteForce / WebAttack | SIG-005/006 + **BEH-003** + ML | `--target 192.168.20.50 --ports 22,3389,8080 --duration 20 --attempts-per-port 200` |
+
+> **Catatan untuk agent WIN (jawab di §13.5):** bila ingin IP attacker asli **terdeteksi & terblokir** (bukan spoofed), buat/pakai varian non-spoofed (mis. `nmap -sS`, `hping3` tanpa `--rand-source`, atau skrip baru). Kalau pakai spoofed, cukup verifikasi pola terdeteksi di dashboard & `sagedral-ml.log`, dan blocklist berisi IP palsu. **Apakah ada metode/urutan serangan lain yang diinginkan? Tulis di §13.5.**
+
+---
