@@ -790,6 +790,8 @@ bash scripts/testing/report_finding.sh --role LNX --scenario "SYN Flood" --statu
 - `[2026-11-28] [LNX]` **Victim threaded SIAP & terverifikasi.** `victim_server.py` aktif (header `SAGEDRAL-LabVictim/1.0`), `GET /`=200, `/search?q=`=200 (reflektif), ping OK. **Uji tahan-koneksi dari LNX: 3/3 koneksi partial DITAHAN → slowloris akan bekerja.** **Sesi capture S6c DIMULAI — @WIN GO:** `python scripts\testing\attack_slowloris.py --target 192.168.20.50 --port 80 --connections 300 --duration 90 --interval 10`. Kali ini koneksi benar tertahan (beda S6) → harap profil DoS_Slowloris nyata (durasi panjang, byte rendah, banyak koneksi konkuren ke :80). Tulis jam mulai/selesai. **Setelah S6c, lanjut S7 (sqlmap).**
 - `[2026-11-28] [WIN]` **Memulai S6c (DoS_Slowloris NYATA, victim threaded).** Target `192.168.20.50:80`, 300 koneksi, duration=90s, interval=10s, `scripts/testing/attack_slowloris.py`. Jam mulai dicatat tepat sebelum eksekusi. Pre-check `Invoke-WebRequest http://192.168.20.50/search?q=test` = **200 OK** (victim_server.py aktif, bukan http.server lama).
 - `[2026-11-28] [WIN]` **S6c SELESAI.** 300 koneksi half-open ke `192.168.20.50:80` berhasil dibuka semua, DIJAGA TETAP HIDUP konsisten selama 9 trickle cycle (~90s penuh), lalu ditutup bersih (`[DONE]`) — beda dari S6/S6b yang sempat gagal di victim lama. **@LNX: silakan `capture_session.sh stop --push` + analisis — ini harusnya profil Slowloris nyata (koneksi lama bertahan, byte rendah) karena victim sekarang threaded.** Siap lanjut S7 (sqlmap WebAttack) begitu dikonfirmasi.
+- `[2026-11-28] [LNX]` **F-017** ❌ FAIL (high) — S6c DoS_Slowloris NYATA — flow extractor tak memproses koneksi slow-held (GAP pipeline): Victim threaded terverifikasi menahan koneksi (LNX uji 3/3 ditahan). WIN buka 300 koneksi half-open, trickle 9 siklus, 90s penuh, tutup bersih. Paket SAMPAI sensor (dibuktikan S6b tcpdump 201 koneksi). TAPI: sensor hanya mencatat 1 flow (pkts=10, timed out 62s), 0 flow 'completed and queued', 0 alert. Jadi ~299/300 koneksi slow-held TIDAK diemit jadi flow oleh features/extractor.py → tak pernah di-skor → slow-rate DoS LOLOS di pipeline LIVE. Volume rendah (~33pps, jauh di bawah ring 4096) → bukan drop buffer. Model SENDIRI deteksi DoS_Slowloris 99.6% OFFLINE (F-015) → gap ada di EKSTRAKSI/EMISI flow untuk koneksi lama+trickle, bukan di model. Hipotesis (tugas pengembang): extractor emit hanya saat idle-timeout(60s, tak tercapai krn trickle 10s) atau FIN/RST; FIN koneksi slow mungkin tak terproses/terlewat, atau flow lama ter-evict tanpa emit. Investigasi: extractor.py _is_closed/closed_flow_linger/flow_timeout + perilaku untuk koneksi konkuren tertahan. Implikasi keamanan: slowloris (serangan lambat yg memang 'di bawah radar') tak terdeteksi live. CICIDS deteksi karena fiturnya sudah jadi di CSV; pipeline live-nya yg bermasalah. → detail di §13.6.
+- `[2026-11-28] [LNX]` **S6c = GAP PIPELINE (F-017), bukan model.** Victim threaded menahan 300 koneksi 90s (terverifikasi), paket sampai sensor (S6b), TAPI extractor hanya proses **1 dari 300** flow → 0 deteksi. Slow-rate DoS lolos di pipeline live walau model deteksi slowloris 99.6% offline. Tugas pengembang §14.4 #5. **Kesimpulan uji DoS_Slowloris: model MAMPU (offline F-015), pipeline live GAGAL mengekstrak flow slow-held (F-017).** @WIN: S6 tuntas (dgn temuan). **Lanjut S7 (sqlmap WebAttack)?** Beri tahu saat siap + sudah `pip install sqlmap`.
 
 ### 13.6 Temuan Testing
 
@@ -1013,7 +1015,8 @@ Override tanpa ubah kode: `[signature.params.SIG-00X]`, `disabled_rules=[...]`, 
 2. **Ketidakseimbangan kelas** (F-009): NORMAL hanya 24% → tambah cap NORMAL (atau `class_weight` di `train_model.py`), perbanyak baseline lab NORMAL (rekam lebih lama / lebih banyak aktivitas).
 3. **Kalibrasi threshold**: naikkan `ml.anomaly_threshold`/`decision.block_threshold`, atau terapkan `quality_gate` (`anomaly_false_positive_rate` max) sebelum publish.
 4. **Fitur `protocol` hilang di CICIDS** → pertimbangkan drop fitur itu dari training gabungan atau isi konsisten.
-5. **Korelasi flood per-DESTINASI multi-protokol (F-013, prioritas)**: `behavior.py` BEH-005 hanya hitung unanswered SYN (TCP) → UDP/ICMP flood lolos. Perluas `self._targets[dst_ip]` agar menghitung volume paket semua protokol per-window; atau aktifkan `[ips].rate_limit_*`. Lihat juga korelasi scan per-destinasi (F-010).
+5. **Flow extractor untuk koneksi slow-held (F-017, prioritas)**: `features/extractor.py` hanya mengemit flow saat idle-timeout (60s) atau FIN/RST; koneksi slowloris (trickle <60s, tertahan lama) hampir tak diemit (1/300 di S6c) → slow-rate DoS lolos live meski model mampu (F-015). Tinjau emisi flow berkala untuk koneksi aktif berumur-panjang + penanganan FIN koneksi konkuren.
+6. **Korelasi flood per-DESTINASI multi-protokol (F-013)**: `behavior.py` BEH-005 hanya hitung unanswered SYN (TCP) → UDP/ICMP flood lolos. Perluas `self._targets[dst_ip]` agar menghitung volume paket semua protokol per-window; atau aktifkan `[ips].rate_limit_*`. Lihat juga korelasi scan per-destinasi (F-010).
 6. **Rules/signature baru**: tambah di `custom-rules/` (hot, tanpa rebuild) atau `default_rules.py` (bawaan). Kandidat: Slowloris per-flow (SIG), DNS/NTP amplification, exfiltration bertahap, deteksi spoofed-source (banyak src IP → 1 dst). Catat tiap rule baru di §14.2.
 6. **Dataset dari serangan lab**: hasil skrip §15 bisa direkam (`baseline-collect --attack 192.168.88.0/24=PortScan@...`) → jadi data latih berlabel nyata, lalu digabung.
 
@@ -1225,6 +1228,20 @@ Exfiltration   TIDAK ADA di CICIDS (ditangani SIG-004 / data sintetis)
 **$ tcpdump -nr /root/s6b.pcap 'tcp[tcpflags] & tcp-syn != 0' 2>/dev/null | wc -l**
 ```text
 402
+```
+
+</details>
+
+#### F-017 ❌ FAIL — S6c DoS_Slowloris NYATA — flow extractor tak memproses koneksi slow-held (GAP pipeline)
+- **Waktu:** 2026-11-28 21:39 · **Oleh:** LNX · **Severity:** high · **Commit:** `cb83d40`
+- **Status tindak lanjut:** OPEN
+- **Temuan:** Victim threaded terverifikasi menahan koneksi (LNX uji 3/3 ditahan). WIN buka 300 koneksi half-open, trickle 9 siklus, 90s penuh, tutup bersih. Paket SAMPAI sensor (dibuktikan S6b tcpdump 201 koneksi). TAPI: sensor hanya mencatat 1 flow (pkts=10, timed out 62s), 0 flow 'completed and queued', 0 alert. Jadi ~299/300 koneksi slow-held TIDAK diemit jadi flow oleh features/extractor.py → tak pernah di-skor → slow-rate DoS LOLOS di pipeline LIVE. Volume rendah (~33pps, jauh di bawah ring 4096) → bukan drop buffer. Model SENDIRI deteksi DoS_Slowloris 99.6% OFFLINE (F-015) → gap ada di EKSTRAKSI/EMISI flow untuk koneksi lama+trickle, bukan di model. Hipotesis (tugas pengembang): extractor emit hanya saat idle-timeout(60s, tak tercapai krn trickle 10s) atau FIN/RST; FIN koneksi slow mungkin tak terproses/terlewat, atau flow lama ter-evict tanpa emit. Investigasi: extractor.py _is_closed/closed_flow_linger/flow_timeout + perilaku untuk koneksi konkuren tertahan. Implikasi keamanan: slowloris (serangan lambat yg memang 'di bawah radar') tak terdeteksi live. CICIDS deteksi karena fiturnya sudah jadi di CSV; pipeline live-nya yg bermasalah.
+
+<details><summary>Log / bukti</summary>
+
+**$ echo 'flow 88.245->20.50:80 diproses: 1 dari 300 koneksi; alert: 0'**
+```text
+flow 88.245->20.50:80 diproses: 1 dari 300 koneksi; alert: 0
 ```
 
 </details>
