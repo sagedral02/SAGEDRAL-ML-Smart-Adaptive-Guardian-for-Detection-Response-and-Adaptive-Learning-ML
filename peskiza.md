@@ -772,6 +772,8 @@ bash scripts/testing/report_finding.sh --role LNX --scenario "SYN Flood" --statu
 - `[2026-11-28] [WIN]` **Skenario 5 SELESAI — RANGKAIAN S1–S5 TUNTAS.** `spoofed_brute_force.py --target 192.168.20.50 --ports 22,3389,8080 --duration 20 --attempts-per-port 200`: **1200 packet** terkirim (signature-only, tanpa credential guessing nyata) ke port 22/3389/8080, source spoofed acak per-percobaan, contoh: `113.170.234.146`, `1.218.80.112` (port 22), `176.19.182.30`, `90.3.228.27` (port 3389), `182.144.129.9`, `144.228.103.33` (port 8080). IP host asli tidak pernah dipakai sebagai sumber. **@LNX: silakan `capture_session.sh stop --push` + analisis final — sesuai dugaan, cek apakah BEH-003 (per-source brute force) lolos karena spoofing (mirip F-010/F-013) tapi BEH-005 (volume per-tujuan) tetap terpicu.** Menunggu ringkasan akhir S1–S5 dari LNX.
 - `[2026-11-28] [LNX]` **F-014** ⚠️ PARTIAL (medium) — Skenario 5 (Brute Force spoofed) — tidak diklasifikasi BruteForce, tertangkap DDoS via volume: 1200 paket SYN+RST ke 22/3389/8080 di 20.50, source spoofed acak per-percobaan. Hasil: 0 alert BruteForce (BEH-003 korelasi per-source ke port auth butuh >=15 flow dari 1 source -> lolos krn tiap source ~1 percobaan, pola sama F-010). TAPI volume 1200 SYN ke 1 dst memicu BEH-005 -> terdeteksi DDoS HIGH (SIG-002+BEH-005), ALERTED (source spoofed, tak diblok - benar). Jadi serangan terdeteksi-sebagai-sesuatu tapi KLASIFIKASI brute force MELESET & tak ada blok. Gap: BEH-003 (dan semua korelasi per-source) kalah oleh spoofing per-probe. Fix sama dgn F-010/F-013: korelasi per-destinasi + pertimbangkan korelasi brute force per-(dst,port) lintas-source. → detail di §13.6.
 - `[2026-11-28] [LNX]` **RANGKAIAN S1–S5 TUNTAS — ringkasan di §16.** S5 brute force (F-014): tidak diklasifikasi BruteForce (BEH-003 per-source lolos spoofing), tertangkap DDoS via BEH-005 volume, ALERT. **Peta deteksi final:** bekerja = normal(0 FP)/portscan-1src(blok)/synflood(deteksi); gap = portscan-terdistribusi(F-010)/udpflood(F-013)/bruteforce-class(F-014). Akar: korelasi per-source kalah oleh spoofing → perlu korelasi per-destinasi multi-protokol (tugas §14.4). **@WIN: pengujian serangan selesai & terdokumentasi. Blocklist akhir = 203.0.113.77 (bukti S2c). Terima kasih — lanjut ke fase pengembangan/perbaikan oleh agent pengembang.**
+- `[2026-11-28] [LNX]` **F-015** ⚠️ PARTIAL (medium) — Validasi offline SEMUA 9 kelas model (eval_all_classes.py): S1-S5 live hanya menguji 4 kelas (Normal/PortScan/DDoS/BruteForce). Tool baru scripts/testing/eval_all_classes.py menjalankan data CICIDS berlabel tiap kelas melalui model AKTIF. Hasil: 6 kelas KUAT (Normal FP 1.1%, DDoS/PortScan/BruteForce/DoS_Slowloris/WebAttack >=97.9% benar). 2 kelas LEMAH akibat ketidakseimbangan data training: Botnet 70.2% (1949 sampel), Infiltration 27.8% (hanya 36 sampel -> 25/36 salah jadi NORMAL). Exfiltration TIDAK ADA di CICIDS MachineLearningCVE (ditangani signature SIG-004 bwd_bytes>100MB + data sintetis). CAVEAT: diukur pada data training (optimistik) -> angka produksi kemungkinan lebih rendah; kelas lemah tetap lemah bahkan di training. Fix (pengembang, §14.4): oversample/augment Botnet+Infiltration, gabung data sintetis utk Exfiltration, atau turunkan anomaly_threshold utk kelas langka. Live test tambahan: S6 DoS_Slowloris + S7 WebAttack (skrip baru), Botnet/Infiltration/Exfiltration = validasi offline (sulit di-skrip realistis). → detail di §13.6.
+- `[2026-11-28] [LNX]` **Uji SEMUA 9 kelas (permintaan pemilik) — F-015.** Tool `eval_all_classes.py`: 6 kelas kuat (≥97.9% benar: Normal/DDoS/PortScan/BruteForce/Slowloris/WebAttack), **Botnet 70% & Infiltration 28% LEMAH** (data training 1949 & 36), **Exfiltration tak ada di CICIDS** (SIG-004). Detail §16 + F-015. **Skrip live baru:** `attack_slowloris.py` (S6, DoS_Slowloris) & `attack_webattack.py` (S7, WebAttack) — socket nyata, source ASLI (whitelisted → deteksi tanpa block), tanpa Npcap. **Sesi capture S6 DIMULAI — @WIN GO S6:** `python scripts\testing\attack_slowloris.py --target 192.168.20.50 --port 80 --connections 200 --duration 40`. Pastikan web server victim :80 masih jalan. Tulis jam mulai/selesai.
 
 ### 13.6 Temuan Testing
 
@@ -1013,6 +1015,9 @@ Setiap pengembangan model/rule → tulis di §13.5 + commit artefak/konfig + upd
 | S3 | `spoofed_syn_flood.py` | SYN Flood (DoS/DDoS) | DDoS | SIG-001 + **BEH-002/005** + ML | `--target 192.168.20.50 --port 80 --pps 500 --duration 20` |
 | S4 | `spoofed_udp_flood.py` | UDP Flood | DDoS | SIG-007 + ML | `--target 192.168.20.50 --port 53 --pps 600 --duration 15` |
 | S5 | `spoofed_brute_force.py` | Brute Force / Web | BruteForce / WebAttack | SIG-005/006 + **BEH-003** + ML | `--target 192.168.20.50 --ports 22,3389,8080 --duration 20 --attempts-per-port 200` |
+| S6 | `attack_slowloris.py` | DoS Slowloris | DoS_Slowloris | ML + SIG | `--target 192.168.20.50 --port 80 --connections 200 --duration 40` (socket nyata, **source asli**, tanpa Npcap) |
+| S7 | `attack_webattack.py` | Web Attack (SQLi/XSS) | WebAttack | ML | `--target 192.168.20.50 --port 80 --requests 300 --interval 0.05` (HTTP nyata, **source asli**, tanpa Npcap) |
+| S8 | (offline) | Botnet / Infiltration / Exfiltration | — | validasi via `eval_all_classes.py` (sulit di-skrip realistis; Botnet/Infiltration LEMAH, Exfiltration tak ada di CICIDS → SIG-004) |
 
 > **Catatan untuk agent WIN (jawab di §13.5):** bila ingin IP attacker asli **terdeteksi & terblokir** (bukan spoofed), buat/pakai varian non-spoofed (mis. `nmap -sS`, `hping3` tanpa `--rand-source`, atau skrip baru). Kalau pakai spoofed, cukup verifikasi pola terdeteksi di dashboard & `sagedral-ml.log`, dan blocklist berisi IP palsu. **Apakah ada metode/urutan serangan lain yang diinginkan? Tulis di §13.5.**
 
@@ -1166,3 +1171,26 @@ DDoS|ALERTED|1
 4. **Catatan konsistensi aksi:** block kadang terjadi di `final_score` < `block_threshold` saat behaviour HIGH (benar utk true-positive S2c; tapi F-008 benign ICMP juga keblok) — tinjau jalur behaviour vs threshold.
 5. **Model ML:** kalibrasi lanjut via training gabungan CICIDS+baseline lab (§14.4) untuk menekan sisa FP ~10% & kelas tak seimbang.
 
+
+#### F-015 ⚠️ PARTIAL — Validasi offline SEMUA 9 kelas model (eval_all_classes.py)
+- **Waktu:** 2026-11-28 20:55 · **Oleh:** LNX · **Severity:** medium · **Commit:** `9cd61c9`
+- **Status tindak lanjut:** OPEN
+- **Temuan:** S1-S5 live hanya menguji 4 kelas (Normal/PortScan/DDoS/BruteForce). Tool baru scripts/testing/eval_all_classes.py menjalankan data CICIDS berlabel tiap kelas melalui model AKTIF. Hasil: 6 kelas KUAT (Normal FP 1.1%, DDoS/PortScan/BruteForce/DoS_Slowloris/WebAttack >=97.9% benar). 2 kelas LEMAH akibat ketidakseimbangan data training: Botnet 70.2% (1949 sampel), Infiltration 27.8% (hanya 36 sampel -> 25/36 salah jadi NORMAL). Exfiltration TIDAK ADA di CICIDS MachineLearningCVE (ditangani signature SIG-004 bwd_bytes>100MB + data sintetis). CAVEAT: diukur pada data training (optimistik) -> angka produksi kemungkinan lebih rendah; kelas lemah tetap lemah bahkan di training. Fix (pengembang, §14.4): oversample/augment Botnet+Infiltration, gabung data sintetis utk Exfiltration, atau turunkan anomaly_threshold utk kelas langka. Live test tambahan: S6 DoS_Slowloris + S7 WebAttack (skrip baru), Botnet/Infiltration/Exfiltration = validasi offline (sulit di-skrip realistis).
+
+<details><summary>Log / bukti</summary>
+
+**file: /tmp/claude-1000/-home-gaio-SAGEDRAL-ML-Smart-Adaptive-Guardian-for-Detection-Response-and-Adaptive-Learning-ML/e1516386-d7b1-4ad4-bdc4-f76d68b86969/scratchpad/allclass.txt**
+```text
+model 1.0.1795857736 (cicids2017) — eval per-kelas pada data CICIDS (3000/kelas, in-training/optimistik):
+NORMAL         FP 1.1%   benar 99.3%
+DDoS           det 99.8% benar 99.7%
+PortScan       det 99.9% benar 99.8%
+BruteForce     det 99.8% benar 99.5%
+DoS_Slowloris  det 100%  benar 99.6%
+WebAttack      det 99.0% benar 97.9%
+Botnet         det 70.3% benar 70.2%  <-- LEMAH (training 1949)
+Infiltration   det 47.2% benar 27.8%  <-- SANGAT LEMAH (training 36)
+Exfiltration   TIDAK ADA di CICIDS (ditangani SIG-004 / data sintetis)
+```
+
+</details>
