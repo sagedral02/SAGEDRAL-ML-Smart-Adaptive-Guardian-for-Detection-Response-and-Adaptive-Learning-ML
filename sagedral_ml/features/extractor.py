@@ -42,6 +42,16 @@ class FlowAggregator:
         self.max_packets_per_flow: int = int(config.get("max_packets_per_flow", 1000))
         self.max_active_flows: int = int(config.get("max_active_flows", 50000))
         self.closed_flow_linger: float = float(config.get("closed_flow_linger", 10.0))
+        # F-017 fix: idle-timeout alone never fires for long-lived connections
+        # that keep trickling small packets (e.g. Slowloris), because every
+        # packet refreshes `flow.end_time`. CICFlowMeter solves this with an
+        # "active timeout": once a flow has been open longer than this many
+        # seconds, emit it as-is and start a fresh record for the same
+        # 5-tuple so slow-rate attacks still get scored instead of staying
+        # invisible until the attacker finally closes the socket.
+        self.active_flow_timeout: float = float(
+            config.get("active_flow_timeout", self.flow_timeout)
+        )
         self.active_flows: Dict[FlowKey, FlowRecord] = {}
         # key (both orientations) -> expiry timestamp of the tombstone
         self._closed: Dict[FlowKey, float] = {}
@@ -261,9 +271,10 @@ class FlowAggregator:
                 break
 
     def cleanup_timeouts(self, now: Optional[float] = None) -> None:
-        """Scan active flows and complete any flow exceeding timeout."""
+        """Scan active flows and complete any flow exceeding idle or active timeout."""
         current_time = now if now is not None else time.time()
-        expired_keys = []
+        idle_expired = []
+        active_expired = []
 
         with self._lock:
             stale = [k for k, expiry in self._closed.items() if expiry <= current_time]
@@ -271,9 +282,15 @@ class FlowAggregator:
                 self._closed.pop(key, None)
             for key, flow in self.active_flows.items():
                 if (current_time - flow.end_time) >= self.flow_timeout:
-                    expired_keys.append(key)
+                    idle_expired.append(key)
+                elif (current_time - flow.start_time) >= self.active_flow_timeout:
+                    # F-017: long-lived, still-trickling flow (e.g. Slowloris
+                    # half-open connections) — force emission so slow-rate
+                    # attacks are scored instead of hiding behind a
+                    # continuously-refreshed idle timer.
+                    active_expired.append(key)
 
-            for key in expired_keys:
+            for key in idle_expired:
                 flow = self.active_flows.pop(key)
                 try:
                     self.flow_queue.put_nowait(flow)
@@ -282,3 +299,29 @@ class FlowAggregator:
                     )
                 except queue.Full:
                     logger.warning("flow_queue full during timeout cleanup.")
+
+            for key in active_expired:
+                flow = self.active_flows.pop(key)
+                try:
+                    self.flow_queue.put_nowait(flow)
+                    logger.info(
+                        f"Long-lived flow force-emitted after active timeout "
+                        f"({current_time - flow.start_time:.1f}s, F-017 fix): "
+                        f"{key} (pkts={flow.total_fwd_packets + flow.total_bwd_packets})"
+                    )
+                except queue.Full:
+                    logger.warning("flow_queue full during active-timeout cleanup.")
+                    continue
+                # Re-open a fresh record for the same 5-tuple so subsequent
+                # trickle packets keep accumulating into a new window
+                # instead of being dropped or starting mid-connection.
+                src_ip, dst_ip, src_port, dst_port, protocol = key
+                self.active_flows[key] = FlowRecord(
+                    src_ip=src_ip,
+                    dst_ip=dst_ip,
+                    src_port=src_port,
+                    dst_port=dst_port,
+                    protocol=protocol,
+                    start_time=current_time,
+                    end_time=current_time,
+                )

@@ -59,6 +59,7 @@ class BehaviorTracker:
         brute_force_ports: Optional[Iterable[int]] = None,
         new_flows_threshold: int = 400,
         target_flood_threshold: int = 300,
+        target_flood_any_protocol_threshold: int = 300,
         max_tracked_sources: int = 20000,
         enabled: bool = True,
     ) -> None:
@@ -72,10 +73,21 @@ class BehaviorTracker:
         )
         self.new_flows_threshold = max(2, int(new_flows_threshold))
         self.target_flood_threshold = max(2, int(target_flood_threshold))
+        # F-013 fix: BEH-005 above only counts unanswered TCP SYNs, so UDP/ICMP
+        # floods (spoofed source per packet) never reach a single source's
+        # window and slip through undetected. This tracks ALL protocols
+        # arriving at a destination regardless of per-source identity.
+        self.target_flood_any_protocol_threshold = max(
+            2, int(target_flood_any_protocol_threshold)
+        )
         self.max_tracked_sources = max(100, int(max_tracked_sources))
         self._sources = {}  # type: Dict[str, _SourceState]
         self._targets = defaultdict(deque)  # type: Dict[str, Deque[float]]
         self._target_alerted = {}  # type: Dict[str, float]
+        # dst_ip -> deque[timestamp] for ANY protocol (TCP/UDP/ICMP), used by
+        # BEH-005b to catch floods that BEH-005's SYN-only tracking misses.
+        self._targets_any = defaultdict(deque)  # type: Dict[str, Deque[float]]
+        self._target_any_alerted = {}  # type: Dict[str, float]
         self._lock = threading.Lock()
 
     @classmethod
@@ -90,6 +102,9 @@ class BehaviorTracker:
             brute_force_ports=section.get("brute_force_ports"),
             new_flows_threshold=section.get("new_flows_threshold", 400),
             target_flood_threshold=section.get("target_flood_threshold", 300),
+            target_flood_any_protocol_threshold=section.get(
+                "target_flood_any_protocol_threshold", 300
+            ),
             max_tracked_sources=section.get("max_tracked_sources", 20000),
         )
 
@@ -180,6 +195,25 @@ class BehaviorTracker:
                         result.source_reliable = False
                 if len(self._targets) > self.max_tracked_sources:
                     self._prune_targets(cutoff)
+
+            # F-013 fix (BEH-005b): any-protocol volume per destination.
+            # Each completed flow (TCP/UDP/ICMP) counts once here, so a
+            # spoofed-source UDP or ICMP flood is caught the same way
+            # BEH-005 catches spoofed SYN floods, instead of being invisible
+            # because it never satisfies `_is_unanswered_syn`.
+            if dst_ip:
+                hits_any = self._targets_any[dst_ip]
+                hits_any.append(now)
+                while hits_any and hits_any[0] < cutoff:
+                    hits_any.popleft()
+                if len(hits_any) >= self.target_flood_any_protocol_threshold:
+                    last_any = self._target_any_alerted.get(dst_ip, 0.0)
+                    if now - last_any >= self.window:
+                        self._target_any_alerted[dst_ip] = now
+                        result.add("BEH-005b", "DDoS", "HIGH")
+                        result.source_reliable = False
+                if len(self._targets_any) > self.max_tracked_sources:
+                    self._prune_targets(cutoff)
         return result
 
     def _evict(self, now: float) -> None:
@@ -193,6 +227,9 @@ class BehaviorTracker:
         for key in [k for k, v in self._targets.items() if not v or v[-1] < cutoff]:
             self._targets.pop(key, None)
             self._target_alerted.pop(key, None)
+        for key in [k for k, v in self._targets_any.items() if not v or v[-1] < cutoff]:
+            self._targets_any.pop(key, None)
+            self._target_any_alerted.pop(key, None)
 
     def tracked_sources(self) -> int:
         with self._lock:
@@ -205,6 +242,8 @@ class BehaviorTracker:
                 self._sources.clear()
                 self._targets.clear()
                 self._target_alerted.clear()
+                self._targets_any.clear()
+                self._target_any_alerted.clear()
             else:
                 for ip in ips:
                     self._sources.pop(ip, None)

@@ -45,6 +45,10 @@ DEFAULT_CONFIG_DICT: Dict[str, Any] = {
         "closed_flow_linger": 10,
         "max_packets_per_flow": 1000,
         "max_active_flows": 50000,
+        # F-017 fix: force-emit a flow once it has been open this long, even
+        # if packets keep trickling in and the idle timer never fires (e.g.
+        # Slowloris half-open connections). Defaults to flow_timeout.
+        "active_flow_timeout": 60,
     },
     "behavior": {
         "enabled": True,
@@ -55,6 +59,9 @@ DEFAULT_CONFIG_DICT: Dict[str, Any] = {
         "brute_force_ports": [21, 22, 23, 3389, 5900],
         "new_flows_threshold": 400,
         "target_flood_threshold": 300,
+        # F-013 fix: any-protocol (TCP/UDP/ICMP) flow volume per destination,
+        # independent of the SYN-only target_flood_threshold above.
+        "target_flood_any_protocol_threshold": 300,
         "max_tracked_sources": 20000,
     },
     "signature": {
@@ -208,6 +215,7 @@ exclude_api_traffic = true              # Do not analyse traffic to/from this ho
 
 [feature_extraction]
 flow_timeout = 60                       # Seconds before flow is considered completed
+active_flow_timeout = 60                # F-017: force-emit long-lived flows (e.g. Slowloris) even if still active
 closed_flow_linger = 10                 # Seconds trailing packets of a closed TCP flow are absorbed
 max_packets_per_flow = 1000            # Max packets per flow
 max_active_flows = 50000               # Safety cap against high-cardinality flow exhaustion
@@ -221,6 +229,7 @@ brute_force_attempts = 15               # New flows to the same auth port per wi
 brute_force_ports = [21, 22, 23, 3389, 5900]
 new_flows_threshold = 400               # New flows per window from one source => flood
 target_flood_threshold = 300            # Unanswered SYN flows per window towards one destination
+target_flood_any_protocol_threshold = 300  # F-013: any-protocol (TCP/UDP/ICMP) flows per window towards one destination
 max_tracked_sources = 20000
 
 [signature]
@@ -370,6 +379,7 @@ class Config:
         "feature_extraction.closed_flow_linger",
         "feature_extraction.max_packets_per_flow",
         "feature_extraction.max_active_flows",
+        "feature_extraction.active_flow_timeout",
         "behavior.enabled",
         "behavior.window_seconds",
         "behavior.port_scan_distinct_ports",
@@ -378,6 +388,7 @@ class Config:
         "behavior.brute_force_ports",
         "behavior.new_flows_threshold",
         "behavior.target_flood_threshold",
+        "behavior.target_flood_any_protocol_threshold",
         "behavior.max_tracked_sources",
         "signature.enabled",
         "signature.custom_rules_file",

@@ -68,3 +68,62 @@ def test_flow_aggregator_processes_dict_packet():
     completed = flow_q.get_nowait()
     assert isinstance(completed, FlowRecord)
     assert completed.src_ip == "10.0.0.5"
+
+
+def test_active_flow_timeout_emits_slowloris_style_connection():
+    """F-017 regression: a flow whose packets keep trickling in (so
+    `end_time` never goes idle) must still be force-emitted once it has
+    been open longer than `active_flow_timeout`, and a fresh record must
+    be opened for the same 5-tuple so later trickle packets keep being
+    tracked. Without this, slow-rate attacks (Slowloris) stay invisible
+    to the ML/signature engines until the attacker finally closes the
+    socket.
+    """
+    flow_q = queue.Queue()
+    aggregator = FlowAggregator(
+        flow_q,
+        {"flow_timeout": 60, "active_flow_timeout": 30, "max_active_flows": 100},
+    )
+    start = 1_000_000.0
+
+    # Open the connection.
+    aggregator.process_packet({
+        "src_ip": "192.168.88.245",
+        "dst_ip": "192.168.20.50",
+        "src_port": 51000,
+        "dst_port": 80,
+        "protocol": 6,
+        "pkt_len": 64,
+        "header_len": 40,
+        "flags": {"SYN": True},
+        "timestamp": start,
+    })
+    assert flow_q.empty()
+
+    # Trickle a tiny header every 10s, well under the 60s idle timeout, for
+    # longer than active_flow_timeout (30s) — this is exactly what
+    # attack_slowloris.py does and what F-017 showed extractor.py missing.
+    for i in range(1, 5):
+        aggregator.process_packet({
+            "src_ip": "192.168.88.245",
+            "dst_ip": "192.168.20.50",
+            "src_port": 51000,
+            "dst_port": 80,
+            "protocol": 6,
+            "pkt_len": 16,
+            "header_len": 40,
+            "flags": {"PSH": True, "ACK": True},
+            "timestamp": start + i * 10.0,
+        })
+        aggregator.cleanup_timeouts(now=start + i * 10.0)
+
+    # By t=40s the flow has been open 40s > active_flow_timeout(30s), while
+    # its idle time (10s since the last packet) never crossed flow_timeout.
+    assert not flow_q.empty(), "long-lived trickling flow was never force-emitted (F-017)"
+    emitted = flow_q.get_nowait()
+    assert emitted.src_ip == "192.168.88.245"
+    assert emitted.dst_ip == "192.168.20.50"
+
+    # A fresh record for the same 5-tuple must still be tracked so the
+    # connection isn't silently dropped after the forced emission.
+    assert len(aggregator.active_flows) == 1
