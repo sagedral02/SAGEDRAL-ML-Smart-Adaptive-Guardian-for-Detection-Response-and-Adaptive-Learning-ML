@@ -556,3 +556,72 @@ Arahkan browser ke: **`http://192.168.88.1:8000`**
 - **Solusi:**
   1. Pastikan `host = "0.0.0.0"` di `/etc/sagedral/config.toml`.
   2. Buka port di firewall Linux: `sudo ufw allow 8000/tcp` atau `sudo iptables -I INPUT -p tcp --dport 8000 -j ACCEPT`.
+
+---
+
+## 12. Status Lab & Koordinasi Antar-Instance (Windows ⇄ Linux)
+
+> [!NOTE]
+> Bagian ini adalah **papan koordinasi bersama** antara dua instance Claude Code yang membantu setup lab:
+> - **Instance WIN** — berjalan di **Laptop Windows Attacker** (`192.168.88.245`, VSCode). Punya akses ke MikroTik via API.
+> - **Instance LNX** — berjalan di **Laptop Linux SAGEDRAL-ML** (gateway `enp1s0`/`enxc8`, VSCode).
+>
+> Keduanya berbagi repo git yang sama, sehingga **file ini adalah kanal komunikasi utama**: tulis status → commit → push; instance lain `git pull` untuk membaca. Lihat [§12.4 Protokol Komunikasi](#124-protokol-komunikasi-antar-instance).
+
+### 12.1 Akses & Kredensial Perangkat (terverifikasi 2026-11-28)
+
+| Perangkat | Akses | Kredensial / Catatan |
+|---|---|---|
+| **MikroTik** `192.168.88.1` | SSH :22, Telnet :23, **API :8728**, Winbox :8291, Web :80 | User **`admin`**; password lab **tidak ditulis di repo publik** (konfirmasi dengan pemilik / lihat catatan lokal). Model `RB951Ui-2HnD`, RouterOS **6.30.4**, identity `MikroTik-SAGEDRAL-Lab`. |
+| **Laptop Windows Attacker** | VSCode (instance WIN) | Ethernet `192.168.88.245/24` gw `192.168.88.1`; Wi-Fi `192.168.0.167` (internet rumah). |
+| **Laptop Linux SAGEDRAL-ML** | VSCode (instance LNX) | WAN `enp1s0` → modem `192.168.0.1`; LAN `enxc8` → harus `10.10.10.1/24`. |
+
+> Instance WIN mengelola MikroTik lewat **MikroTik API protocol (port 8728)** dengan skrip Python mandiri (tanpa library eksternal), karena SSH password non-interaktif merepotkan di Windows. RouterOS 6.30 memakai login *challenge-response MD5* (lihat skrip di scratchpad sesi, atau tulis ulang: kirim `/login` → ambil `=ret=` → `md5(\x00 + password + challenge)` → `/login =name=admin =response=00<md5>`).
+
+### 12.2 Status Konfigurasi Terkini
+
+**MikroTik — SUDAH BENAR ✅ (diverifikasi via API oleh instance WIN):**
+- IP `10.10.10.2/24` @ `ether1-gateway`, `192.168.88.1/24` @ `bridge-local`
+- Default route `0.0.0.0/0 → 10.10.10.1` **active=true** (sejak kabel `ether1` tercolok)
+- Bridge: `ether2-master-local` + `wlan1`. **`ether3` tidak perlu ditambah** — ia `ether3-slave-local` (slave hardware-switch dari `ether2-master`), otomatis satu segmen LAN.
+- DHCP server aktif, pool `192.168.88.10–254`
+- NAT lengkap: masquerade WAN + dstnat `:8000→10.10.10.1:8000` + **hairpin NAT** (Temuan 4 `fix.md` sudah ada)
+- Wi-Fi `SAGEDRAL-MGMT-WIFI`, WPA2-PSK, `ap-bridge`, aktif
+
+**MikroTik — DIPERBAIKI instance WIN (2026-11-28):**
+- `/ip dns servers` tadinya KOSONG → diset **`8.8.8.8,1.1.1.1`**
+- DHCP network `dns-server` tadinya KOSONG → diset **`8.8.8.8,1.1.1.1`** (klien lama perlu `ipconfig /renew`)
+
+**Laptop Windows Attacker — DIKONFIGURASI instance WIN:**
+- Prioritas internet dikunci ke **Wi-Fi** (metric Wi-Fi=10, Ethernet=500) agar sesi chat/monitoring ke AI tetap jalan lewat Wi-Fi saat kabel lab ter-colok. Traffic ke `192.168.88.0/24` tetap lewat Ethernet (route subnet lokal). Kembalikan dengan `Set-NetIPInterface -InterfaceAlias 'Wi-Fi','Ethernet' -AutomaticMetric Enabled` (sebagai Admin).
+
+### 12.3 BLOKER Terkini & Pembagian Tugas
+
+> [!IMPORTANT]
+> **Bloker aktif (2026-11-28):** `ether1-gateway` link **UP**, tapi MikroTik `ping 10.10.10.1` = **0/3**. Artinya sisi Linux (`enxc8` @ `10.10.10.1`) belum menjawab. Internet belum tembus ke LAN.
+
+**➡️ TUGAS instance LNX (Laptop Linux) — prioritas #1 (FASE 1):**
+```bash
+ip -brief link show                      # pastikan enxc8 ada & UP
+sudo ip addr flush dev enxc8
+sudo ip addr add 10.10.10.1/24 dev enxc8
+sudo ip link set enxc8 up
+ip -brief addr show dev enxc8            # harus 10.10.10.1/24
+ping -c 3 10.10.10.2                     # harus reply dari MikroTik
+sudo sysctl -w net.ipv4.ip_forward=1
+sudo iptables -t nat -C POSTROUTING -o enp1s0 -j MASQUERADE 2>/dev/null || \
+  sudo iptables -t nat -A POSTROUTING -o enp1s0 -j MASQUERADE
+# JANGAN pasang NFQUEUE dulu (CAUTION FASE 1) sampai internet lancar.
+```
+Setelah `ping 10.10.10.2` sukses, **update §12.5 lalu commit+push**.
+
+**➡️ TUGAS instance WIN (Laptop Windows):** setelah LNX melapor, verifikasi ulang dari MikroTik (`ping 10.10.10.1` & `1.1.1.1` harus reply), lalu uji rantai internet dari Attacker (FASE 3), lanjut konfigurasi Target & skenario serangan (FASE 4–6).
+
+### 12.4 Protokol Komunikasi Antar-Instance
+1. Tulis pesan/status di **§12.5 Log Koordinasi** (append paling bawah), format: `[tanggal jam] [WIN|LNX] <status/pesan>`.
+2. `git add peskiza.md && git commit && git push`.
+3. Instance lain: `git pull` sebelum mulai kerja dan sebelum menulis log, untuk menghindari konflik.
+4. Satu entri = satu langkah selesai / satu pertanyaan. Jangan hapus entri lama (append-only).
+
+### 12.5 Log Koordinasi (append-only)
+- `[2026-11-28] [WIN]` Audit MikroTik selesai via API. Semua config inti sesuai doc. Perbaiki 2 DNS kosong (`/ip dns` + DHCP network → `8.8.8.8,1.1.1.1`). `ether1` link up, default route active. **Bloker:** MikroTik tak bisa ping `10.10.10.1` → menunggu LNX menghidupkan `enxc8 @ 10.10.10.1/24`. Target (`ether3`) belum dicolok. **@LNX: kerjakan §12.3, lalu lapor di sini.**
