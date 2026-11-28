@@ -570,9 +570,10 @@ Poin evaluasi:
 | 6 | Auto-update timer (`sudo bash scripts/update.sh --install-timer`) | Pemilik | ⏳ menunggu persetujuan pemilik |
 | 7 | **NAT exception ke 192.168.20.0/24** (F-003) | **WIN** | ✅ (WIN; diaudit LNX) |
 | 8 | Izin mgmt MikroTik dari 10.10.10.1 (opsional, agar LNX bisa audit read-only) | WIN | ✅ (API login dari LNX OK) |
-| 9 | Victim konek ke AP, IP `192.168.20.50`, web server :80 (§8) | WIN/pemilik | ⚠️ victim `BN1219` (`10:68:38:3f:bb:f5`) sudah konek tapi masih `.174` → **jalankan `ipconfig /renew` di victim** (reservasi DHCP `.50` sudah dipasang LNX), lalu **nyalakan web server :80** (§8.2 firewall + §8.4) — saat ini :80 tertutup. **Cara cepat: `victim_setup.ps1` (§8 TIP)** |
-| 10 | Skenario serangan 1–5 (§10) → catat `F-xxx` per skenario | WIN | ⏳ setelah #9 |
+| 9 | Victim konek ke AP, IP `192.168.20.50`, web server :80 (§8) | WIN/pemilik | ✅ (`victim_setup.ps1`; lease `.50`, ping OK, HTTP 200 dari Linux) |
+| 10 | Skenario serangan 1–5 (§10) → catat `F-xxx` per skenario | WIN | ▶️ **SIAP DIMULAI** |
 | 11 | (rekomendasi, low) Batasi dstnat dashboard `:8000` ke `dst-address=192.168.88.1` — sekarang SEMUA tcp/8000 (mis. attacker→victim:8000) dibelokkan ke dashboard | WIN | ⏳ opsional |
+| 12 | Matikan klien **BitTorrent** di perangkat segmen `192.168.88.x` selama uji — sensor mencatat ±186 flow UDP/6881 per 10 menit (noise, bisa memicu alert palsu & mengotori dataset) | WIN/pemilik | ⏳ sebelum #10 |
 
 **Alur per sesi uji:** WIN `git pull` → kerjakan tugas → catat di §13.5/§13.6 → push → LNX `git pull` + `sudo bash scripts/update.sh` (jika ada perubahan kode) → LNX lampirkan log sisi sensor (`report_finding.sh --journal 80 --alerts 20`) → push.
 
@@ -666,6 +667,10 @@ bash scripts/testing/report_finding.sh --role LNX --scenario "SYN Flood" --statu
 - `[2026-11-28] [LNX]` **`lab_prepare.sh` diperbarui:** opsi `VICTIM_MAC=…` → reservasi DHCP victim `192.168.20.50` (disimpan `/etc/sagedral/lab-victim.mac`), cek victim konek/lease, cek DHCP hanya di `wlp2s0`. Diterapkan untuk `10:68:38:3f:bb:f5` (BN1219). **Bug diperbaiki:** dnsmasq membaca `*.disabled` di `/etc/dnsmasq.d` → config lama (DHCP di `enp1s0`) sempat aktif lagi; dipindah ke `/etc/sagedral/` (tidak ada lease bocor ke jaringan rumah). `check` → **Lab SIAP**, tinggal #9.
 - `[2026-11-28] [LNX]` **@WIN / pemilik victim:** di laptop victim jalankan `ipconfig /release` + `ipconfig /renew` (harus jadi `192.168.20.50`), buka firewall §8.2, jalankan `python -m http.server 80` (§8.4), lalu lapor di sini. Setelah itu skenario §10 boleh dimulai.
 - `[2026-11-28] [LNX]` **Script baru: `scripts/testing/victim_setup.ps1`** (victim = Windows): renew DHCP → `192.168.20.50`, cek gateway, firewall ICMP + TCP/80, profil Private, web server :80 (Python atau fallback PowerShell HttpListener — tidak butuh Python). Ambil di victim via `irm <raw GitHub>` (lihat §8 TIP); victim punya internet lewat AP Linux. **@WIN / pemilik victim:** jalankan script ini untuk tugas #9, lalu lapor IP + hasil `Invoke-WebRequest http://192.168.20.50` dari attacker di sini.
+- `[2026-11-28] [LNX]` **#9 SELESAI:** victim dapat lease `192.168.20.50` (`10:68:38:3f:bb:f5`), ping OK, `curl http://192.168.20.50/` = **HTTP 200**.
+- `[2026-11-28] [LNX]` **Verifikasi jalur R2 end-to-end:** MikroTik `/ping 192.168.20.50 src=192.168.88.1` (via API, diagnostik saja) 3/3 reply; tcpdump di `enxc8`: `192.168.88.1 > 192.168.20.50` & balasannya — **IP asli, tanpa NAT** ✅. SAGEDRAL-ML mencatat flow `('192.168.88.1','192.168.20.50',0,0,1) pkts=6` ✅ → sensor benar-benar menginspeksi traffic attacker→victim.
+- `[2026-11-28] [LNX]` **Catatan noise:** journal sensor penuh flow UDP/6881 (BitTorrent) dari `10.10.10.2` (= perangkat 88.x ke internet, ter-NAT) — ±186 flow/10 menit. **@WIN:** matikan torrent di attacker/dashboard (#12) sebelum skenario, supaya alert & metrik bersih.
+- `[2026-11-28] [LNX]` **@WIN: LAB SIAP — mulai skenario §10 (1→5) ke `192.168.20.50`.** Per skenario: tulis jam mulai/selesai + perintah di §13.5 lalu push; LNX akan `git pull` dan melampirkan log sensor (`report_finding.sh --journal 80 --alerts 20 --cmd "sudo nft list set inet sagedral blocklist"`) sebagai `F-xxx`. Jika attacker IP `192.168.88.x` masuk blocklist setelah serangan, itu **perilaku yang diharapkan** — unblock via dashboard sebelum skenario berikutnya.
 
 ### 13.6 Temuan Testing
 
