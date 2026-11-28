@@ -336,9 +336,55 @@ def test_auto_detect_prefers_bridged_over_nat(monkeypatch):
     )
     monkeypatch.setattr(app.subprocess, "run", lambda *a, **k: SimpleNamespace(stdout=output))
     assert app._auto_detect_capture_interface(None) == "enp0s8"
-    assert app._auto_detect_capture_interface("does-not-exist0") == "enp0s8"
+    # F-006: an explicit interface that never shows up still falls back when
+    # allow_fallback=True (default), but only after retrying — use a tiny
+    # retry budget here so the test stays fast.
+    assert app._auto_detect_capture_interface(
+        "does-not-exist0", retries=1, initial_delay=0.0
+    ) == "enp0s8"
     monkeypatch.setattr(app.subprocess, "run", lambda *a, **k: SimpleNamespace(stdout=""))
     assert app._auto_detect_capture_interface(None) == "eth0"
+
+
+def test_explicit_interface_retried_before_any_fallback(monkeypatch):
+    """F-006 regression: a transiently-missing explicit interface must be
+    retried, and must NOT silently resolve to a different interface (e.g. a
+    Docker bridge) while it is only temporarily gone.
+    """
+    import sagedral_ml.main as app
+
+    states = iter(["down", "down", "up"])  # 2 failed attempts, then ready.
+    monkeypatch.setattr(
+        app, "_interface_operstate", lambda name: next(states, "up")
+    )
+    sleeps = []
+    monkeypatch.setattr(app.time, "sleep", lambda s: sleeps.append(s))
+
+    result = app._auto_detect_capture_interface(
+        "enxc817f57cadc8", retries=5, initial_delay=0.01
+    )
+    assert result == "enxc817f57cadc8"
+    assert len(sleeps) == 2  # retried twice before the interface came back
+
+
+def test_explicit_interface_missing_refuses_fallback_when_disabled(monkeypatch):
+    """F-006: when auto_fallback_interface=false, exhausting retries on a
+    missing explicit interface must raise instead of guessing another one.
+    """
+    import sagedral_ml.main as app
+
+    monkeypatch.setattr(app, "_interface_operstate", lambda name: None)
+    monkeypatch.setattr(app.time, "sleep", lambda s: None)
+
+    import pytest
+
+    with pytest.raises(RuntimeError):
+        app._auto_detect_capture_interface(
+            "enxc817f57cadc8",
+            allow_fallback=False,
+            retries=2,
+            initial_delay=0.0,
+        )
 
 
 def test_capture_thread_restarts_after_crash(monkeypatch):

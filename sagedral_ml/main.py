@@ -84,7 +84,51 @@ def _systemd_watchdog_worker(stop_event_ref: threading.Event) -> None:
         _systemd_notify("WATCHDOG=1")
 
 
-def _auto_detect_capture_interface(explicit: Optional[str]) -> str:
+def _interface_operstate(name: str) -> Optional[str]:
+    """Return the operstate string for `name`, or None if it doesn't exist."""
+    try:
+        with open("/sys/class/net/" + name + "/operstate") as f:
+            return f.read().strip()
+    except FileNotFoundError:
+        return None
+
+
+def _wait_for_explicit_interface(
+    explicit: str,
+    retries: int = 6,
+    initial_delay: float = 1.0,
+    stop_event_ref: Optional[threading.Event] = None,
+) -> Optional[str]:
+    """F-006 fix: when `capture.interface` is set explicitly, a transient
+    disappearance (USB dongle re-enumerating, see F-007) must NOT make the
+    sensor silently fail over to an auto-detected interface — which has
+    previously latched onto a Docker bridge and inspected the wrong
+    network entirely. Retry with backoff first; only the caller decides
+    whether to fall back afterwards, and it must say so loudly.
+    """
+    delay = max(0.1, float(initial_delay))
+    for attempt in range(max(1, retries)):
+        state = _interface_operstate(explicit)
+        if state in ("up", "unknown"):
+            return explicit
+        if stop_event_ref is not None and stop_event_ref.is_set():
+            return None
+        logger.warning(
+            "Explicit capture interface '%s' not ready (attempt %d/%d, operstate=%s); "
+            "retrying in %.1fs instead of silently switching interface.",
+            explicit, attempt + 1, retries, state, delay,
+        )
+        time.sleep(delay)
+        delay = min(delay * 2, 30.0)
+    return None
+
+
+def _auto_detect_capture_interface(
+    explicit: Optional[str],
+    allow_fallback: bool = True,
+    retries: int = 6,
+    initial_delay: float = 1.0,
+) -> str:
     """Select the best default capture interface when user does not explicitly
     override capture.interface in config.toml.
 
@@ -95,22 +139,35 @@ def _auto_detect_capture_interface(explicit: Optional[str]) -> str:
          Bridged interfaces over eth0 (10.0.2.15 NAT).
       3. Any UP, non-loopback, non-pointopoint interface with a global IPv4.
       4. Absolute last-resort fallback: "eth0".
+
+    F-006 fix: when `explicit` is set but not (yet) present/up, this no
+    longer falls through to auto-detect silently. It retries the explicit
+    interface with backoff (`_wait_for_explicit_interface`); only when
+    `allow_fallback=True` and retries are exhausted does it pick a
+    different interface — and it logs loudly that it did so, since that
+    previously caused the sensor to inspect a Docker bridge instead of the
+    intended network (see F-006 in peskiza.md).
     """
     if explicit:
-        try:
-            with open("/sys/class/net/" + explicit + "/operstate") as f:
-                state = f.read().strip()
-            if state in ("up", "unknown"):
-                return explicit
-            logger.warning(
-                f"Explicit capture interface '{explicit}' operstate={state}; "
-                "trying auto-detect instead."
+        ready = _wait_for_explicit_interface(
+            explicit, retries=retries, initial_delay=initial_delay
+        )
+        if ready:
+            return ready
+        if not allow_fallback:
+            raise RuntimeError(
+                f"Explicit capture interface '{explicit}' never became ready "
+                "and capture.auto_fallback_interface=false; refusing to guess "
+                "another interface. Fix the interface or set capture.interface "
+                "to the correct name."
             )
-        except FileNotFoundError:
-            logger.warning(
-                f"Explicit capture interface '{explicit}' not in /sys/class/net; "
-                "auto-detecting."
-            )
+        logger.error(
+            "Explicit capture interface '%s' is still not available after "
+            "retries; FALLING BACK to auto-detected interface. This can make "
+            "the sensor inspect the WRONG network (e.g. a Docker bridge) — "
+            "verify `capture.interface` and investigate why '%s' disappeared.",
+            explicit, explicit,
+        )
 
     candidates: List[tuple] = []  # (prio, name)
     try:
@@ -413,7 +470,11 @@ def run_app(enable_capture: bool = True):
     capture_thread = None
     if enable_capture:
         explicit_iface = config.get("capture", "interface", None)
-        interface = _auto_detect_capture_interface(explicit_iface)
+        # F-006: operators who pin capture.interface explicitly can opt out
+        # of ever silently capturing on a different (possibly wrong, e.g.
+        # Docker bridge) interface by setting this to false.
+        allow_fallback = bool(config.get("capture", "auto_fallback_interface", True))
+        interface = _auto_detect_capture_interface(explicit_iface, allow_fallback=allow_fallback)
         logger.info(f"Starting packet capture on interface '{interface}' (explicit={explicit_iface!r})")
         capture_thread = threading.Thread(
             target=capture_thread_worker,

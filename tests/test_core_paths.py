@@ -61,7 +61,7 @@ def test_run_app_starts_capture_thread(tmp_path, monkeypatch):
         started.append(args[0])
 
     monkeypatch.setattr(app, "capture_thread_worker", fake_capture)
-    monkeypatch.setattr(app, "_auto_detect_capture_interface", lambda explicit: "lab0")
+    monkeypatch.setattr(app, "_auto_detect_capture_interface", lambda explicit, **kwargs: "lab0")
     monkeypatch.setattr(app.uvicorn, "run", lambda *a, **k: None)
     monkeypatch.setattr(app.signal, "signal", lambda *args: None)
     app.run_app(enable_capture=True)
