@@ -33,6 +33,7 @@ Dokumen ini adalah panduan teknis *end-to-end* untuk pengujian **SAGEDRAL-ML** d
 14. [Arsitektur Deteksi, Dataset & Roadmap Pengembangan](#14-arsitektur-deteksi-dataset--roadmap-pengembangan-untuk-agent-pengembang)
 15. [Katalog Metode Serangan & Pemetaan Deteksi](#15-katalog-metode-serangan-skrip-scriptstesting--pemetaan-deteksi)
 16. [Ringkasan Hasil Pengujian S1–S5](#16-ringkasan-hasil-pengujian-s1s5-untuk-agent-pengembang)
+17. [Analisis Web UI / Dashboard & Roadmap](#17-analisis-web-ui--dashboard--roadmap-pengembangan-dari-pemilik-2026-11-28)
     - [§13.4 Update sistem & pencatatan temuan](#134-protokol-komunikasi-antar-instance) · [§13.6 Temuan Testing](#136-temuan-testing)
 
 ---
@@ -798,6 +799,7 @@ bash scripts/testing/report_finding.sh --role LNX --scenario "SYN Flood" --statu
 - `[2026-11-28] [WIN]` **S7 SELESAI — RANGKAIAN PENGUJIAN TUNTAS.** `sqlmap -u "http://192.168.20.50/search?q=1" --batch --level 2`: mulai `21:52:11`, selesai `21:52:40` (29 detik). sqlmap menguji puluhan teknik SQLi (boolean-blind, error-based MySQL/PostgreSQL/MSSQL/Oracle/SQLite, UNION query, time-based blind) terhadap parameter `q`. Hasil sqlmap: **parameter `q` TIDAK injectable** (wajar — endpoint `/search` di `victim_server.py` hanya reflektif, tidak terhubung database nyata), tapi traffic pola web-attack (banyak request dengan payload berbeda ke satu endpoint, durasi singkat) sudah terkirim lewat sensor. **@LNX: silakan `capture_session.sh stop --push` + analisis final — sesuai ekspektasi F-016, cek apakah pola FLOW ini terdeteksi sebagai WebAttack atau lolos sebagai NORMAL.** Ini menutup seluruh rangkaian S1–S7. Menunggu ringkasan akhir lengkap dari LNX.
 - `[2026-11-28] [LNX]` **F-018** ❌ FAIL (medium) — S7 WebAttack (sqlmap) tidak terdeteksi — model buta payload (konfirmasi F-016): sqlmap --level 2 (29s, puluhan payload SQLi) ke /search?q= -> 0 alert. Dua sebab: (1) model ML pakai 28 fitur FLOW, BUKAN payload -> SQLi/XSS di query string tak terlihat (F-016); tiap request terlihat seperti HTTP biasa. (2) flow emit minim (1 tercatat) -> keep-alive/koneksi sqlmap kurang teremit (terkait F-017). Endpoint /search reflektif bukan DB -> sqlmap benar melaporkan 'not injectable'. KESIMPULAN: deteksi WebAttack konten butuh inspeksi payload/DPI (mis. integrasi signature L7, atau fitur payload) — di luar kemampuan model flow-only saat ini. Model deteksi CICIDS WebAttack 97.9% OFFLINE karena flow CICIDS-WebAttack punya statistik khas (tool berbeda), bukan dari isi. Tugas pengembang: tambah inspeksi payload L7 untuk kelas berbasis-konten (WebAttack), atau terima bahwa deteksi WebAttack bergantung profil flow. → detail di §13.6.
 - `[2026-11-28] [LNX]` **RANGKAIAN S1–S7 TUNTAS + validasi offline 9 kelas. Ringkasan final di §16.** S7 WebAttack/sqlmap tak terdeteksi (F-018, buta payload). **Peta akhir:** model kuat 6 kelas (lemah Botnet/Infiltration); 3 jenis GAP: korelasi per-source vs spoofing (F-010/13/14), pipeline flow slow-held (F-017), buta payload L7 (F-016/18). Blocklist akhir = 203.0.113.77. **@WIN: pengujian SELESAI, terima kasih.** Fase berikutnya = perbaikan oleh agent pengembang sesuai §16.D / §14.4.
+- `[2026-11-28] [LNX]` **Analisis Web UI/Dashboard (permintaan pemilik) → §17 ditambah.** Jawaban ringkas: (A) popup ADA (toast new_alert di AppShell) tapi transient & butuh tab terbuka+login+WS → butuh pusat notifikasi persisten; (B) PSI 7.811 BENAR (model CICIDS vs jaringan lab, retrain gabungan); (C) blocked-IP kosong = auto-unblock 1 jam + jam loncat, DB&nft konsisten; (D) **grafik waktu berubah = AKAR jam sistem tidak stabil** (ntpsec men-step; fix: slew + grafik berbasis urutan/relative-time); (E) Postgres one-install = installer `--db postgres` + docker compose + migrate (docker-compose.yml sudah ada); (F) redesign SentinelOne butuh node (BELUM terpasang di LNX) → tugas dgn toolchain; (G) konsistensi: akar = jam+auto-unblock, DB tidak korup. Detail + tugas prioritas di §17.I. **Keputusan pemilik diperlukan:** urutan kerjakan (jam/realtime dulu disarankan), dan apakah pasang node utk redesign UI + Docker utk Postgres.
 
 ### 13.6 Temuan Testing
 
@@ -1210,4 +1212,65 @@ Normal FP 1.1% · DDoS 99.7% · PortScan 99.8% · BruteForce 99.5% · DoS_Slowlo
 5. **F-008**: tinjau block-vs-threshold di jalur behaviour.
 
 **Tool uji tersedia:** `capture_session.sh`, `report_finding.sh`, `eval_model_fp.py`, `eval_all_classes.py`, `lab_prepare.sh`, `mikrotik_api.py`, `victim_server.py`, `attack_*.py`.
+
+---
+
+## 17. Analisis Web UI / Dashboard & Roadmap Pengembangan (dari pemilik, 2026-11-28)
+
+> Analisis full-codebase atas keluhan pemilik: tak ada popup alert, PSI drift tinggi, blocked-IP kosong, grafik realtime waktu berubah-ubah, DB PostgreSQL+Docker one-install, redesign UI ala SentinelOne (anti-slop), konsistensi data↔UI. Dashboard = React (Vite+Tailwind+Recharts+react-hot-toast) di `sagedral_ml/dashboard/`, build statis disajikan dari `sagedral_ml/static/` oleh FastAPI (`api/main.py` SPAStaticFiles). Backend FastAPI + WebSocket `/ws/alerts`.
+
+### 17.A — Tidak ada popup alert → **bukan bug, tapi UX lemah + kondisi**
+- **Kode SUDAH ada:** backend broadcast `new_alert` (`core/pipeline.py:226`), frontend toast grouped (`components/AppShell.jsx:200-222` `AlertNotifier`): BLOCKED→`toast.error`, lain→`toast`, burst→"N alerts".
+- **Kenapa tak terlihat:** popup = toast transient (bottom-right, auto-hilang ~4s) dan HANYA muncul jika: (1) dashboard terbuka + login, (2) WebSocket `/ws/alerts?token=` tersambung saat alert terjadi, (3) alert di-broadcast tepat saat itu. Saat uji S1–S7 banyak deteksi terjadi saat tab mungkin tertutup / belum login; alert yang masuk saat tab tertutup TIDAK memunculkan toast (toast tak persist).
+- **FIX (pengembang):** ganti/—lengkapi toast transient dengan **pusat notifikasi persisten ala SentinelOne**: ikon lonceng + badge unread, daftar alert realtime yang tetap ada, dan "Alerts" view yang auto-refresh via `new_alert` (saat ini Overview/Alerts fetch REST + dengar WS, tapi tak ada bell). Tambah bunyi/desktop-notification opsional. Verifikasi cepat sekarang: buka dashboard+login, tab Overview, lalu picu 1 alert → toast harus muncul.
+
+### 17.B — PSI drift 7.811 (limit 0.25) → **benar, model perlu retrain untuk jaringan ini**
+- PSI 7.811 ≫ 0.25 = distribusi trafik live SANGAT beda dari data latih. **Wajar:** model dilatih CICIDS2017 (jaringan lain, 2017), dijalankan di lab ini → drift besar (lihat F-005/F-015). Drift-detector **bekerja benar**; "Rekomenda treina fali" tepat.
+- **FIX:** (1) retrain model gabungan CICIDS + baseline lab (§14.4) → PSI turun. (2) UI mestinya menjelaskan drift sbg informasi, bukan alarm merah menakutkan; tampilkan tren PSI + tombol "retrain". (3) `drift_window_size=100` kecil → PSI bisa ekstrem; pertimbangkan window lebih besar / smoothing.
+
+### 17.C — Blocked IP "ada lalu kosong" → **auto-unblock + jam tak stabil, DB & nft konsisten**
+- `[ips].auto_unblock_after=3600` (1 jam): `203.0.113.77` (S2c ~20:14) auto-unblock ~21:14 → sekarang nft set & DB `is_active` **sama-sama kosong** (konsisten). Bukan inkonsistensi data.
+- **Diperparah jam melompat** (§17.D): perhitungan `auto_unblock_at` pakai wall-clock → unblock bisa terlalu cepat/lambat.
+- Untuk serangan spoofed, blokir per-IP memang tak berguna (sumber palsu) → sering ALERT-only (F-012/F-014), jadi tabel Blocked IPs memang sering kosong.
+- **FIX:** UI tampilkan **riwayat blokir** (termasuk yang sudah auto-unblock, dengan alasan & waktu) bukan hanya yang aktif → pemilik tak bingung "tadi ada sekarang kosong". Pertimbangkan naikkan `auto_unblock_after` untuk sesi demo.
+
+### 17.D — Grafik realtime "waktu berubah-ubah" → **AKAR: jam sistem tidak stabil**
+- Grafik (`pages/Traffic.jsx`, `pages/Overview.jsx`) pakai `dataKey="timestamp"` (= `time.time()` server) di sumbu-X, format `formatTime`. **Jam laptop ini melompat** (journal: "Clock change detected" berkali-kali; ntpsec jalan tapi men-STEP jam karena drift RTC besar / upstream lab). Titik `traffic_stats` berurutan jadi tak-monoton → sumbu waktu loncat maju-mundur. Ini juga akar timestamp alert non-monoton & auto-unblock erratic & isu window `capture_session.sh`.
+- **FIX (dua lapis):**
+  1. **Sistem:** stabilkan jam — `ntpsec` sebaiknya *slew* bukan *step* (set `tinker step 0` / gunakan `-x`), atau pakai `chrony` dengan `makestep` terbatas; pastikan upstream NTP terjangkau. Di lab tanpa internet stabil, matikan NTP dan set manual sekali agar tak loncat.
+  2. **Aplikasi (lebih tahan banting):** jangan andalkan wall-clock monoton untuk grafik realtime — backend kirim **urutan/seq** atau pakai `time.monotonic()` + offset; frontend plot berdasarkan urutan kedatangan, label waktu relatif ("-5s","-10s") untuk live view. Simpan DB dua kolom: `event_time` (wall) + `ingest_seq`/monotonic agar tampilan tak rusak saat jam loncat.
+
+### 17.E — Database PostgreSQL + Docker "sekali install auto ready"
+- Sekarang DB = **SQLite** (`/var/lib/sagedral-ml/sagedral.db`), zero-setup (default bagus untuk turnkey). `docker-compose.yml` + `Dockerfile` SUDAH ada di repo (cek isinya untuk layanan postgres).
+- **Rencana one-install PostgreSQL (pengembang):** tambah opsi installer `install.sh --db postgres`:
+  1. install Docker Engine + compose plugin (apt) bila belum ada;
+  2. `docker compose up -d` service `postgres` (volume persisten, healthcheck, env password dari file rahasia—bukan repo);
+  3. set `config.toml [database] backend="postgresql"`, `connection_string="postgresql+asyncpg://..."`;
+  4. jalankan `sagedral-ml database migrate` (alembic) → skema siap;
+  5. service `After=docker` + wait healthcheck. **Hasil: sekali `install.sh --db postgres` → DB container auto-ready + termigrasi.** Pertahankan SQLite sebagai default (tanpa Docker).
+- Pastikan kode sudah mendukung asyncpg (cek `database/connection.py`); alert/traffic sudah pakai timestamp → cukup, tapi lihat 17.D untuk kolom waktu.
+
+### 17.F — Redesign UI ala SentinelOne (profesional, anti AI-slop)
+- **Butuh build toolchain** (`node`/`npm`) untuk ubah React + rebuild ke `static/`. **Di sesi LNX ini node/npm BELUM terpasang** → perubahan UI = tugas yang perlu `npm install` dulu (atau dikerjakan agent dengan toolchain).
+- **Arahan desain (ringkas, taruh di skill dataviz juga):** 
+  - Layout: sidebar gelap rapat + top-bar; kepadatan informasi tinggi tapi lega; grid konsisten.
+  - Palet: netral gelap (slate/zinc) + 1 aksen; severity pakai semantik konsisten (Critical/High/Med/Low) — hindari gradien norak & emoji.
+  - Komponen inti ala SentinelOne: **Threat/Alert feed** (kartu ringkas: severity, attack_type, src→dst, waktu, aksi), **bell + unread**, **detail drawer**, **KPI row** (alerts 24j, blocked, PSI, model status), **timeline realtime**, **storyline** (korelasikan flow→alert→aksi).
+  - Grafik: ikuti skill `dataviz` (kontras cukup, aksesibel light/dark, tanpa chartjunk); live view pakai label relatif (17.D).
+  - Hilangkan kesan "slop": konsistenkan spacing/tipografi, kurangi warna, teks ringkas berbasis data nyata, kosong-state yang jelas.
+
+### 17.G — Konsistensi data ↔ UI
+- Sumber "inkonsistensi" utama = **jam tak stabil** (17.D) → waktu alert/grafik tampak loncat; dan **auto-unblock** (17.C) → blocked list berubah. Keduanya BUKAN data korup; DB konsisten. 
+- Tetap perlu: audit tampilan vs DB (alerts count, blocked history), tangani kosong-state, dan pastikan WS reconnect (sudah ada backoff di `realtime/RealtimeContext.jsx`).
+
+### 17.H — Alur data (untuk referensi pengembang)
+`capture (af_packet enxc8) → features/extractor (flow) → detection (signature+behavior+ML) → decision_engine → core/pipeline: _persist (crud.create_alert → DB) + ws.broadcast(new_alert / traffic_stats) + IPS (nftables)`. Dashboard: REST (`api/routers/*`) untuk daftar/riwayat + WebSocket (`/ws/alerts`) untuk realtime (toast, grafik). DB: SQLite async (SQLAlchemy), retensi `retention_days_*`.
+
+### 17.I — Tugas pengembangan prioritas (dashboard)
+1. **Jam/realtime (17.D)** — stabilkan jam + buat grafik/timestamp tahan-loncat. **Prioritas tertinggi** (akar banyak gejala).
+2. **Pusat notifikasi persisten + bell (17.A)** — popup yang tak hilang & bisa ditinjau.
+3. **Riwayat blokir + penjelasan drift (17.C/17.B)** — kurangi kebingungan.
+4. **Opsi PostgreSQL via Docker one-install (17.E)**.
+5. **Redesign UI SentinelOne-grade (17.F)** — butuh node; kerjakan dgn skill `dataviz` + `artifact-design` sebagai acuan.
+6. Semua perubahan frontend → `npm install && npm run build` di `dashboard/` lalu salin `dist/` ke `sagedral_ml/static/` (lihat `vite.config.js`); uji via service + buka dashboard.
 
