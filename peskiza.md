@@ -405,9 +405,7 @@ weight_ml = 0.6
 
 [ips]
 enabled = true
-mode = "nfqueue"
-queue_num = 0
-block_action = "drop"
+preferred_backend = "nftables"   # blokir = set nftables `inet sagedral`; TIDAK ada mode NFQUEUE (F-002)
 
 [api]
 host = "0.0.0.0"

@@ -69,6 +69,8 @@ class BehaviorTracker:
         target_flood_any_protocol_threshold: int = 300,
         distributed_scan_distinct_sources: int = 15,
         distributed_scan_distinct_ports: int = 15,
+        distributed_brute_force_attempts: int = 60,
+        distributed_brute_force_sources: int = 10,
         max_tracked_sources: int = 20000,
         enabled: bool = True,
     ) -> None:
@@ -103,6 +105,17 @@ class BehaviorTracker:
         self.distributed_scan_distinct_ports = max(
             2, int(distributed_scan_distinct_ports)
         )
+        # F-014 fix: BEH-003 counts attempts per SOURCE, so password guessing
+        # spread over spoofed/rotating sources (one attempt each) never trips
+        # it. BEH-003b counts attempts per (destination, auth port) across
+        # all sources and needs many distinct sources too, so one legitimate
+        # user reconnecting a few times never matches.
+        self.distributed_brute_force_attempts = max(
+            2, int(distributed_brute_force_attempts)
+        )
+        self.distributed_brute_force_sources = max(
+            2, int(distributed_brute_force_sources)
+        )
         self.max_tracked_sources = max(100, int(max_tracked_sources))
         self._sources = {}  # type: Dict[str, _SourceState]
         self._targets = defaultdict(deque)  # type: Dict[str, Deque[float]]
@@ -115,6 +128,10 @@ class BehaviorTracker:
         # used by BEH-001b to spot distributed scans across many sources.
         self._dest_probes = defaultdict(deque)  # type: Dict[str, Deque[_DestProbe]]
         self._dest_scan_alerted = {}  # type: Dict[str, float]
+        # (dst_ip, dst_port) -> deque[(timestamp, src_ip)] of auth-port
+        # attempts, used by BEH-003b (distributed brute force).
+        self._auth_attempts = defaultdict(deque)  # type: Dict[Tuple[str, int], Deque[Tuple[float, str]]]
+        self._auth_alerted = {}  # type: Dict[Tuple[str, int], float]
         self._lock = threading.Lock()
 
     @classmethod
@@ -137,6 +154,12 @@ class BehaviorTracker:
             ),
             distributed_scan_distinct_ports=section.get(
                 "distributed_scan_distinct_ports", 15
+            ),
+            distributed_brute_force_attempts=section.get(
+                "distributed_brute_force_attempts", 60
+            ),
+            distributed_brute_force_sources=section.get(
+                "distributed_brute_force_sources", 10
             ),
             max_tracked_sources=section.get("max_tracked_sources", 20000),
         )
@@ -234,6 +257,27 @@ class BehaviorTracker:
                 if attempts >= self.brute_force_attempts:
                     result.add("BEH-003", "BruteForce", "HIGH")
 
+                # F-014 fix (BEH-003b): the same auth service attacked from
+                # many sources. Reported as BruteForce (not DDoS) so the
+                # classification is right even when BEH-005 also fires.
+                if dst_ip and protocol == 6:
+                    target = (dst_ip, dst_port)
+                    tries = self._auth_attempts[target]
+                    tries.append((now, src_ip))
+                    while tries and tries[0][0] < cutoff:
+                        tries.popleft()
+                    if (
+                        len(tries) >= self.distributed_brute_force_attempts
+                        and len({t[1] for t in tries}) >= self.distributed_brute_force_sources
+                    ):
+                        last_bf = self._auth_alerted.get(target, 0.0)
+                        if now - last_bf >= self.window:
+                            self._auth_alerted[target] = now
+                            result.add("BEH-003b", "BruteForce", "HIGH")
+                            result.source_reliable = False
+                    if len(self._auth_attempts) > self.max_tracked_sources:
+                        self._prune_targets(cutoff)
+
             if len(events) >= self.new_flows_threshold:
                 result.add("BEH-004", "DDoS", "HIGH")
             elif len(events) >= self.new_flows_threshold // 2:
@@ -292,6 +336,11 @@ class BehaviorTracker:
         ]:
             self._dest_probes.pop(key, None)
             self._dest_scan_alerted.pop(key, None)
+        for key in [
+            k for k, v in self._auth_attempts.items() if not v or v[-1][0] < cutoff
+        ]:
+            self._auth_attempts.pop(key, None)
+            self._auth_alerted.pop(key, None)
 
     def tracked_sources(self) -> int:
         with self._lock:
@@ -308,6 +357,8 @@ class BehaviorTracker:
                 self._target_any_alerted.clear()
                 self._dest_probes.clear()
                 self._dest_scan_alerted.clear()
+                self._auth_attempts.clear()
+                self._auth_alerted.clear()
             else:
                 for ip in ips:
                     self._sources.pop(ip, None)

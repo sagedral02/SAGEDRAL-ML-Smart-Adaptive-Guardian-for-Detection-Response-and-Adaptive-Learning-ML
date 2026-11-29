@@ -113,3 +113,17 @@ def test_installer_restarts_service_after_systemd_upgrade():
 
     assert "systemctl restart sagedral-ml" in installer
     assert "systemctl start sagedral-ml 2>/dev/null" not in installer
+
+
+def test_legacy_nfqueue_mode_warns_but_validates(caplog):
+    """F-002: old lab configs carry ips.mode='nfqueue'; there is no consumer,
+    so it must be flagged loudly but must not stop the service booting."""
+    import logging
+    from sagedral_ml.config import Config
+
+    cfg = Config.__new__(Config)
+    cfg._data = {"ips": {"mode": "nfqueue", "queue_num": 0}}
+    with caplog.at_level(logging.WARNING, logger="sagedral_ml.config"):
+        errors = cfg.validate()
+    assert not any("ips.mode" in e for e in errors)
+    assert "NFQUEUE" in caplog.text

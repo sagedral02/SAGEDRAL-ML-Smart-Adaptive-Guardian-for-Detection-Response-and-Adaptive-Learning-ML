@@ -172,3 +172,51 @@ def test_distributed_scan_requires_both_sources_and_ports_thresholds():
             now=now + i * 0.02,
         )
         assert "BEH-001b" not in result.matched_rules
+
+
+def test_distributed_brute_force_is_classified_via_beh003b():
+    """F-014 regression: spoofed_brute_force.py sends ~1 attempt per random
+    source to 22/3389, so per-source BEH-003 never fires and the attack was
+    only seen as DDoS volume. BEH-003b must name it BruteForce."""
+    tracker = BehaviorTracker(
+        window_seconds=60,
+        brute_force_attempts=15,
+        distributed_brute_force_attempts=40,
+        distributed_brute_force_sources=10,
+    )
+    now = 6_000_000.0
+    matched = None
+    for i in range(60):
+        result = tracker.observe(
+            src_ip=f"198.18.{i // 250}.{i % 250}",
+            dst_ip="192.168.20.50",
+            vector={"dst_port": 22, "protocol": 6, "total_fwd_packets": 2,
+                    "total_bwd_packets": 1, "syn_flag_count": 1, "rst_flag_count": 1},
+            now=now + i * 0.05,
+        )
+        assert "BEH-003" not in result.matched_rules
+        if "BEH-003b" in result.matched_rules:
+            matched = result
+            break
+    assert matched is not None, "distributed brute force not detected (F-014)"
+    assert matched.attack_types[0] == "BruteForce"
+    assert matched.source_reliable is False
+
+
+def test_single_user_reconnecting_is_not_distributed_brute_force():
+    tracker = BehaviorTracker(
+        window_seconds=60,
+        brute_force_attempts=1000,
+        distributed_brute_force_attempts=20,
+        distributed_brute_force_sources=10,
+    )
+    now = 7_000_000.0
+    for i in range(50):
+        result = tracker.observe(
+            src_ip="192.168.88.245" if i % 2 else "192.168.88.10",
+            dst_ip="192.168.20.50",
+            vector={"dst_port": 22, "protocol": 6, "total_fwd_packets": 20,
+                    "total_bwd_packets": 18, "syn_flag_count": 1, "rst_flag_count": 0},
+            now=now + i,
+        )
+        assert "BEH-003b" not in result.matched_rules

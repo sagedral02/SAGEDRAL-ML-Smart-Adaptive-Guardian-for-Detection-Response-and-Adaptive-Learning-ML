@@ -400,6 +400,9 @@ def run_app(enable_capture: bool = True):
         require_corroboration=bool(
             config.get("decision", "require_corroboration", True)
         ),
+        alert_only_behavior_rules=list(
+            config.get("decision", "alert_only_behavior_rules", ["BEH-004"]) or []
+        ),
         protected_networks=protected_networks,
         ignored_addresses=sorted(get_local_broadcast_addresses()),
     )

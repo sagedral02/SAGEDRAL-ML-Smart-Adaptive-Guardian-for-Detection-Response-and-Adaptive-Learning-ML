@@ -75,7 +75,11 @@ class DecisionEngine:
         require_corroboration: bool = False,
         protected_networks: Optional[List[str]] = None,
         ignored_addresses: Optional[List[str]] = None,
+        alert_only_behavior_rules: Optional[List[str]] = None,
     ):
+        self.alert_only_behavior_rules: Set[str] = set(
+            ["BEH-004"] if alert_only_behavior_rules is None else alert_only_behavior_rules
+        )
         self.alert_threshold = alert_threshold
         self.block_threshold = block_threshold
         self.weight_signature = weight_signature
@@ -158,8 +162,15 @@ class DecisionEngine:
         )
         final_score = min(max(final_score, 0.0), 1.0)
 
-        # Determine attack type
-        if ml_result.attack_class and ml_result.attack_class != "NORMAL":
+        # Determine attack type. A low-confidence ML class must not rename a
+        # signature/behaviour finding (F-008: an ICMP flow flagged by BEH-004
+        # was stored as "BruteForce" because the ML class won at score 0.23).
+        ml_named = bool(
+            ml_result.attack_class
+            and ml_result.attack_class != "NORMAL"
+            and (ml_result.anomaly_score >= self.alert_threshold or not sig_result.attack_types)
+        )
+        if ml_named:
             attack_type = ml_result.attack_class
         elif sig_result.attack_types:
             attack_type = sig_result.attack_types[0]
@@ -196,8 +207,19 @@ class DecisionEngine:
             and ml_result.anomaly_score >= self.alert_threshold
         )
         corroborated = bool(getattr(sig_result, "behavioral", False)) or ml_corroborates
+        # F-008: findings made only of alert-only behaviour rules (generic
+        # flow volume, BEH-004) are too weak to block a source on their own;
+        # a busy legitimate host trips them. They still alert, and still
+        # block when ML corroborates or the combined score crosses
+        # block_threshold.
+        volume_only = bool(sig_result.matched_rules) and all(
+            rule in self.alert_only_behavior_rules for rule in sig_result.matched_rules
+        )
 
-        if sig_result.max_severity == "CRITICAL" or (
+        if volume_only and sig_result.max_severity in ("HIGH", "CRITICAL") and not ml_corroborates and final_score < self.block_threshold:
+            is_threat = True
+            action = "ALERT"
+        elif sig_result.max_severity == "CRITICAL" or (
             sig_result.max_severity == "HIGH"
             and (corroborated or not self.require_corroboration)
         ):

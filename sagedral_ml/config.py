@@ -74,6 +74,11 @@ DEFAULT_CONFIG_DICT: Dict[str, Any] = {
         # covering at least this many distinct ports in the same window.
         "distributed_scan_distinct_sources": 15,
         "distributed_scan_distinct_ports": 15,
+        # F-014 fix: distributed brute force — one (destination, auth port)
+        # hit by at least this many attempts from at least this many
+        # distinct sources in the window (BEH-003b).
+        "distributed_brute_force_attempts": 60,
+        "distributed_brute_force_sources": 10,
         "max_tracked_sources": 20000,
     },
     "signature": {
@@ -127,6 +132,9 @@ DEFAULT_CONFIG_DICT: Dict[str, Any] = {
         "weight_ml": 0.6,
         "dedup_window": 300,
         "require_corroboration": True,
+        # F-008: behaviour rules that may alert but never block on their own
+        # (generic per-source flow volume trips on busy legitimate hosts).
+        "alert_only_behavior_rules": ["BEH-004"],
     },
     "ips": {
         "enabled": True,
@@ -261,6 +269,8 @@ target_flood_threshold = 300            # Unanswered SYN flows per window toward
 target_flood_any_protocol_threshold = 300  # F-013: any-protocol (TCP/UDP/ICMP) flows per window towards one destination
 distributed_scan_distinct_sources = 15  # F-010: distinct sources probing one destination in-window => distributed scan
 distributed_scan_distinct_ports = 15    # F-010: AND distinct ports probed on that destination in-window
+distributed_brute_force_attempts = 60   # F-014: attempts on one (destination, auth port) in-window from many sources
+distributed_brute_force_sources = 10    # F-014: AND distinct sources behind those attempts => distributed brute force
 max_tracked_sources = 20000
 
 [signature]
@@ -308,6 +318,7 @@ weight_signature = 0.4
 weight_ml = 0.6
 dedup_window = 300                      # Seconds to suppress duplicate alerts per (IP, attack type)
 require_corroboration = true            # HIGH per-flow signatures alone only alert; blocking needs ML or behavioural evidence
+alert_only_behavior_rules = ["BEH-004"] # behaviour rules that alert but never block alone (F-008)
 
 [ips]
 enabled = true
@@ -432,6 +443,8 @@ class Config:
         "behavior.target_flood_any_protocol_threshold",
         "behavior.distributed_scan_distinct_sources",
         "behavior.distributed_scan_distinct_ports",
+        "behavior.distributed_brute_force_attempts",
+        "behavior.distributed_brute_force_sources",
         "behavior.max_tracked_sources",
         "signature.enabled",
         "signature.custom_rules_file",
@@ -594,6 +607,18 @@ class Config:
         backend = self.get("ips", "preferred_backend", "nftables")
         if backend not in ("nftables", "iptables"):
             errors.append("ips.preferred_backend must be 'nftables' or 'iptables'")
+        # F-002: there is no NFQUEUE consumer. Inline blocking is the nftables
+        # `inet sagedral` blocklist set; an iptables `-j NFQUEUE` rule with no
+        # listener drops ALL forwarded traffic. Old lab configs still carry
+        # `mode = "nfqueue"`/`queue_num`, so warn (not fail) to keep them booting.
+        for legacy_key in ("mode", "queue_num", "block_action"):
+            if self.get("ips", legacy_key, None) is not None:
+                logger.warning(
+                    "ips.%s is ignored: SAGEDRAL-ML blocks via the nftables "
+                    "'inet sagedral' set and has no NFQUEUE consumer. Do NOT add "
+                    "an iptables -j NFQUEUE rule (it drops all forwarded traffic).",
+                    legacy_key,
+                )
 
         capture_backend = self.get("capture", "backend", "scapy")
         if capture_backend not in ("scapy", "libpcap", "af_packet"):
