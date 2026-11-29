@@ -174,7 +174,11 @@ async def backup_background_task():
 
 
 async def drift_monitor_background_task():
-    """Persist model drift state transitions for dashboard/operations."""
+    """Persist model drift state transitions for dashboard/operations, and
+    (sec14.5, opt-in via adaptive.auto_retrain_on_drift) trigger a
+    self-adaptive retrain once drift has been persistent for several
+    consecutive checks rather than on every noisy PSI spike.
+    """
     last_detected = False
     while True:
         try:
@@ -203,6 +207,24 @@ async def drift_monitor_background_task():
                     )
                 await ws_manager.broadcast("model_drift", drift)
             last_detected = detected
+
+            from sagedral_ml.adaptive_drift import (
+                observe_drift_and_maybe_schedule,
+                run_drift_triggered_retrain,
+            )
+
+            decision = observe_drift_and_maybe_schedule(
+                cfg, detected=detected, psi=float(drift.get("psi", 0.0))
+            )
+            if decision.get("scheduled"):
+                logger.warning(
+                    "Persistent drift detected (psi=%.3f); starting "
+                    "drift-triggered adaptive retrain.",
+                    float(drift.get("psi", 0.0)),
+                )
+                result = await run_drift_triggered_retrain(cfg)
+                if result.get("trained"):
+                    await ws_manager.broadcast("model_retrained", result)
         except asyncio.CancelledError:
             break
         except Exception as exc:

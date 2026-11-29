@@ -56,6 +56,29 @@ class FlowAggregator:
         # key (both orientations) -> expiry timestamp of the tombstone
         self._closed: Dict[FlowKey, float] = {}
         self._lock = threading.Lock()
+        # §14.5 (adaptive_drift.py): optional secondary queue every emitted
+        # flow is ALSO (non-destructively) copied into, so a drift-triggered
+        # NORMAL-traffic collector can sample live flows without stealing
+        # them from the detection pipeline's own `flow_queue`. None by
+        # default — wiring it is opt-in (set by main.py only when adaptive
+        # drift-retrain is enabled) so there is zero overhead otherwise.
+        self.sample_tap_queue: Optional["queue.Queue"] = None
+
+    def _emit(self, flow: FlowRecord) -> None:
+        """Push a completed/expired flow to flow_queue and, if wired, tap it
+        into sample_tap_queue too (best-effort, never blocks detection).
+        """
+        try:
+            self.flow_queue.put_nowait(flow)
+        except queue.Full:
+            logger.warning("flow_queue is full, flow dropped.")
+        if self.sample_tap_queue is not None:
+            try:
+                self.sample_tap_queue.put_nowait(flow)
+            except queue.Full:
+                # The tap is best-effort sampling; drop silently rather
+                # than ever blocking or affecting detection.
+                pass
 
     def _extract_packet_info(self, packet) -> Optional[Dict]:
         """Extract IP, port, protocol, flags, and size from Scapy packet or dict."""
@@ -212,15 +235,12 @@ class FlowAggregator:
                     expiry = timestamp + self.closed_flow_linger
                     self._closed[fwd_key] = expiry
                     self._closed[bwd_key] = expiry
-                try:
-                    self.flow_queue.put_nowait(completed_flow)
-                    logger.debug(
-                        "Flow completed and queued: %s (pkts=%d)",
-                        target_key,
-                        completed_flow.total_fwd_packets + completed_flow.total_bwd_packets,
-                    )
-                except queue.Full:
-                    logger.warning("flow_queue is full, completed flow dropped.")
+                logger.debug(
+                    "Flow completed and queued: %s (pkts=%d)",
+                    target_key,
+                    completed_flow.total_fwd_packets + completed_flow.total_bwd_packets,
+                )
+                self._emit(completed_flow)
 
     @staticmethod
     def _first_packet_is_reply(
@@ -264,11 +284,7 @@ class FlowAggregator:
         )
         for old_key in sorted_keys[:evict_count]:
             old_flow = self.active_flows.pop(old_key)
-            try:
-                self.flow_queue.put_nowait(old_flow)
-            except queue.Full:
-                logger.warning("flow_queue is full, evicted flow dropped.")
-                break
+            self._emit(old_flow)
 
     def cleanup_timeouts(self, now: Optional[float] = None) -> None:
         """Scan active flows and complete any flow exceeding idle or active timeout."""
@@ -292,26 +308,19 @@ class FlowAggregator:
 
             for key in idle_expired:
                 flow = self.active_flows.pop(key)
-                try:
-                    self.flow_queue.put_nowait(flow)
-                    logger.info(
-                        f"Flow timed out ({current_time - flow.end_time:.1f}s) and queued: {key} (pkts={flow.total_fwd_packets + flow.total_bwd_packets})"
-                    )
-                except queue.Full:
-                    logger.warning("flow_queue full during timeout cleanup.")
+                logger.info(
+                    f"Flow timed out ({current_time - flow.end_time:.1f}s) and queued: {key} (pkts={flow.total_fwd_packets + flow.total_bwd_packets})"
+                )
+                self._emit(flow)
 
             for key in active_expired:
                 flow = self.active_flows.pop(key)
-                try:
-                    self.flow_queue.put_nowait(flow)
-                    logger.info(
-                        f"Long-lived flow force-emitted after active timeout "
-                        f"({current_time - flow.start_time:.1f}s, F-017 fix): "
-                        f"{key} (pkts={flow.total_fwd_packets + flow.total_bwd_packets})"
-                    )
-                except queue.Full:
-                    logger.warning("flow_queue full during active-timeout cleanup.")
-                    continue
+                logger.info(
+                    f"Long-lived flow force-emitted after active timeout "
+                    f"({current_time - flow.start_time:.1f}s, F-017 fix): "
+                    f"{key} (pkts={flow.total_fwd_packets + flow.total_bwd_packets})"
+                )
+                self._emit(flow)
                 # Re-open a fresh record for the same 5-tuple so subsequent
                 # trickle packets keep accumulating into a new window
                 # instead of being dropped or starting mid-connection.

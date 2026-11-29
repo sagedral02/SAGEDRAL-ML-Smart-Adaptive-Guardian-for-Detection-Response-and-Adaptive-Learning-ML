@@ -104,6 +104,22 @@ DEFAULT_CONFIG_DICT: Dict[str, Any] = {
         "adaptive_min_f1": 0.65,
         "adaptive_min_classifier_accuracy": 0.65,
     },
+    # sec14.5: drift-triggered self-adaptation, separate from the
+    # feedback-driven AdaptiveLearningManager above (ml.adaptive_* /
+    # ml.feedback_retrain_*). See adaptive_drift.py for the implementation
+    # and its anti-poisoning guards.
+    "adaptive": {
+        "auto_retrain_on_drift": False,  # opt-in; owner must explicitly enable self-training
+        "drift_persistence_checks": 3,   # consecutive drift_monitor cycles (60s each) before triggering
+        "retrain_cooldown_seconds": 21600,  # 6h minimum between drift-triggered retrains
+        "drift_collection_duration_seconds": 300,
+        "drift_collection_max_rows": 20000,
+        "drift_collection_max_fraction": 0.3,
+        # Anti-poisoning: refuse to collect "NORMAL" samples if the sensor
+        # logged any alert in the last N seconds (an attack could still be
+        # in progress / have just ended without a full alert threshold hit).
+        "poisoning_guard_quiet_seconds": 300,
+    },
     "decision": {
         "alert_threshold": 0.5,
         "block_threshold": 0.7,
@@ -274,6 +290,16 @@ adaptive_learning_enabled = true
 adaptive_min_accuracy = 0.70
 adaptive_min_f1 = 0.65
 adaptive_min_classifier_accuracy = 0.65
+
+[adaptive]
+# sec14.5: drift-triggered self-adaptation (separate from feedback-driven [ml].adaptive_* above).
+auto_retrain_on_drift = false           # opt-in; the system does not retrain itself unless you enable this
+drift_persistence_checks = 3            # consecutive 60s drift checks required before retraining (anti-flapping)
+retrain_cooldown_seconds = 21600        # minimum seconds between drift-triggered retrains (6h)
+drift_collection_duration_seconds = 300 # how long to sample live NORMAL traffic once triggered
+drift_collection_max_rows = 20000       # cap on collected rows per retrain cycle
+drift_collection_max_fraction = 0.3     # soft cap on this data's share of the combined training set
+poisoning_guard_quiet_seconds = 300     # refuse to collect "NORMAL" samples if any alert fired in this window
 
 [decision]
 alert_threshold = 0.5                   # Score >= threshold generates alert

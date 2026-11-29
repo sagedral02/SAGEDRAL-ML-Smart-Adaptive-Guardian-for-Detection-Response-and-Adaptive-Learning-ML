@@ -127,3 +127,54 @@ def test_active_flow_timeout_emits_slowloris_style_connection():
     # A fresh record for the same 5-tuple must still be tracked so the
     # connection isn't silently dropped after the forced emission.
     assert len(aggregator.active_flows) == 1
+
+
+def test_sample_tap_queue_receives_completed_flows_without_affecting_main_queue():
+    """sec14.5 (adaptive_drift.py): when a sample_tap_queue is wired, every
+    completed flow must be copied there in ADDITION to the normal
+    flow_queue — the detection pipeline must see exactly the same flows it
+    always did.
+    """
+    flow_q = queue.Queue()
+    tap_q = queue.Queue()
+    aggregator = FlowAggregator(flow_q, {"flow_timeout": 60, "max_active_flows": 100})
+    aggregator.sample_tap_queue = tap_q
+    now = time.time()
+
+    aggregator.process_packet({
+        "src_ip": "10.0.0.5", "dst_ip": "10.0.0.1", "src_port": 40000,
+        "dst_port": 80, "protocol": 6, "pkt_len": 64, "header_len": 40,
+        "flags": {"SYN": True}, "timestamp": now,
+    })
+    aggregator.process_packet({
+        "src_ip": "10.0.0.5", "dst_ip": "10.0.0.1", "src_port": 40000,
+        "dst_port": 80, "protocol": 6, "pkt_len": 52, "header_len": 40,
+        "flags": {"FIN": True}, "timestamp": now + 0.05,
+    })
+
+    assert flow_q.qsize() == 1
+    assert tap_q.qsize() == 1
+    main_flow = flow_q.get_nowait()
+    tap_flow = tap_q.get_nowait()
+    assert main_flow is tap_flow  # same FlowRecord object, not a copy
+
+
+def test_no_tap_queue_is_a_zero_overhead_noop():
+    """Default behaviour (no adaptive drift-retrain wiring) must be
+    unaffected: sample_tap_queue is None and nothing changes.
+    """
+    flow_q = queue.Queue()
+    aggregator = FlowAggregator(flow_q, {"flow_timeout": 60, "max_active_flows": 100})
+    assert aggregator.sample_tap_queue is None
+    now = time.time()
+    aggregator.process_packet({
+        "src_ip": "10.0.0.5", "dst_ip": "10.0.0.1", "src_port": 40000,
+        "dst_port": 80, "protocol": 6, "pkt_len": 64, "header_len": 40,
+        "flags": {"SYN": True}, "timestamp": now,
+    })
+    aggregator.process_packet({
+        "src_ip": "10.0.0.5", "dst_ip": "10.0.0.1", "src_port": 40000,
+        "dst_port": 80, "protocol": 6, "pkt_len": 52, "header_len": 40,
+        "flags": {"FIN": True}, "timestamp": now + 0.05,
+    })
+    assert flow_q.qsize() == 1

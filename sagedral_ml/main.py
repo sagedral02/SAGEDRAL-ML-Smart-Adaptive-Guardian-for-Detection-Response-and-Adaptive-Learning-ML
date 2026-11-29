@@ -347,6 +347,14 @@ def run_app(enable_capture: bool = True):
 
     # Core Components
     flow_aggregator = FlowAggregator(flow_queue, config.get("feature_extraction", {}))
+    if bool(config.get("adaptive", "auto_retrain_on_drift", False)):
+        # sec14.5: wire a tap queue so adaptive_drift.py can sample live
+        # flows for drift-triggered NORMAL-traffic collection without
+        # stealing anything from the detection pipeline's own flow_queue.
+        # Bounded so a slow/absent collector can never grow unbounded
+        # memory; samples are simply dropped if the collector isn't
+        # draining it (see FlowAggregator._emit).
+        flow_aggregator.sample_tap_queue = queue.Queue(maxsize=5000)
     signature_engine = SignatureEngine(
         disabled_rules=config.get("signature", "disabled_rules", []),
         custom_rules_file=config.get("signature", "custom_rules_file", ""),
