@@ -11,11 +11,13 @@ PY="$REPO/venv/bin/python"; [[ -x "$PY" ]] || PY="$(command -v python3)"
 PIDFILE="$REPO/testing-reports/.autotest.pid"
 LOG="$REPO/testing-reports/daemon.out"
 INTERVAL="${AUTOTEST_INTERVAL:-120}"
-ARGS=(--watch "$INTERVAL" --auto-pull --push ${AUTOTEST_EXTRA:-})
+# AUTOTEST_PUSH=0 -> test + write testing-reports/ locally, never push.
+PUSH_FLAG="--push"; [[ "${AUTOTEST_PUSH:-1}" == "0" ]] && PUSH_FLAG=""
+ARGS=(--watch "$INTERVAL" --auto-pull ${PUSH_FLAG} ${AUTOTEST_EXTRA:-})
 mkdir -p testing-reports
 
 case "${1:-once}" in
-  once)   exec "$PY" scripts/autotest/autotest.py --push ${AUTOTEST_EXTRA:-} ;;
+  once)   exec "$PY" scripts/autotest/autotest.py ${PUSH_FLAG} ${AUTOTEST_EXTRA:-} ;;
   start)
     if [[ -f "$PIDFILE" ]] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null; then echo "already running (pid $(cat "$PIDFILE"))"; exit 0; fi
     nohup "$PY" scripts/autotest/autotest.py "${ARGS[@]}" >>"$LOG" 2>&1 &
@@ -36,7 +38,7 @@ After=network-online.target
 Type=simple
 User=$OWNER
 WorkingDirectory=$REPO
-ExecStart=$PY $REPO/scripts/autotest/autotest.py --watch $INTERVAL --auto-pull --push ${AUTOTEST_EXTRA:-}
+ExecStart=$PY $REPO/scripts/autotest/autotest.py ${ARGS[*]}
 Restart=always
 RestartSec=30
 Nice=10

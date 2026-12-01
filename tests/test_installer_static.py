@@ -11,7 +11,10 @@ def test_installer_uses_isolated_venv_and_never_host_pip():
     assert "/opt/sagedral-ml/venv" in INSTALL
     # Python 3.14+ (Ubuntu 26.04) has no wheels for the pinned deps: the
     # installer must pick 3.9-3.13 or provision a private CPython via uv.
-    assert "py_supported" in INSTALL and "uv\" python install 3.12" in INSTALL
+    assert "py_supported" in INSTALL and '"$UV_BIN" python install 3.12' in INSTALL
+    # Repo under /home is unreadable for the hardened unit (F-001).
+    assert 'scripts/sync_source.sh" "${PROJECT_DIR}" "${SOURCE_DIR}"' in INSTALL
+    assert 'pip install -e "${SOURCE_DIR}' in INSTALL
     assert "-m pip" in INSTALL
     assert "pip3 install" not in INSTALL
     assert "--break-system-packages" not in INSTALL
