@@ -337,7 +337,7 @@ def stage_ui(rep: Report):
 
 # --------------------------------------------------------------------------- output
 def git(*args, timeout=120):
-    return run(["git", *args], timeout=timeout)
+    return run(["git", *args], timeout=timeout, cwd=REPO)
 
 
 def load_acks() -> dict:
@@ -459,6 +459,11 @@ def run_once(args) -> dict:
     return summary
 
 
+def _last_code_commit() -> str:
+    _, rev = git("log", "-1", "--format=%H", "HEAD", "--", ".", ":(exclude)testing-reports")
+    return rev.strip()
+
+
 def watch(args):
     """Poll origin; when new commits arrive, pull (ff-only), test, push report."""
     last_seen = None
@@ -477,10 +482,14 @@ def watch(args):
                 else:
                     rc, out = git("pull", "--ff-only", "origin", branch, timeout=180)
                     print("[autotest] pull:", "ok" if rc == 0 else tail(out, 2))
-            _, head = git("rev-parse", "HEAD")
-            if head.strip() != last_seen:
+            # Key on the newest commit that touches anything OUTSIDE
+            # testing-reports/: the runner's own report commits must not
+            # trigger another run (that looped: report -> new HEAD -> run ->
+            # report ... every interval).
+            code_rev = _last_code_commit()
+            if code_rev != last_seen:
                 run_once(args)
-                last_seen = head.strip()
+                last_seen = code_rev
         except Exception as exc:  # noqa: BLE001
             print(f"[autotest] watch error: {exc}", file=sys.stderr)
         time.sleep(args.watch)
