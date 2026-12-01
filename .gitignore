@@ -82,3 +82,11 @@ ENV/
 
 # Log sesi testing untuk dianalisis agent lain (scripts/testing/capture_session.sh)
 !/sagedral-ml.log
+
+# Laporan autotest (scripts/autotest) - di-commit agar bisa di-pull dari mesin/VM lain
+!/testing-reports/
+!/testing-reports/*.log
+/testing-reports/.autotest.pid
+/testing-reports/daemon.out
+/testing-reports/daemon.err
+/testing-reports/pytest.txt

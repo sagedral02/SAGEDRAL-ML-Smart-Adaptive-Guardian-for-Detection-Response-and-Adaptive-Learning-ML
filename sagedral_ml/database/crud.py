@@ -266,6 +266,18 @@ async def get_active_blocked_ips(db: AsyncSession) -> List[BlockedIPModel]:
     return list(res.scalars().all())
 
 
+async def get_inactive_blocked_ips(db: AsyncSession, limit: int = 500) -> List[BlockedIPModel]:
+    """Past blocks (manual or auto-unblocked), newest first - for block history."""
+    stmt = (
+        select(BlockedIPModel)
+        .where(BlockedIPModel.is_active == 0)
+        .order_by(BlockedIPModel.blocked_at.desc())
+        .limit(limit)
+    )
+    res = await db.execute(stmt)
+    return list(res.scalars().all())
+
+
 async def is_ip_blocked_db(db: AsyncSession, ip: str) -> bool:
     stmt = select(func.count(BlockedIPModel.id)).where(
         and_(BlockedIPModel.ip == ip, BlockedIPModel.is_active == 1)

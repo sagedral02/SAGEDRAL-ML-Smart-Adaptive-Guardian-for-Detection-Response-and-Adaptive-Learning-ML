@@ -15,6 +15,7 @@ import { ModelInfo } from './pages/ModelInfo';
 import { Audit } from './pages/Audit';
 import { Users } from './pages/Users';
 import { Profile } from './pages/Profile';
+import { TrainingData } from './pages/TrainingData';
 
 const toastOptions = {
   style: {
@@ -51,6 +52,7 @@ export default function App() {
                       <Route path="/blocked-ips" element={<BlockedIPs />} />
                       <Route path="/profile" element={<Profile />} />
                       <Route path="/settings" element={admin(<Settings />)} />
+                      <Route path="/training" element={admin(<TrainingData />)} />
                       <Route path="/users" element={admin(<Users />)} />
                       <Route path="/audit" element={admin(<Audit />)} />
                       <Route path="*" element={<Navigate to="/" replace />} />

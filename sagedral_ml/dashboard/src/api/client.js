@@ -61,7 +61,7 @@ export const downloadAlertsCSV = async (params = {}) => {
 };
 
 // Blocking and whitelist
-export const getBlockedIPs = () => data(api.get('/blocked-ips'));
+export const getBlockedIPs = (params) => data(api.get('/blocked-ips', { params }));
 export const blockIP = (payload) => data(api.post('/blocked-ips', payload));
 export const unblockIP = (ip) =>
   String(ip).includes('/')
@@ -80,6 +80,23 @@ export const updateConfig = (config) => data(api.put('/config', { config }));
 export const getModelInfo = () => data(api.get('/model/info'));
 export const getModelDrift = () => data(api.get('/model/drift'));
 export const reloadModel = () => data(api.post('/model/reload'));
+
+// Training datasets (admin)
+export const getDatasets = () => data(api.get('/model/datasets'));
+export const uploadDataset = (file, onProgress) => {
+  const form = new FormData();
+  form.append('file', file);
+  return data(
+    api.post('/model/datasets/upload', form, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+      timeout: 0, // large ZIPs
+      onUploadProgress: (event) => onProgress?.(event.total ? Math.round((event.loaded / event.total) * 100) : 0),
+    })
+  );
+};
+export const deleteDataset = (name) => data(api.delete(`/model/datasets/${encodeURIComponent(name)}`));
+export const startTraining = (payload) => data(api.post('/model/train', payload));
+export const getTrainingStatus = () => data(api.get('/model/train/status'));
 
 // Users and audit
 export const getUsers = (params) => data(api.get('/users', { params }));

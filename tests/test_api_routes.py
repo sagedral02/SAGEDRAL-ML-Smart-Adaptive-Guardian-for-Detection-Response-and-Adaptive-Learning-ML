@@ -95,6 +95,11 @@ async def test_block_unblock_bulk_and_networks(client, admin, mock_ips):
     assert (await client.delete(f"/api/v1/blocked-ips/{ip}", headers=admin)).status_code == 200
     assert (await client.delete(f"/api/v1/blocked-ips/{ip}", headers=admin)).status_code == 404
     assert (await client.delete("/api/v1/blocked-ips/bad", headers=admin)).status_code == 400
+    # sec17.C: released blocks disappear from the active list but stay in history
+    active = (await client.get("/api/v1/blocked-ips", headers=admin)).json()["data"]
+    assert not any(row["ip"] == ip for row in active)
+    history = (await client.get("/api/v1/blocked-ips", params={"include_inactive": "true"}, headers=admin)).json()["data"]
+    assert any(row["ip"] == ip and row["is_active"] is False for row in history)
 
     _reset_limits()
     bulk = await client.post("/api/v1/blocked-ips/bulk", json={"ips": ["203.0.113.50", "192.168.88.20", "x"]}, headers=admin)

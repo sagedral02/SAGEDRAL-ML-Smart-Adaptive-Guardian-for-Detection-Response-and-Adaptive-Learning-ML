@@ -1,0 +1,1 @@
+LOG-BIND:sagedral_full_debug.log  # log historis 2026-10-03; fix: main._preflight_api_port gagal cepat (exit 98) sebelum capture/IPS start. Hapus baris ini bila muncul lagi di log baru.

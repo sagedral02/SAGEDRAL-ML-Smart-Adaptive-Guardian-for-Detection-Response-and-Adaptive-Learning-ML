@@ -30,6 +30,13 @@ def configure_test_environment():
         os.remove(test_cfg_path)
     except OSError:
         pass
+    # Start from an empty DB: a previously killed run (e.g. the background
+    # autotest runner) can leave stale rows that make count-based tests flaky.
+    for suffix in ("", "-wal", "-shm"):
+        try:
+            os.remove(test_cfg["database"]["path"] + suffix)
+        except OSError:
+            pass
 
     sys._sagedral_base_config = test_cfg
     import sagedral_ml.config as config_mod

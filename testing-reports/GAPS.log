@@ -1,0 +1,7 @@
+# SAGEDRAL-ML autotest GAPS  (2026-12-01T09:18:42  commit 1239e2b  host HILUX-PC)
+# open_gaps=1 failed_stages=1  | baris kosong = tidak ada gap
+
+[HIGH    ] TEST-001               Test gagal: tests/test_dataset_endpoints.py::test_upload_rejects_bad_input | bukti: asser... | saran: jalankan test ini secara lokal dan perbaiki
+
+# acknowledged (testing-reports/acknowledged.txt, tidak dihitung):
+[ACK     ] LOG-BIND:sagedral_full_debug.log Port API 8000 bentrok (instance ganda / service lama belum mati) (4x di sagedral_full_debug.log) | log historis 2026-10-03; fix: main._preflight_api_port gagal cepat (exit 98) sebelum capture/IPS start. Hapus baris ini bila muncul lagi di log baru.

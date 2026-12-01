@@ -8,6 +8,7 @@ import {
   Ban,
   BrainCircuit,
   ChevronDown,
+  Database,
   KeyRound,
   Layers,
   LayoutGrid,
@@ -24,6 +25,7 @@ import { useRealtime, useRealtimeEvent } from '../realtime/RealtimeContext';
 import { useTranslation } from '../i18n/hook';
 import { initials } from '../lib/format';
 import { LogoMark } from './Logo';
+import { NotificationBell } from './NotificationBell';
 
 function navGroups(T, isAdmin) {
   return [
@@ -45,6 +47,7 @@ function navGroups(T, isAdmin) {
           {
             label: T.nav_group_admin,
             items: [
+              { to: '/training', label: T.menu_training, icon: Database },
               { to: '/users', label: T.menu_users, icon: Users },
               { to: '/audit', label: T.menu_audit, icon: ScrollText },
               { to: '/settings', label: T.menu_settings, icon: Settings },
@@ -261,6 +264,7 @@ export function AppShell({ children }) {
         <div className="flex-1" />
         <div className="flex items-center gap-4 pr-3">
           <ConnectionStatus />
+          <NotificationBell />
           <UserMenu />
         </div>
       </header>

@@ -57,8 +57,15 @@ def _get_ips_module():
 
 
 @router.get("", response_model=BlockedIPListResponse, dependencies=[Depends(get_current_user)])
-async def get_blocked_ips(db: AsyncSession = Depends(get_db), _user=Depends(get_current_user)):
+async def get_blocked_ips(
+    include_inactive: bool = False,
+    db: AsyncSession = Depends(get_db),
+    _user=Depends(get_current_user),
+):
     blocked_ips = await crud.get_active_blocked_ips(db)
+    if include_inactive:
+        # sec17.C: also return past blocks (auto-unblocked / manually released)
+        blocked_ips = blocked_ips + await crud.get_inactive_blocked_ips(db)
     items = [BlockedIPItem(**b.to_dict()) for b in blocked_ips]
     return BlockedIPListResponse(total=len(items), data=items)
 

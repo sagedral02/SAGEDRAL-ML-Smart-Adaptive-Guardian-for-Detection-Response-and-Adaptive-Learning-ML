@@ -1,0 +1,82 @@
+{
+  "finished": "2026-12-01T09:18:42",
+  "duration_s": 165,
+  "host": "HILUX-PC",
+  "os": "Windows 10",
+  "commit": "1239e2b",
+  "branch": "main",
+  "dirty": true,
+  "stages": [
+    {
+      "name": "env",
+      "status": "PASS",
+      "detail": "python=C:\\Users\\HP\\Hercio\\SAGEDRAL-ML-Smart-Adaptive-Guardian-for-Detection-Response-and-Adaptive-Learning-ML\\venv\\Scripts\\python.exe (3.12.10) all core deps importable",
+      "seconds": 8.2
+    },
+    {
+      "name": "compile",
+      "status": "PASS",
+      "detail": "compileall OK",
+      "seconds": 4.3
+    },
+    {
+      "name": "pytest",
+      "status": "FAIL",
+      "detail": "=========================== short test summary info =========================== | FAILED tests/test_dataset_endpoints.py::test_upload_rejects_bad_input - asser... | 1 failed, 266 passed, 9 warnings in 132.58s (0:02:12)",
+      "seconds": 136.7
+    },
+    {
+      "name": "checklist",
+      "status": "PASS",
+      "detail": "20/20 item terpenuhi; 0 belum",
+      "seconds": 0.0
+    },
+    {
+      "name": "offline-eval",
+      "status": "SKIP",
+      "detail": "set --dataset atau env SAGEDRAL_DATASET (folder CSV CICIDS) untuk evaluasi 9 kelas",
+      "seconds": 0.0
+    },
+    {
+      "name": "log-scan",
+      "status": "PASS",
+      "detail": "log repo dipindai (3 MB terakhir)",
+      "seconds": 0.1
+    },
+    {
+      "name": "system",
+      "status": "PASS",
+      "detail": "Windows: cek service/nftables dilewati (hanya Linux)",
+      "seconds": 0.2
+    },
+    {
+      "name": "ui-build",
+      "status": "PASS",
+      "detail": "\u001b[2m../static/\u001b[22m\u001b[32mindex.html                 \u001b[39m\u001b[1m\u001b[2m  0.66 kB\u001b[22m\u001b[1m\u001b[22m\u001b[2m │ gzip:   0.36 kB\u001b[22m | \u001b[2m../static/\u001b[22m\u001b[35massets/index-DAUE_lNW.css  \u001b[39m\u001b[1m\u001b[2m 23.51 kB\u001b[22m\u001b[1m\u001b[22m\u001b[2m │ gzip:   5.27 kB\u001b[22m | \u001b[2m../static/\u001b[22m\u001b[36massets/react-09r0JwNi.js   \u001b[39m\u001b[1m\u001b[2m164.52 kB\u001b[22m\u001b[1m\u001b[22m\u001b[2m │ gzip:  53.71 kB\u001b[22m | \u001b[2m../static/\u001b[22m\u001b[36massets/index-BhgB09NU.js   \u001b[39m\u001b[1m\u001b[2m187.91 kB\u001b[22m\u001b[1m\u001b[22m\u001b[2m │ gzip:  58.81 kB\u001b[22m | \u001b[2m../static/\u001b[22m\u001b[36massets/charts-BVaE4F3f.js  \u001b[39m\u001b[1m\u001b[2m422.00 kB\u001b[22m\u001b[1m\u001b[22m\u001b[2m │ gzip: 112.58 kB\u001b[22m | \u001b[32m✓ built in 13.24s\u001b[39m",
+      "seconds": 15.6
+    }
+  ],
+  "gaps": [
+    {
+      "id": "TEST-001",
+      "severity": "high",
+      "title": "Test gagal: tests/test_dataset_endpoints.py::test_upload_rejects_bad_input",
+      "evidence": "asser...",
+      "hint": "jalankan test ini secara lokal dan perbaiki",
+      "ref": ""
+    }
+  ],
+  "acknowledged": [
+    {
+      "id": "LOG-BIND:sagedral_full_debug.log",
+      "severity": "high",
+      "title": "Port API 8000 bentrok (instance ganda / service lama belum mati) (4x di sagedral_full_debug.log)",
+      "evidence": "2026-10-03 21:10:56,989 [ERROR] uvicorn.error: [Errno 98] error while attempting to bind on address ('0.0.0.0', 8000): address already in use",
+      "hint": "buka log tersebut di sekitar baris ini",
+      "ref": "",
+      "ack": "log historis 2026-10-03; fix: main._preflight_api_port gagal cepat (exit 98) sebelum capture/IPS start. Hapus baris ini bila muncul lagi di log baru."
+    }
+  ],
+  "open_gaps": 1,
+  "failed_stages": 1
+}

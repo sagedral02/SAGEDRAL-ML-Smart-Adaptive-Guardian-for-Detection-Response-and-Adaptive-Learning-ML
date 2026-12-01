@@ -43,7 +43,11 @@ def test_run_app_wires_pipeline_and_shuts_down(tmp_path, monkeypatch):
 
     monkeypatch.setattr(app.uvicorn, "run", fake_uvicorn_run)
     monkeypatch.setattr(app.signal, "signal", lambda *args: None)
+    preflight = []
+    # Real bind would fail on a host where the service already owns :8000.
+    monkeypatch.setattr(app, "_preflight_api_port", lambda host, port: preflight.append((host, port)))
     app.run_app(enable_capture=False)
+    assert preflight == [("0.0.0.0", 8000)]
     assert served == {"host": "0.0.0.0", "port": 8000}
     assert app.stop_event.is_set()
     assert (tmp_path / "app.log").exists()
@@ -64,6 +68,7 @@ def test_run_app_starts_capture_thread(tmp_path, monkeypatch):
     monkeypatch.setattr(app, "_auto_detect_capture_interface", lambda explicit, **kwargs: "lab0")
     monkeypatch.setattr(app.uvicorn, "run", lambda *a, **k: None)
     monkeypatch.setattr(app.signal, "signal", lambda *args: None)
+    monkeypatch.setattr(app, "_preflight_api_port", lambda host, port: None)
     app.run_app(enable_capture=True)
     assert started == ["lab0"]
     app.stop_event.clear()

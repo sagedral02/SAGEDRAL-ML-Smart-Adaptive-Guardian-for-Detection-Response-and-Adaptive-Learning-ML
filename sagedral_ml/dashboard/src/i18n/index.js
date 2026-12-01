@@ -391,6 +391,47 @@ const TET = {
   login_button: 'Tama',
   login_loading: 'Tama daudaun...',
   login_footer: 'Asesu ne’e rejista iha auditoria.',
+
+  // Notification center (sec17.A)
+  notif_title: 'Notifikasaun',
+  notif_unread: '{count} seidauk lee',
+  notif_mark_read: 'Marka hotu lee ona',
+  notif_empty: 'Laiha alerta foun.',
+  notif_view_all: 'Haree alerta hotu',
+  notif_bell: 'Notifikasaun alerta',
+
+  // Block history (sec17.C)
+  tab_history: 'Istória blokeiu',
+  history_hint: 'Blokeiu ne’ebé remata ona (liberta automátiku ka manuál). IP sira-ne’e la blokeadu daudaun.',
+  history_empty: 'Seidauk iha istória blokeiu.',
+  col_released: 'Remata iha',
+  status_released: 'Libertadu',
+
+  // Training data (sec17.J)
+  menu_training: 'Dadus treinu',
+  training_title: 'Dadus treinu',
+  training_subtitle: 'Upload dataset CSV (ZIP) no treina fali modelu ML',
+  training_upload: 'Upload ZIP',
+  training_upload_hint: 'ZIP ho file CSV (CICIDS2017/2018 ka baseline). Arquivu seluk ignora.',
+  training_uploading: 'Upload daudaun... {pct}%',
+  training_uploaded: 'Dataset {name} upload ona ({files} file).',
+  training_empty: 'Seidauk iha dataset upload.',
+  col_dataset: 'Dataset',
+  col_files: 'File',
+  col_size: 'Tamañu',
+  col_uploaded: 'Upload iha',
+  training_include_base: 'Inklui dataset baze (CICIDS2017)',
+  training_per_class: 'Linha másimu kada klase',
+  training_start: 'Treina agora',
+  training_started: 'Treinu hahú. Modelu foun sei karrega automátiku.',
+  training_state_idle: 'La iha treinu',
+  training_state_running: 'Treina daudaun...',
+  training_state_done: 'Treinu remata. Modelu karrega fali: {reloaded}',
+  training_state_failed: 'Treinu falla: {error}',
+  training_select_hint: 'Hili dataset ida ka liu, ka inklui dataset baze.',
+  confirm_dataset_delete_title: 'Hamos dataset {name}?',
+  confirm_dataset_delete_body: 'File CSV dataset ne’e sei hamos husi servidór.',
+  dataset_deleted: 'Dataset {name} hamos ona.',
 };
 
 export default TET;

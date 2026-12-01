@@ -298,6 +298,31 @@ def capture_thread_worker(
     logger.info("Capture thread exiting.")
 
 
+def _preflight_api_port(host: str, port: int) -> None:
+    """Fail fast if the API port is taken (e.g. a second instance).
+
+    Without this, capture + IPS start and READY=1 is sent before uvicorn
+    tries to bind, so a busy port gave a restart loop every RestartSec
+    (seen in sagedral_full_debug.log: "[Errno 98] address already in use").
+    """
+    family = socket.AF_INET6 if ":" in str(host) else socket.AF_INET
+    sock = socket.socket(family, socket.SOCK_STREAM)
+    try:
+        if os.name != "nt":
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        sock.bind((str(host), int(port)))
+    except OSError as exc:
+        logger.critical(
+            "API port %s:%s is already in use (%s). Another SAGEDRAL-ML instance "
+            "or service is running; stop it first (e.g. `sudo ss -ltnp 'sport = :%s'`, "
+            "`sudo systemctl stop sagedral-ml`) or change [api].port.",
+            host, port, exc, port,
+        )
+        raise SystemExit(98)
+    finally:
+        sock.close()
+
+
 def run_app(enable_capture: bool = True):
     """Main orchestrator function."""
     config = get_config()
@@ -339,6 +364,7 @@ def run_app(enable_capture: bool = True):
 
     logger.info("=== Starting SAGEDRAL-ML NIDPS System ===")
     logger.info(f"Logging initialized: Level={config.get('general', 'log_level', 'INFO')} | File={actual_log_path}")
+    _preflight_api_port(config.get("api", "host", "0.0.0.0"), config.get("api", "port", 8000))
     stop_event.clear()
 
     # Shared Queues

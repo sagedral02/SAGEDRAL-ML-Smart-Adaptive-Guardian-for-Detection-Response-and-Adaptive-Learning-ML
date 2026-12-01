@@ -167,8 +167,9 @@ export function BlockedIPs() {
   const { t, T } = useTranslation();
   const { canRespond, isAdmin } = useAuth();
   const [params, setParams] = useSearchParams();
-  const tab = params.get('tab') === 'whitelist' ? 'whitelist' : 'blocked';
+  const tab = ['whitelist', 'history'].includes(params.get('tab')) ? params.get('tab') : 'blocked';
   const [blocked, setBlocked] = useState([]);
+  const [history, setHistory] = useState([]);
   const [whitelist, setWhitelist] = useState([]);
   const [protectedNets, setProtectedNets] = useState([]);
   const [loading, setLoading] = useState(false);
@@ -183,8 +184,10 @@ export function BlockedIPs() {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const [b, w] = await Promise.all([getBlockedIPs(), getWhitelist()]);
-      setBlocked(b.data || []);
+      const [b, w] = await Promise.all([getBlockedIPs({ include_inactive: true }), getWhitelist()]);
+      const all = b.data || [];
+      setBlocked(all.filter((row) => row.is_active !== false));
+      setHistory(all.filter((row) => row.is_active === false));
       setWhitelist(w.data || []);
       setError(null);
       getConfig()
@@ -252,6 +255,24 @@ export function BlockedIPs() {
       : []),
   ];
 
+  const filteredHistory = useMemo(
+    () => history.filter((row) => !query || row.ip.includes(query.trim()) || (row.reason || '').toLowerCase().includes(query.toLowerCase())),
+    [history, query]
+  );
+
+  const historyColumns = [
+    { key: 'ip', header: T.col_ip, render: (r) => <span className="mono">{r.ip}</span> },
+    { key: 'at', header: T.col_blocked_at, render: (r) => <span className="mono text-muted whitespace-nowrap">{formatDateTime(r.blocked_at)}</span> },
+    {
+      key: 'end',
+      header: T.col_expires, // DB keeps the scheduled auto-unblock time, not the actual release time
+      render: (r) => (r.auto_unblock_at ? <span className="mono text-muted whitespace-nowrap">{formatDateTime(r.auto_unblock_at)}</span> : <span className="text-muted">{T.empty_dash}</span>),
+    },
+    { key: 'reason', header: T.col_reason, className: 'max-w-xs truncate', render: (r) => <span title={r.reason}>{r.reason || T.empty_dash}</span> },
+    { key: 'by', header: T.col_by, render: (r) => (r.blocked_by === 'system' ? <Badge tone="accent">{T.blocked_by_system}</Badge> : <Badge>{r.blocked_by}</Badge>) },
+    { key: 'status', header: T.col_status, render: () => <Badge tone="ok">{T.status_released}</Badge> },
+  ];
+
   const whitelistColumns = [
     { key: 'ip', header: T.whitelist_entry, render: (r) => <span className="mono">{r.ip}</span> },
     { key: 'note', header: T.whitelist_note, render: (r) => <span className="text-muted">{r.note || T.empty_dash}</span> },
@@ -287,11 +308,28 @@ export function BlockedIPs() {
         onChange={(value) => setParams(value === 'blocked' ? {} : { tab: value })}
         tabs={[
           { value: 'blocked', label: T.tab_blocked, count: blocked.length },
+          { value: 'history', label: T.tab_history, count: history.length },
           { value: 'whitelist', label: T.tab_whitelist, count: whitelistRows.length },
         ]}
       />
 
-      {tab === 'blocked' ? (
+      {tab === 'history' ? (
+        <Card flush>
+          <div className="p-4 border-b border-line flex flex-wrap items-center justify-between gap-3">
+            <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder={T.blocked_search} className="max-w-xs" />
+            <span className="text-sm text-muted">{T.history_hint}</span>
+          </div>
+          <DataTable
+            columns={historyColumns}
+            rows={filteredHistory}
+            rowKey={(r) => `h:${r.ip}:${r.blocked_at}`}
+            loading={loading}
+            error={error}
+            onRetry={load}
+            empty={<EmptyState title={T.history_empty} />}
+          />
+        </Card>
+      ) : tab === 'blocked' ? (
         <Card flush>
           <div className="p-4 border-b border-line flex flex-wrap items-center justify-between gap-3">
             <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder={T.blocked_search} className="max-w-xs" />
