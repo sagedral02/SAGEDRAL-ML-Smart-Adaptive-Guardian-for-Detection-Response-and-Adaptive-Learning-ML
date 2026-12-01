@@ -1,9 +1,9 @@
 {
-  "finished": "2026-12-01T15:55:14",
-  "duration_s": 7,
+  "finished": "2026-12-01T15:57:25",
+  "duration_s": 6,
   "host": "HILUX-PC",
   "os": "Linux 6.18.58.1-microsoft-standard-WSL2",
-  "commit": "417cf45",
+  "commit": "bf50d78",
   "branch": "main",
   "dirty": false,
   "stages": [
@@ -11,7 +11,7 @@
       "name": "env",
       "status": "PASS",
       "detail": "python=/home/hp/SAGEDRAL-ML-Smart-Adaptive-Guardian-for-Detection-Response-and-Adaptive-Learning-ML/venv/bin/python (3.12.16) all core deps importable",
-      "seconds": 6.3
+      "seconds": 4.5
     },
     {
       "name": "compile",
@@ -29,7 +29,7 @@
       "name": "checklist",
       "status": "PASS",
       "detail": "20/20 item terpenuhi; 0 belum",
-      "seconds": 0.1
+      "seconds": 0.0
     },
     {
       "name": "offline-eval",
@@ -47,7 +47,7 @@
       "name": "system",
       "status": "PASS",
       "detail": "healthz 200: {\"ok\":true,\"unhealthy_modules\":[]}; systemd sagedral-ml=active",
-      "seconds": 0.1
+      "seconds": 0.0
     }
   ],
   "gaps": [
