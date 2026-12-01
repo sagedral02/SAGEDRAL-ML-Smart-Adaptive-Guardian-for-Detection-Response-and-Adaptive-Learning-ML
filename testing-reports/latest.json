@@ -1,9 +1,9 @@
 {
-  "finished": "2026-12-01T15:57:25",
-  "duration_s": 6,
+  "finished": "2026-12-01T15:59:37",
+  "duration_s": 7,
   "host": "HILUX-PC",
   "os": "Linux 6.18.58.1-microsoft-standard-WSL2",
-  "commit": "bf50d78",
+  "commit": "3cc62bd",
   "branch": "main",
   "dirty": false,
   "stages": [
@@ -11,7 +11,7 @@
       "name": "env",
       "status": "PASS",
       "detail": "python=/home/hp/SAGEDRAL-ML-Smart-Adaptive-Guardian-for-Detection-Response-and-Adaptive-Learning-ML/venv/bin/python (3.12.16) all core deps importable",
-      "seconds": 4.5
+      "seconds": 5.7
     },
     {
       "name": "compile",
@@ -23,13 +23,13 @@
       "name": "pytest",
       "status": "FAIL",
       "detail": "    with open(_TEST_CFG_PATH, \"wb\") as f: |          ^^^^^^^^^^^^^^^^^^^^^^^^^^ | E   PermissionError: [Errno 13] Permission denied: '/tmp/sagedral-pytest-config.toml'",
-      "seconds": 0.9
+      "seconds": 0.8
     },
     {
       "name": "checklist",
       "status": "PASS",
       "detail": "20/20 item terpenuhi; 0 belum",
-      "seconds": 0.0
+      "seconds": 0.1
     },
     {
       "name": "offline-eval",
