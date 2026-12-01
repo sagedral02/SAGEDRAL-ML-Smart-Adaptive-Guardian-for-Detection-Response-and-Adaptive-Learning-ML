@@ -8,6 +8,8 @@ RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[1;33m'; NC='\033[0m'
 info() { echo -e "${GREEN}[INFO]${NC} $1"; }
 warn() { echo -e "${YELLOW}[WARN]${NC} $1"; }
 error() { echo -e "${RED}[ERROR]${NC} $1"; exit 1; }
+# Never die silently: report the failing line/command for any set -e abort.
+trap 'rc=$?; echo -e "${RED}[ERROR]${NC} install.sh aborted (exit ${rc}) at line ${LINENO}: ${BASH_COMMAND}" >&2' ERR
 
 # --db postgres (default, production) | --db sqlite (dev, zero-setup)
 DB_BACKEND="postgres"
@@ -136,7 +138,10 @@ if [[ "$DB_BACKEND" == "postgresql" ]]; then
         info "Reusing existing PostgreSQL password from ${PG_SECRET_FILE}."
         PG_PASSWORD="$(cat "$PG_SECRET_FILE")"
     else
-        PG_PASSWORD="$(tr -dc 'A-Za-z0-9' </dev/urandom | head -c 24)"
+        # No `tr </dev/urandom | head`: under pipefail tr dies with SIGPIPE
+        # (exit 141) and set -e silently aborted the installer here.
+        PG_PASSWORD="$(od -An -N64 -tx1 /dev/urandom | tr -d ' \n' | cut -c1-32)"
+        [[ ${#PG_PASSWORD} -eq 32 ]] || error "Could not generate a PostgreSQL password."
         umask 077
         echo -n "$PG_PASSWORD" > "$PG_SECRET_FILE"
         chmod 0600 "$PG_SECRET_FILE"
