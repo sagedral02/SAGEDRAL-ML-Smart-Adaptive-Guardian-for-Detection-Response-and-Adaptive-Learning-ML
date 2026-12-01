@@ -49,6 +49,15 @@ powershell -ExecutionPolicy Bypass -File scripts\autotest\run_autotest.ps1 insta
 powershell -ExecutionPolicy Bypass -File scripts\autotest\run_autotest.ps1 status | stop | remove-task
 ```
 
+## WSL (Windows) sebagai mesin uji
+
+1. Di Ubuntu WSL (systemd aktif): `sudo bash install.sh` — satu perintah, termasuk PostgreSQL & Python 3.12 privat bila Python sistem 3.14+.
+2. Venv dev untuk test (sekali): `/opt/sagedral-ml/python/cpython-3.12-linux-x86_64-gnu/bin/python3.12 -m venv venv && venv/bin/pip install -r requirements.txt -e ".[dev,postgres]"`
+3. Runner: `sudo env AUTOTEST_PUSH=0 AUTOTEST_EXTRA="--url http://127.0.0.1:8000" bash scripts/autotest/run_autotest.sh install-service`
+   (`AUTOTEST_PUSH=0` = hanya tulis `testing-reports/` lokal; hapus untuk ikut push.)
+4. WSL mati sendiri saat idle. Di Windows: `[general] instanceIdleTimeout=-1` di `%UserProfile%\.wslconfig`, dan untuk Windows 10:
+   `powershell -ExecutionPolicy Bypass -File scripts\autotest\wsl_keepalive.ps1 install-task` (proses keep-alive saat logon).
+
 ## Perilaku git (aman)
 
 - `--watch` hanya `pull --ff-only` bila working tree bersih; ada perubahan lokal = pull dilewati.
