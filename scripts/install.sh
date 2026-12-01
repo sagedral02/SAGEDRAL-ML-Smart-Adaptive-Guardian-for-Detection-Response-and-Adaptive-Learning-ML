@@ -11,6 +11,9 @@ error() { echo -e "${RED}[ERROR]${NC} $1"; exit 1; }
 # Running as root from the user's checkout must not leave root-owned
 # __pycache__ dirs behind (they break pytest/compileall for the repo owner).
 export PYTHONDONTWRITEBYTECODE=1
+# Predictable permissions regardless of the caller's umask (sudo may pass 077):
+# venv/code must be readable by the 'sagedral' service user.
+umask 022
 # Never die silently: report the failing line/command for any set -e abort.
 trap 'rc=$?; echo -e "${RED}[ERROR]${NC} install.sh aborted (exit ${rc}) at line ${LINENO}: ${BASH_COMMAND}" >&2' ERR
 
@@ -146,8 +149,10 @@ if [[ "$DB_BACKEND" == "postgresql" ]]; then
         # (exit 141) and set -e silently aborted the installer here.
         PG_PASSWORD="$(od -An -N64 -tx1 /dev/urandom | tr -d ' \n' | cut -c1-32)"
         [[ ${#PG_PASSWORD} -eq 32 ]] || error "Could not generate a PostgreSQL password."
-        umask 077
-        echo -n "$PG_PASSWORD" > "$PG_SECRET_FILE"
+        # umask only for this write (subshell). A global `umask 077` here made
+        # every later file root-only (venv 0700) -> the service could not even
+        # execute its python on a FIRST install.
+        ( umask 077; echo -n "$PG_PASSWORD" > "$PG_SECRET_FILE" )
         chmod 0600 "$PG_SECRET_FILE"
         chown root:root "$PG_SECRET_FILE"
         info "Generated PostgreSQL password, stored at ${PG_SECRET_FILE} (0600, root-only)."
@@ -225,6 +230,9 @@ if [[ -x "${VENV_DIR}/bin/python" ]]; then
 fi
 "$BASE_PYTHON" -m venv "${VENV_DIR}"
 VENV_PYTHON="${VENV_DIR}/bin/python"
+# Repair installs made by older installer versions (venv/python left 0700).
+chmod -R go+rX,go-w "${VENV_DIR}"
+[[ -d "${INSTALL_ROOT}/python" ]] && chmod -R go+rX,go-w "${INSTALL_ROOT}/python"
 
 # 4. Upgrade pip/setuptools/wheel terlebih dahulu (kritis untuk build Py3.8 wheels)
 info "Upgrading pip, setuptools, and wheel for build compatibility..."
