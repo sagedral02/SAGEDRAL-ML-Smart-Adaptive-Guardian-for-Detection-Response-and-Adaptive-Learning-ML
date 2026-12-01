@@ -29,6 +29,12 @@ case "${1:-once}" in
   install-service)
     [[ $EUID -eq 0 ]] || { echo "run with sudo"; exit 1; }
     OWNER="$(stat -c %U "$REPO")"
+    # If the repo owner is logged in with GitHub CLI, let git use it for push
+    # via env (GIT_CONFIG_*), without touching the user's ~/.gitconfig.
+    GIT_ENV=""
+    if command -v gh >/dev/null && runuser -u "$OWNER" -- gh auth status >/dev/null 2>&1; then
+        GIT_ENV=$'Environment=GIT_CONFIG_COUNT=2\nEnvironment=GIT_CONFIG_KEY_0=credential.helper\nEnvironment=GIT_CONFIG_VALUE_0=\nEnvironment=GIT_CONFIG_KEY_1=credential.helper\nEnvironment="GIT_CONFIG_VALUE_1=!gh auth git-credential"\nEnvironment=GIT_TERMINAL_PROMPT=0'
+    fi
     cat >/etc/systemd/system/sagedral-autotest.service <<EOF
 [Unit]
 Description=SAGEDRAL-ML autonomous test runner (writes testing-reports/ and pushes)
@@ -38,6 +44,7 @@ After=network-online.target
 Type=simple
 User=$OWNER
 WorkingDirectory=$REPO
+$GIT_ENV
 ExecStart=$PY $REPO/scripts/autotest/autotest.py ${ARGS[*]}
 Restart=always
 RestartSec=30
