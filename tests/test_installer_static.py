@@ -7,8 +7,11 @@ UNINSTALL = (ROOT / "scripts/uninstall.sh").read_text(encoding="utf-8")
 
 
 def test_installer_uses_isolated_venv_and_never_host_pip():
-    assert "python3 -m venv" in INSTALL
+    assert '"$BASE_PYTHON" -m venv "${VENV_DIR}"' in INSTALL
     assert "/opt/sagedral-ml/venv" in INSTALL
+    # Python 3.14+ (Ubuntu 26.04) has no wheels for the pinned deps: the
+    # installer must pick 3.9-3.13 or provision a private CPython via uv.
+    assert "py_supported" in INSTALL and "uv\" python install 3.12" in INSTALL
     assert "-m pip" in INSTALL
     assert "pip3 install" not in INSTALL
     assert "--break-system-packages" not in INSTALL

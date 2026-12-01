@@ -176,7 +176,50 @@ INSTALL_ROOT=/opt/sagedral-ml
 VENV_DIR=/opt/sagedral-ml/venv
 PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 install -d -m 0755 "${INSTALL_ROOT}"
-python3 -m venv "${VENV_DIR}"
+
+# 3c. Pick an interpreter the pinned requirements support (3.9 - 3.13).
+# Newer distros ship Python 3.14+ (Ubuntu 26.04), for which pydantic<2.11,
+# pandas<2.3, scikit-learn<1.6 have no wheels -> pip tries to compile them
+# (needs Rust) and the install fails. In that case a private CPython 3.12 is
+# provisioned with uv under ${INSTALL_ROOT}; the system Python is untouched.
+SUPPORTED_PY_MIN=9
+SUPPORTED_PY_MAX=13
+py_supported() {
+    "$1" -c "import sys; sys.exit(0 if sys.version_info[0] == 3 and ${SUPPORTED_PY_MIN} <= sys.version_info[1] <= ${SUPPORTED_PY_MAX} else 1)" 2>/dev/null
+}
+BASE_PYTHON=""
+for candidate in python3.12 python3.11 python3.13 python3.10 python3.9 python3; do
+    if command -v "$candidate" &>/dev/null && py_supported "$(command -v "$candidate")"; then
+        BASE_PYTHON="$(command -v "$candidate")"
+        break
+    fi
+done
+if [[ -z "$BASE_PYTHON" ]]; then
+    warn "No system Python 3.${SUPPORTED_PY_MIN}-3.${SUPPORTED_PY_MAX} found (python3 is ${PY_VER}); provisioning a private CPython 3.12 with uv..."
+    UV_BIN="${INSTALL_ROOT}/tools/uv"
+    if [[ ! -x "$UV_BIN" ]]; then
+        install -d -m 0755 "${INSTALL_ROOT}/tools"
+        curl -LsSf https://astral.sh/uv/install.sh \
+            | env UV_INSTALL_DIR="${INSTALL_ROOT}/tools" UV_NO_MODIFY_PATH=1 sh \
+            || error "Could not download uv (needs internet access to astral.sh / github.com)."
+    fi
+    export UV_PYTHON_INSTALL_DIR="${INSTALL_ROOT}/python"
+    "$UV_BIN" python install 3.12 || error "uv could not install CPython 3.12."
+    BASE_PYTHON="$("$UV_BIN" python find 3.12)" || error "uv installed CPython 3.12 but it cannot be located."
+fi
+info "Using Python interpreter for the venv: ${BASE_PYTHON} ($("$BASE_PYTHON" -V 2>&1))"
+
+# Recreate the venv when it was built with a different/unsupported interpreter
+# (e.g. a previous failed run on Python 3.14).
+if [[ -x "${VENV_DIR}/bin/python" ]]; then
+    OLD_VER="$("${VENV_DIR}/bin/python" -c 'import sys; print("%d.%d" % sys.version_info[:2])' 2>/dev/null || echo none)"
+    NEW_VER="$("$BASE_PYTHON" -c 'import sys; print("%d.%d" % sys.version_info[:2])')"
+    if [[ "$OLD_VER" != "$NEW_VER" ]]; then
+        warn "Existing venv uses Python ${OLD_VER}; recreating it with ${NEW_VER}."
+        rm -rf "${VENV_DIR}"
+    fi
+fi
+"$BASE_PYTHON" -m venv "${VENV_DIR}"
 VENV_PYTHON="${VENV_DIR}/bin/python"
 
 # 4. Upgrade pip/setuptools/wheel terlebih dahulu (kritis untuk build Py3.8 wheels)
