@@ -398,16 +398,30 @@ def write_reports(rep: Report, meta: dict):
     return summary
 
 
+def _identity_args():
+    """Per-command fallback identity when the runner host has no git user set
+    (fresh WSL/VM). Never written to any git config file."""
+    args = []
+    if git("config", "user.name")[0] != 0:
+        args += ["-c", "user.name=sagedral-autotest"]
+    if git("config", "user.email")[0] != 0:
+        args += ["-c", f"user.email=autotest@{platform.node() or 'runner'}.local"]
+    return args
+
+
 def push_reports(branch: str):
     git("add", "testing-reports")
     rc, out = git("diff", "--cached", "--quiet", "--", "testing-reports")
     if rc == 0:
         return "no report changes"
-    git("commit", "-m", f"chore(autotest): report {dt.datetime.now():%Y-%m-%d %H:%M}", "--", "testing-reports")
+    rc, out = git(*_identity_args(), "commit", "-m",
+                  f"chore(autotest): report {dt.datetime.now():%Y-%m-%d %H:%M}", "--", "testing-reports")
+    if rc != 0:
+        return f"commit FAILED: {tail(out, 3)}"
     _, dirty = git("status", "--porcelain", "--untracked-files=no")
     if not dirty.strip():
         # Only rebase on a clean tree, never touch someone's uncommitted work.
-        rc, out = git("pull", "--rebase", "origin", branch, timeout=180)
+        rc, out = git(*_identity_args(), "pull", "--rebase", "origin", branch, timeout=180)
         if rc != 0:
             git("rebase", "--abort")
             return f"pull --rebase FAILED (report committed locally): {tail(out, 3)}"
@@ -439,9 +453,9 @@ def run_once(args) -> dict:
             "host": platform.node(), "os": f"{platform.system()} {platform.release()}",
             "commit": commit.strip(), "branch": branch.strip(), "dirty": bool(dirty.strip())}
     summary = write_reports(rep, meta)
-    print(f"[autotest] {meta['finished']} commit={meta['commit']} gaps={summary['open_gaps']} failed_stages={summary['failed_stages']}")
+    print(f"[autotest] {meta['finished']} commit={meta['commit']} gaps={summary['open_gaps']} failed_stages={summary['failed_stages']}", flush=True)
     if args.push:
-        print("[autotest] git:", push_reports(meta["branch"]))
+        print("[autotest] git:", push_reports(meta["branch"]), flush=True)
     return summary
 
 

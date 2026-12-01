@@ -44,6 +44,7 @@ After=network-online.target
 Type=simple
 User=$OWNER
 WorkingDirectory=$REPO
+Environment=PYTHONUNBUFFERED=1
 $GIT_ENV
 ExecStart=$PY $REPO/scripts/autotest/autotest.py ${ARGS[*]}
 Restart=always
