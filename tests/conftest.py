@@ -1,65 +1,83 @@
 """
 Shared pytest fixtures for SAGEDRAL-ML test suite.
+
+The isolated test config is installed at *import time* of this conftest, i.e.
+before pytest collects (imports) any test module. Several modules call
+get_config() at import; without this they read the host's real
+/etc/sagedral/config.toml, which on an installed machine is 0640 root:sagedral
+and makes collection fail with ConfigError (peskiza.md: "6 test API ConfigError").
 """
 
 import copy
 import os
 import sys
+import tempfile
 
 import pytest
 
 from sagedral_ml.config import DEFAULT_CONFIG_DICT
 
+_TMP = os.environ.get("TEMP") or tempfile.gettempdir()
+_TEST_CFG_PATH = os.path.join(_TMP, "sagedral-pytest-config.toml")
+_TEST_DB_PATH = os.path.join(_TMP, "sagedral-pytest.db")
 
-@pytest.fixture(scope="session", autouse=True)
-def configure_test_environment():
-    """Use isolated test config with known admin credentials."""
+
+def _remove_db():
+    for suffix in ("", "-wal", "-shm"):
+        try:
+            os.remove(_TEST_DB_PATH + suffix)
+        except OSError:
+            pass
+
+
+def _install_test_config():
     test_cfg = copy.deepcopy(DEFAULT_CONFIG_DICT)
     test_cfg["auth"]["secret_key"] = "pytest-secret-key-minimum-32-characters-long"
     test_cfg["auth"]["default_admin_password"] = "testadmin123"
     test_cfg["auth"]["default_admin_username"] = "admin"
-    test_cfg["database"]["path"] = os.path.join(
-        os.environ.get("TEMP", "/tmp"), "sagedral-pytest.db"
-    )
-    test_cfg["database"]["backup_dir"] = os.path.join(
-        os.environ.get("TEMP", "/tmp"), "sagedral-pytest-backups"
-    )
-    test_cfg_path = os.path.join(os.environ.get("TEMP", "/tmp"), "sagedral-pytest-config.toml")
-    test_cfg["general"]["data_dir"] = os.path.join(os.environ.get("TEMP", "/tmp"), "sagedral-pytest-data")
+    test_cfg["database"]["path"] = _TEST_DB_PATH
+    test_cfg["database"]["backup_dir"] = os.path.join(_TMP, "sagedral-pytest-backups")
+    test_cfg["general"]["data_dir"] = os.path.join(_TMP, "sagedral-pytest-data")
+    # Always SQLite, even on a host whose real config uses PostgreSQL.
+    test_cfg["database"]["backend"] = "sqlite"
+    test_cfg["database"]["connection_string"] = ""
     try:
-        os.remove(test_cfg_path)
+        os.remove(_TEST_CFG_PATH)
     except OSError:
         pass
     # Start from an empty DB: a previously killed run (e.g. the background
     # autotest runner) can leave stale rows that make count-based tests flaky.
-    for suffix in ("", "-wal", "-shm"):
-        try:
-            os.remove(test_cfg["database"]["path"] + suffix)
-        except OSError:
-            pass
+    _remove_db()
 
     sys._sagedral_base_config = test_cfg
     import sagedral_ml.config as config_mod
+    import tomli_w
+
     config_mod._config_instance = None
-    from sagedral_ml.config import load_config
-    cfg = load_config(test_cfg_path)
-    with open(test_cfg_path, "wb") as f:
-        import tomli_w
-        tomli_w.dump(cfg.to_dict(), f)
-    cfg.last_loaded_path = test_cfg_path
+    with open(_TEST_CFG_PATH, "wb") as f:
+        tomli_w.dump(test_cfg, f)
+    # Explicit path: never fall back to ~/.config or /etc/sagedral on the host.
+    os.environ["SAGEDRAL_CONFIG_PATH"] = _TEST_CFG_PATH
+    cfg = config_mod.load_config(_TEST_CFG_PATH)
+    cfg.last_loaded_path = _TEST_CFG_PATH
     config_mod._config_instance = cfg
+
+
+_install_test_config()
+
+
+@pytest.fixture(scope="session", autouse=True)
+def configure_test_environment():
+    """Keep the isolated config for the session and clean up afterwards."""
     yield
+    import sagedral_ml.config as config_mod
+
     config_mod._config_instance = None
     if hasattr(sys, "_sagedral_base_config"):
         delattr(sys, "_sagedral_base_config")
-
-    db_path = test_cfg["database"]["path"]
-    for suffix in ("", "-wal", "-shm"):
-        try:
-            os.remove(db_path + suffix)
-        except OSError:
-            pass
+    os.environ.pop("SAGEDRAL_CONFIG_PATH", None)
+    _remove_db()
     try:
-        os.remove(test_cfg_path)
+        os.remove(_TEST_CFG_PATH)
     except OSError:
         pass
