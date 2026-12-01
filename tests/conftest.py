@@ -10,6 +10,7 @@ and makes collection fail with ConfigError (peskiza.md: "6 test API ConfigError"
 
 import copy
 import os
+import shutil
 import sys
 import tempfile
 
@@ -17,9 +18,12 @@ import pytest
 
 from sagedral_ml.config import DEFAULT_CONFIG_DICT
 
-_TMP = os.environ.get("TEMP") or tempfile.gettempdir()
-_TEST_CFG_PATH = os.path.join(_TMP, "sagedral-pytest-config.toml")
-_TEST_DB_PATH = os.path.join(_TMP, "sagedral-pytest.db")
+# Private per-session directory: fixed names in a shared /tmp break when a file
+# with that name belongs to another user (fs.protected_regular -> EACCES) and
+# let parallel runs (autotest daemon + manual pytest) clobber each other's DB.
+_TMP = tempfile.mkdtemp(prefix="sagedral-pytest-", dir=os.environ.get("TEMP") or None)
+_TEST_CFG_PATH = os.path.join(_TMP, "config.toml")
+_TEST_DB_PATH = os.path.join(_TMP, "sagedral.db")
 
 
 def _remove_db():
@@ -36,8 +40,8 @@ def _install_test_config():
     test_cfg["auth"]["default_admin_password"] = "testadmin123"
     test_cfg["auth"]["default_admin_username"] = "admin"
     test_cfg["database"]["path"] = _TEST_DB_PATH
-    test_cfg["database"]["backup_dir"] = os.path.join(_TMP, "sagedral-pytest-backups")
-    test_cfg["general"]["data_dir"] = os.path.join(_TMP, "sagedral-pytest-data")
+    test_cfg["database"]["backup_dir"] = os.path.join(_TMP, "backups")
+    test_cfg["general"]["data_dir"] = os.path.join(_TMP, "data")
     # Always SQLite, even on a host whose real config uses PostgreSQL.
     test_cfg["database"]["backend"] = "sqlite"
     test_cfg["database"]["connection_string"] = ""
@@ -76,8 +80,4 @@ def configure_test_environment():
     if hasattr(sys, "_sagedral_base_config"):
         delattr(sys, "_sagedral_base_config")
     os.environ.pop("SAGEDRAL_CONFIG_PATH", None)
-    _remove_db()
-    try:
-        os.remove(_TEST_CFG_PATH)
-    except OSError:
-        pass
+    shutil.rmtree(_TMP, ignore_errors=True)
