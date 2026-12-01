@@ -98,18 +98,38 @@ if [[ "$DB_BACKEND" == "postgresql" ]]; then
     systemctl enable --now postgresql || systemctl enable --now postgresql.service || \
         error "Could not start the postgresql systemd service."
 
+    # Run a command as the 'postgres' OS user. runuser (util-linux) instead of
+    # sudo: works where sudo is sudo-rs (Ubuntu 26.04+), minimal images without
+    # sudo, and WSL. cd / because postgres cannot enter the repo under /home
+    # (psql then fails or warns "could not change directory").
+    as_postgres() {
+        if command -v runuser &>/dev/null; then
+            (cd / && runuser -u postgres -- "$@")
+        else
+            (cd / && sudo -u postgres "$@")
+        fi
+    }
+
     # Wait for PostgreSQL to accept local connections (it can take a moment
-    # right after a fresh install/start).
+    # right after a fresh install/start; slower on WSL / first initdb).
     info "Waiting for PostgreSQL to accept connections..."
     PG_READY=0
-    for _ in $(seq 1 15); do
-        if sudo -u postgres psql -tAc "SELECT 1" &>/dev/null; then
+    PG_LAST_ERR=""
+    for _ in $(seq 1 60); do
+        if command -v pg_isready &>/dev/null && ! pg_isready -q 2>/dev/null; then
+            PG_LAST_ERR="pg_isready: server not accepting connections yet"
+        elif PG_LAST_ERR="$(as_postgres psql -tAc "SELECT 1" 2>&1)" && [[ "$PG_LAST_ERR" == *1* ]]; then
             PG_READY=1
             break
         fi
         sleep 1
     done
-    [[ "$PG_READY" == "1" ]] || error "PostgreSQL did not become ready after install."
+    if [[ "$PG_READY" != "1" ]]; then
+        warn "Last PostgreSQL check output: ${PG_LAST_ERR}"
+        command -v pg_lsclusters &>/dev/null && pg_lsclusters || true
+        error "PostgreSQL did not become ready after install (see output above; 'journalctl -u postgresql@*' for details)."
+    fi
+    info "PostgreSQL is accepting connections."
 
     install -d -m 0750 -o root -g root /etc/sagedral
     if [[ -f "$PG_SECRET_FILE" ]]; then
@@ -124,19 +144,19 @@ if [[ "$DB_BACKEND" == "postgresql" ]]; then
         info "Generated PostgreSQL password, stored at ${PG_SECRET_FILE} (0600, root-only)."
     fi
 
-    ROLE_EXISTS="$(sudo -u postgres psql -tAc "SELECT 1 FROM pg_roles WHERE rolname='${PG_ROLE_NAME}'" || true)"
+    ROLE_EXISTS="$(as_postgres psql -tAc "SELECT 1 FROM pg_roles WHERE rolname='${PG_ROLE_NAME}'" || true)"
     if [[ "$ROLE_EXISTS" != "1" ]]; then
         info "Creating PostgreSQL role '${PG_ROLE_NAME}'..."
-        sudo -u postgres psql -c "CREATE ROLE ${PG_ROLE_NAME} LOGIN PASSWORD '${PG_PASSWORD}';"
+        as_postgres psql -q -c "CREATE ROLE ${PG_ROLE_NAME} LOGIN PASSWORD '${PG_PASSWORD}';"
     else
         info "PostgreSQL role '${PG_ROLE_NAME}' already exists; syncing password from secret file."
-        sudo -u postgres psql -c "ALTER ROLE ${PG_ROLE_NAME} PASSWORD '${PG_PASSWORD}';"
+        as_postgres psql -q -c "ALTER ROLE ${PG_ROLE_NAME} PASSWORD '${PG_PASSWORD}';"
     fi
 
-    DB_EXISTS="$(sudo -u postgres psql -tAc "SELECT 1 FROM pg_database WHERE datname='${PG_DB_NAME}'" || true)"
+    DB_EXISTS="$(as_postgres psql -tAc "SELECT 1 FROM pg_database WHERE datname='${PG_DB_NAME}'" || true)"
     if [[ "$DB_EXISTS" != "1" ]]; then
         info "Creating PostgreSQL database '${PG_DB_NAME}'..."
-        sudo -u postgres createdb -O "${PG_ROLE_NAME}" "${PG_DB_NAME}"
+        as_postgres createdb -O "${PG_ROLE_NAME}" "${PG_DB_NAME}"
     else
         info "PostgreSQL database '${PG_DB_NAME}' already exists; reusing."
     fi
