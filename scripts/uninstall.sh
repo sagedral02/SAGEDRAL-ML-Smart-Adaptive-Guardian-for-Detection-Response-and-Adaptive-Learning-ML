@@ -28,6 +28,8 @@ if [[ -L /usr/local/bin/sagedral-ml ]] && \
     rm -f /usr/local/bin/sagedral-ml
 fi
 rm -rf /opt/sagedral-ml/venv
+# Installer artifacts (no user data): synced code copy, uv-provisioned CPython, uv binary.
+rm -rf /opt/sagedral-ml/src /opt/sagedral-ml/python /opt/sagedral-ml/tools
 rmdir /opt/sagedral-ml 2>/dev/null || true
 
 echo "Cleaning up ML model files (remove /var/lib/sagedral-ml/models)..."
