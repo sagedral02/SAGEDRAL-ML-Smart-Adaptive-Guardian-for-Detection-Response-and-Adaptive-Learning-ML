@@ -135,6 +135,7 @@ class AdaptiveLearningManager:
                 "anomaly_accuracy": float(self.config.get("ml", "adaptive_min_accuracy", 0.70) or 0.70),
                 "anomaly_f1": float(self.config.get("ml", "adaptive_min_f1", 0.65) or 0.65),
                 "classifier_accuracy": float(self.config.get("ml", "adaptive_min_classifier_accuracy", 0.65) or 0.65),
+                "anomaly_false_positive_rate": float(self.config.get("ml", "adaptive_max_false_positive_rate", 0.05) or 0.05),
             }
             try:
                 from sagedral_ml.scripts.train_model import train_models

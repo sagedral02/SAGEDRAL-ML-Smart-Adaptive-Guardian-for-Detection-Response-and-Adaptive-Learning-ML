@@ -398,7 +398,10 @@ def train_models(dataset_path, output_dir, validation_split=0.2, max_rows_per_cl
     logger.info("Training rows: %d; class distribution: %s", len(y_train), y_train.value_counts().to_dict())
     logger.info("Validation rows: %d (%s)", len(X_val), split_strategy)
     anomaly = LGBMClassifier(n_estimators=100, learning_rate=0.05, num_leaves=31, random_state=42, verbosity=-1).fit(X_train, binary_train)
-    classifier = LGBMClassifier(n_estimators=100, learning_rate=0.05, num_leaves=31, random_state=42, verbosity=-1).fit(X_train, y_train)
+    # F-015: rare classes (Botnet ~2k, Infiltration 36 rows vs ~100k NORMAL)
+    # were swamped; balanced weights make each class count equally. The
+    # binary anomaly stage stays unweighted so NORMAL false positives do not rise.
+    classifier = LGBMClassifier(n_estimators=100, learning_rate=0.05, num_leaves=31, random_state=42, verbosity=-1, class_weight="balanced").fit(X_train, y_train)
     anomaly_pred = anomaly.predict(X_val)
     anomaly_accuracy = float(accuracy_score(binary_val, anomaly_pred))
     anomaly_f1 = float(_binary_f1(binary_val, anomaly_pred))
@@ -411,9 +414,15 @@ def train_models(dataset_path, output_dir, validation_split=0.2, max_rows_per_cl
 
     metrics = {"anomaly_accuracy": anomaly_accuracy, "anomaly_f1": anomaly_f1, "classifier_accuracy": classifier_accuracy}
     if quality_gate:
-        failed = {key: (metrics.get(key, 0.0), float(minimum)) for key, minimum in quality_gate.items() if metrics.get(key, 0.0) < float(minimum)}
-        if failed:
-            raise ValueError("candidate quality gate failed: %s" % ", ".join("%s=%.4f<%.4f" % (k, v[0], v[1]) for k, v in sorted(failed.items())))
+        gate = dict(quality_gate)
+        # Maximum, not minimum: NORMAL validation rows flagged as attacks (F-005).
+        max_fpr = gate.pop("anomaly_false_positive_rate", None)
+        failed = {key: (metrics.get(key, 0.0), float(minimum)) for key, minimum in gate.items() if metrics.get(key, 0.0) < float(minimum)}
+        problems = ["%s=%.4f<%.4f" % (k, v[0], v[1]) for k, v in sorted(failed.items())]
+        if max_fpr is not None and false_positive_rate is not None and false_positive_rate > float(max_fpr):
+            problems.append("anomaly_false_positive_rate=%.4f>%.4f" % (false_positive_rate, float(max_fpr)))
+        if problems:
+            raise ValueError("candidate quality gate failed: %s" % ", ".join(problems))
 
     source = source or _infer_source(report)
     output_path = Path(output_dir).expanduser().resolve()

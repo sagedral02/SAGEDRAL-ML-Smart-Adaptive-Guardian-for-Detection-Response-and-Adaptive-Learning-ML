@@ -301,6 +301,9 @@ async def run_drift_triggered_retrain(config=None) -> Dict[str, Any]:
             "classifier_accuracy": float(
                 cfg.get("ml", "adaptive_min_classifier_accuracy", 0.65) or 0.65
             ),
+            "anomaly_false_positive_rate": float(
+                cfg.get("ml", "adaptive_max_false_positive_rate", 0.05) or 0.05
+            ),
         }
 
         from sagedral_ml.scripts.train_model import train_models

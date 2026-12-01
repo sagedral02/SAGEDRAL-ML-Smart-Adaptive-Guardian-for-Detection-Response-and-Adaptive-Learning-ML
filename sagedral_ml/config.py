@@ -108,6 +108,8 @@ DEFAULT_CONFIG_DICT: Dict[str, Any] = {
         "adaptive_min_accuracy": 0.70,
         "adaptive_min_f1": 0.65,
         "adaptive_min_classifier_accuracy": 0.65,
+        # F-005: reject candidates whose NORMAL validation rows are flagged above this rate.
+        "adaptive_max_false_positive_rate": 0.05,
     },
     # sec14.5: drift-triggered self-adaptation, separate from the
     # feedback-driven AdaptiveLearningManager above (ml.adaptive_* /
@@ -300,6 +302,7 @@ adaptive_learning_enabled = true
 adaptive_min_accuracy = 0.70
 adaptive_min_f1 = 0.65
 adaptive_min_classifier_accuracy = 0.65
+adaptive_max_false_positive_rate = 0.05  # F-005: candidate rejected if NORMAL validation FPR is higher
 
 [adaptive]
 # sec14.5: drift-triggered self-adaptation (separate from feedback-driven [ml].adaptive_* above).
@@ -465,6 +468,7 @@ class Config:
         "ml.adaptive_min_accuracy",
         "ml.adaptive_min_f1",
         "ml.adaptive_min_classifier_accuracy",
+        "ml.adaptive_max_false_positive_rate",
         "ips.enabled",
         "ips.preferred_backend",
         "ips.auto_unblock_after",
@@ -575,6 +579,7 @@ class Config:
             "adaptive_min_accuracy",
             "adaptive_min_f1",
             "adaptive_min_classifier_accuracy",
+            "adaptive_max_false_positive_rate",
         ):
             try:
                 threshold_value = float(self.get("ml", threshold_key, 0.0))
