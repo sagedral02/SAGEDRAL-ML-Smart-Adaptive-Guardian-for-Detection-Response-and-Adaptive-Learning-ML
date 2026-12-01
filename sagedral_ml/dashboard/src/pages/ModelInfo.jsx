@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import toast from 'react-hot-toast';
-import { RotateCw } from 'lucide-react';
+import { Database, RotateCw } from 'lucide-react';
 import { getModelDrift, getModelInfo, reloadModel } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
 import { Badge, Banner, Button, Card, ConfirmDialog, ErrorState, KeyValue, PageHeader, Spinner } from '../components/ui';
@@ -8,9 +9,19 @@ import { useTranslation } from '../i18n/hook';
 import { apiErrorMessage } from '../lib/errors';
 import { formatDateTime, formatNumber, formatPercent } from '../lib/format';
 
+/** PSI bands (common practice): <0.10 stable, <threshold moderate, >= threshold significant. */
+function driftLevel(psi, threshold) {
+  const value = Number(psi || 0);
+  const limit = Number(threshold || 0.25);
+  if (value < Math.min(0.1, limit)) return { key: 'drift_level_stable', tone: 'ok' };
+  if (value < limit) return { key: 'drift_level_moderate', tone: 'neutral' };
+  return { key: 'drift_level_significant', tone: 'warn' };
+}
+
 export function ModelInfo() {
   const { t, T } = useTranslation();
   const { isAdmin } = useAuth();
+  const navigate = useNavigate();
   const [info, setInfo] = useState(null);
   const [drift, setDrift] = useState(null);
   const [error, setError] = useState(null);
@@ -52,7 +63,15 @@ export function ModelInfo() {
         actions={isAdmin && <Button icon={RotateCw} onClick={() => setConfirmReload(true)}>{T.model_reload}</Button>}
       />
       {info.is_synthetic && <Banner tone="warn">{T.model_synthetic_banner}</Banner>}
-      {drift?.detected && <Banner tone="bad">{t('model_drift_detected', { psi: Number(drift.psi || 0).toFixed(3) })}</Banner>}
+      {drift?.detected && (
+        <Banner
+          tone="warn"
+          title={t('model_drift_detected', { psi: Number(drift.psi || 0).toFixed(3) })}
+          action={isAdmin && <Button size="sm" icon={Database} onClick={() => navigate('/training')}>{T.model_drift_retrain}</Button>}
+        >
+          {T.model_drift_explain}
+        </Banner>
+      )}
 
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-4 mb-4">
         <Card title={T.model_version} className="xl:col-span-1">
@@ -85,7 +104,12 @@ export function ModelInfo() {
             <>
               <KeyValue
                 items={[
-                  [T.model_drift_psi, <span className={drift.detected ? 'text-bad' : 'text-ok'}>{Number(drift.psi || 0).toFixed(3)}</span>],
+                  [T.model_drift_psi, (
+                    <span className="inline-flex items-center gap-2">
+                      <span className="tabular-nums">{Number(drift.psi || 0).toFixed(3)}</span>
+                      <Badge tone={driftLevel(drift.psi, drift.threshold).tone}>{T[driftLevel(drift.psi, drift.threshold).key]}</Badge>
+                    </span>
+                  )],
                   [T.model_drift_threshold, Number(drift.threshold || 0.25).toFixed(2)],
                   [T.model_drift_samples, formatNumber(drift.sample_count)],
                 ]}

@@ -11,7 +11,7 @@ import { Banner, Card, DataTable, EmptyState, ErrorState, PageHeader, Stat } fro
 import { useRealtime, useRealtimeEvent } from '../realtime/RealtimeContext';
 import { useTranslation } from '../i18n/hook';
 import { chartTheme } from '../lib/chartTheme';
-import { formatCompact, formatDateTime, formatDuration, formatHour, formatNumber, formatRelative, formatTime } from '../lib/format';
+import { formatAgo, formatCompact, formatDateTime, formatDuration, formatHour, formatNumber, formatRelative, formatTime } from '../lib/format';
 
 const SEV_RANK = { CRITICAL: 4, HIGH: 3, MEDIUM: 2, LOW: 1 };
 const RADIAN = Math.PI / 180;
@@ -216,11 +216,16 @@ export function Overview() {
           <div className="h-72">
             {traffic.length ? (
               <ResponsiveContainer width="100%" height="100%">
-                <LineChart data={traffic} margin={{ top: 8, right: 8, bottom: 0, left: -12 }}>
+                {/* sec17.D: plot by sample order (5 s per point) so a clock step on the sensor cannot reorder the live line. */}
+                <LineChart data={traffic.map((row, seq) => ({ ...row, seq }))} margin={{ top: 8, right: 8, bottom: 0, left: -12 }}>
                   <CartesianGrid stroke={chartTheme.grid} vertical={false} />
-                  <XAxis dataKey="timestamp" tickFormatter={formatTime} minTickGap={40} {...chartTheme.axis} />
+                  <XAxis dataKey="seq" type="number" domain={[0, Math.max(traffic.length - 1, 1)]} tickFormatter={(seq) => formatAgo((traffic.length - 1 - seq) * 5)} minTickGap={40} {...chartTheme.axis} />
                   <YAxis tickFormatter={formatCompact} width={48} {...chartTheme.axis} />
-                  <Tooltip labelFormatter={formatTime} formatter={(v) => [formatNumber(v, 1), T.traffic_pps]} {...chartTheme.tooltip} />
+                  <Tooltip
+                    labelFormatter={(seq) => `${formatAgo((traffic.length - 1 - seq) * 5)} · ${formatTime(traffic[seq]?.timestamp)}`}
+                    formatter={(v) => [formatNumber(v, 1), T.traffic_pps]}
+                    {...chartTheme.tooltip}
+                  />
                   <Line type="monotone" dataKey="packets_per_sec" stroke={chartTheme.primary} strokeWidth={2} dot={false} isAnimationActive={false} />
                 </LineChart>
               </ResponsiveContainer>

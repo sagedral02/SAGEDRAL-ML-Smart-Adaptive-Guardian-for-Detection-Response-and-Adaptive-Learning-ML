@@ -6,7 +6,7 @@ import { Button, Card, EmptyState, ErrorState, PageHeader, Select } from '../com
 import { useRealtimeEvent } from '../realtime/RealtimeContext';
 import { useTranslation } from '../i18n/hook';
 import { apiErrorMessage } from '../lib/errors';
-import { formatBytes, formatCompact, formatNumber, formatTime } from '../lib/format';
+import { formatAgo, formatBytes, formatCompact, formatNumber, formatTime } from '../lib/format';
 import { chartTheme } from '../lib/chartTheme';
 
 // Stats are recorded every 5 seconds.
@@ -18,15 +18,26 @@ const RANGES = [
 const tooltipStyle = chartTheme.tooltip;
 const axis = chartTheme.axis;
 
+// sec17.D: the X axis is the sample order (one point per STATS_INTERVAL s), not
+// the server wall clock, so a clock step on the sensor cannot make the live
+// chart jump back and forth. Absolute time stays available in the tooltip.
+const STATS_INTERVAL = 5;
+
 function Chart({ data, dataKey, color, format, label }) {
+  const last = data.length - 1;
+  const ago = (seq) => formatAgo((last - seq) * STATS_INTERVAL);
   return (
     <div className="h-64">
       <ResponsiveContainer width="100%" height="100%">
         <AreaChart data={data} margin={{ top: 4, right: 4, bottom: 0, left: -8 }}>
           <CartesianGrid stroke={chartTheme.grid} vertical={false} />
-          <XAxis dataKey="timestamp" tickFormatter={formatTime} minTickGap={50} {...axis} />
+          <XAxis dataKey="seq" type="number" domain={[0, Math.max(last, 1)]} tickFormatter={ago} minTickGap={50} {...axis} />
           <YAxis tickFormatter={format} width={56} {...axis} />
-          <Tooltip labelFormatter={formatTime} formatter={(v) => [format(v), label]} {...tooltipStyle} />
+          <Tooltip
+            labelFormatter={(seq) => `${ago(seq)} · ${formatTime(data[seq]?.timestamp)}`}
+            formatter={(v) => [format(v), label]}
+            {...tooltipStyle}
+          />
           <Area type="monotone" dataKey={dataKey} stroke={color} fill={color} fillOpacity={0.12} strokeWidth={1.5} isAnimationActive={false} />
         </AreaChart>
       </ResponsiveContainer>
@@ -65,6 +76,7 @@ export function Traffic() {
   }, [load]);
   useRealtimeEvent('traffic_stats', (point) => setRows((prev) => [...prev, point].slice(-limit)));
 
+  const series = useMemo(() => rows.map((row, seq) => ({ ...row, seq })), [rows]);
   const pps = useMemo(() => summarize(rows, 'packets_per_sec'), [rows]);
   const bps = useMemo(() => summarize(rows, 'bytes_per_sec'), [rows]);
   const bytesPerSecond = (v) => `${formatBytes(v)}/s`;
@@ -95,13 +107,13 @@ export function Traffic() {
             title={T.traffic_pps}
             actions={<span className="text-xs text-muted">{T.traffic_avg} {formatNumber(pps.avg, 1)} · {T.traffic_peak} {formatNumber(pps.peak, 1)}</span>}
           >
-            <Chart data={rows} dataKey="packets_per_sec" color={chartTheme.primary} format={formatCompact} label={T.traffic_pps} />
+            <Chart data={series} dataKey="packets_per_sec" color={chartTheme.primary} format={formatCompact} label={T.traffic_pps} />
           </Card>
           <Card
             title={T.traffic_bps}
             actions={<span className="text-xs text-muted">{T.traffic_avg} {bytesPerSecond(bps.avg)} · {T.traffic_peak} {bytesPerSecond(bps.peak)}</span>}
           >
-            <Chart data={rows} dataKey="bytes_per_sec" color={chartTheme.secondary} format={bytesPerSecond} label={T.traffic_bps} />
+            <Chart data={series} dataKey="bytes_per_sec" color={chartTheme.secondary} format={bytesPerSecond} label={T.traffic_bps} />
           </Card>
         </div>
       )}
