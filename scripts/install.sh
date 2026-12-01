@@ -76,9 +76,10 @@ if command -v apt-get &>/dev/null; then
         libgomp1 \
         ca-certificates \
         curl \
+        rsync \
         sqlite3
 elif command -v yum &>/dev/null; then
-    yum install -y python3-pip python3-devel libpcap-devel nftables tcpdump gcc gcc-c++ libgomp sqlite
+    yum install -y python3-pip python3-devel libpcap-devel nftables tcpdump gcc gcc-c++ libgomp sqlite rsync curl
 fi
 
 # 3b. PostgreSQL native (apt), NOT Docker — idempotent. See peskiza.md sec17.E.
@@ -230,15 +231,26 @@ info "Upgrading pip, setuptools, and wheel for build compatibility..."
 info "Installing Python dependencies from requirements.txt..."
 "${VENV_PYTHON}" -m pip install -r "${PROJECT_DIR}/requirements.txt"
 
+# 5b. Code location the service can import. The unit runs as 'sagedral' with
+# ProtectHome=true, so an editable install pointing into /home or /root fails
+# with "No module named 'sagedral_ml'" (F-001). Sync such repos to
+# ${INSTALL_ROOT}/src; update.sh re-syncs after every git pull.
+SOURCE_DIR="${PROJECT_DIR}"
+if [[ "${PROJECT_DIR}" == /home/* || "${PROJECT_DIR}" == /root/* ]]; then
+    SOURCE_DIR="${INSTALL_ROOT}/src"
+    info "Repo is under ${PROJECT_DIR%/*}; syncing code to ${SOURCE_DIR} so the service user can read it..."
+    bash "${PROJECT_DIR}/scripts/sync_source.sh" "${PROJECT_DIR}" "${SOURCE_DIR}"
+fi
+
 # 6. Install sagedral-ml Python package in editable mode
 info "Installing sagedral-ml Python package (editable mode for continuous sync)..."
 if [[ "$DB_BACKEND" == "postgresql" ]]; then
     # asyncpg (async runtime) + psycopg2-binary (sync driver, used by Alembic).
     # Without this step the service AND migrations fail against PostgreSQL —
     # see peskiza.md sec17.E step 2b.
-    "${VENV_PYTHON}" -m pip install -e "${PROJECT_DIR}[postgres]"
+    "${VENV_PYTHON}" -m pip install -e "${SOURCE_DIR}[postgres]"
 else
-    "${VENV_PYTHON}" -m pip install -e "${PROJECT_DIR}"
+    "${VENV_PYTHON}" -m pip install -e "${SOURCE_DIR}"
 fi
 
 # 7. Verify sagedral-ml CLI accessible
@@ -376,17 +388,34 @@ if [[ -f "${PROJECT_DIR}/scripts/logrotate.conf" ]]; then
     info "Logrotate config installed at /etc/logrotate.d/sagedral-ml"
 fi
 
-if [ -d /run/systemd/system ] && systemctl is-system-running &>/dev/null; then
+# systemd is PID 1 also when is-system-running reports "degraded" (common on
+# WSL), so only test for the runtime directory.
+if [ -d /run/systemd/system ]; then
+    SERVICE_USER="$(sed -n 's/^User=//p' /etc/systemd/system/sagedral-ml.service | head -n1)"
+    SERVICE_USER="${SERVICE_USER:-root}"
+    if ! (cd / && runuser -u "${SERVICE_USER}" -- "${VENV_PYTHON}" -c "import sagedral_ml") ; then
+        error "Service user '${SERVICE_USER}' cannot import sagedral_ml from ${SOURCE_DIR} (permissions)."
+    fi
     systemctl daemon-reload
     systemctl enable sagedral-ml
     info "Starting SAGEDRAL-ML service via systemd..."
-    systemctl restart sagedral-ml
-    sleep 3
-    if systemctl is-active --quiet sagedral-ml; then
-        info "SAGEDRAL-ML systemd service is ACTIVE and RUNNING! ✅"
+    systemctl restart sagedral-ml || true
+    API_PORT="$(sed -n '/^\[api\]/,/^\[/{s/^[[:space:]]*port[[:space:]]*=[[:space:]]*\([0-9][0-9]*\).*/\1/p}' /etc/sagedral/config.toml | head -n1)"
+    API_PORT="${API_PORT:-8000}"
+    info "Waiting for http://127.0.0.1:${API_PORT}/healthz ..."
+    HEALTHY=0
+    for _ in $(seq 1 60); do
+        if curl -fsS -m 3 "http://127.0.0.1:${API_PORT}/healthz" >/dev/null 2>&1; then
+            HEALTHY=1
+            break
+        fi
+        sleep 2
+    done
+    if [[ "$HEALTHY" == "1" ]]; then
+        info "SAGEDRAL-ML service is ACTIVE and /healthz answers on port ${API_PORT}. ✅"
     else
-        warn "Service started but status is not active yet. Checking logs..."
-        journalctl -u sagedral-ml -n 20 --no-pager || true
+        journalctl -u sagedral-ml -n 40 --no-pager || true
+        error "Service did not become healthy within 120s (see journal above)."
     fi
 else
     warn "System is not booted with systemd as PID 1 (WSL or container environment detected)."
@@ -408,7 +437,8 @@ echo ""
 echo -e "${GREEN}================================================${NC}"
 echo -e "${GREEN}  SAGEDRAL-ML installation completed!${NC}"
 echo -e "${GREEN}================================================${NC}"
-echo "Supported Python: $(python3 --version) ✅"
+echo "Python (venv)    : $("${VENV_PYTHON}" -V 2>&1) ✅"
+echo "Code location    : ${SOURCE_DIR}"
 echo "Database backend : ${DB_BACKEND}"
 if [[ "$DB_BACKEND" == "postgresql" ]]; then
     echo "PostgreSQL       : role='${PG_ROLE_NAME}' db='${PG_DB_NAME}' host=127.0.0.1:5432 (password: ${PG_SECRET_FILE})"

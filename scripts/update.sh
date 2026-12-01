@@ -159,16 +159,30 @@ if [[ ${DO_BACKUP} -eq 1 ]]; then
     fi
 fi
 
+# ------------------------------------------------- 2b. Code the service reads
+# Repo under /home or /root is unreadable for the 'sagedral' service user
+# (ProtectHome=true, F-001) -> keep a synced copy in /opt/sagedral-ml/src.
+SOURCE_DIR="${PROJECT_DIR}"
+if [[ "${PROJECT_DIR}" == /home/* || "${PROJECT_DIR}" == /root/* ]]; then
+    SOURCE_DIR="${INSTALL_ROOT}/src"
+    bash "${PROJECT_DIR}/scripts/sync_source.sh" "${PROJECT_DIR}" "${SOURCE_DIR}"
+fi
+PKG_EXTRAS=""
+grep -Eq '^[[:space:]]*backend[[:space:]]*=[[:space:]]*"postgres(ql)?"' /etc/sagedral/config.toml 2>/dev/null && PKG_EXTRAS="[postgres]"
+
 # ----------------------------------------------------------- 3. Dependencies
 if [[ ${FULL_DEPS} -eq 1 ]] || changed requirements.txt pyproject.toml setup.py setup.cfg; then
     info "Dependency berubah -> install ulang requirements & package..."
     "${VENV_PYTHON}" -m pip install --upgrade pip setuptools wheel -q
     "${VENV_PYTHON}" -m pip install -r "${PROJECT_DIR}/requirements.txt"
-    "${VENV_PYTHON}" -m pip install -e "${PROJECT_DIR}"
+    "${VENV_PYTHON}" -m pip install -e "${SOURCE_DIR}${PKG_EXTRAS}"
 else
     info "Dependency tidak berubah (pakai --full-deps untuk memaksa)."
-    # Editable install: kode baru langsung terpakai. Pastikan entry point tetap ada.
-    [[ -x "${INSTALL_ROOT}/venv/bin/sagedral-ml" ]] || "${VENV_PYTHON}" -m pip install -e "${PROJECT_DIR}"
+    # Editable install must point at SOURCE_DIR (an older install may point into /home).
+    if [[ ! -x "${INSTALL_ROOT}/venv/bin/sagedral-ml" ]] \
+        || ! "${VENV_PYTHON}" -c "import sagedral_ml,sys; sys.exit(0 if sagedral_ml.__file__.startswith('${SOURCE_DIR}/') else 1)" 2>/dev/null; then
+        "${VENV_PYTHON}" -m pip install -q --no-deps -e "${SOURCE_DIR}"
+    fi
 fi
 ln -sfnT "${INSTALL_ROOT}/venv/bin/sagedral-ml" "${SAG_CLI}"
 
@@ -211,11 +225,8 @@ if systemd_ok && [[ -f "${UNIT_SRC}" ]] && ! cmp -s "${UNIT_SRC}" "${UNIT_DST}";
     # Unit hardened berjalan sebagai user non-root dengan ProtectHome. Pastikan
     # user itu benar-benar bisa mengimpor kode (editable install menunjuk ke repo).
     if [[ "${UNIT_USER}" != "root" ]]; then
-        if [[ "${PROJECT_DIR}" == /home/* || "${PROJECT_DIR}" == /root/* ]]; then
-            warn "Repo berada di ${PROJECT_DIR}; unit baru memakai ProtectHome=true sehingga service tidak bisa membaca kode."
-            UNIT_OK=0
-        elif ! sudo -u "${UNIT_USER}" "${VENV_PYTHON}" -c "import sagedral_ml" 2>/dev/null; then
-            warn "User '${UNIT_USER}' tidak bisa mengimpor sagedral_ml dari ${PROJECT_DIR} (cek permission)."
+        if ! (cd / && runuser -u "${UNIT_USER}" -- "${VENV_PYTHON}" -c "import sagedral_ml") 2>/dev/null; then
+            warn "User '${UNIT_USER}' tidak bisa mengimpor sagedral_ml dari ${SOURCE_DIR} (cek permission)."
             UNIT_OK=0
         fi
     fi
