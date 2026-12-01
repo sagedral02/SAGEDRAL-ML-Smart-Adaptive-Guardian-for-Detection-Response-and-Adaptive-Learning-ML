@@ -477,3 +477,38 @@ def test_run_worker_processes_queues_until_stopped():
     run_worker(pipeline, packet_queue, flow_queue, aggregator, stop, cleanup_interval=1.0, stats_interval=1.0, blocked_refresh_interval=1.0, clock=tick)
     assert pipeline.flows_processed == 40
     assert "192.168.88.66" in pipeline.decision_engine._blocked_ips_cache
+
+
+def _http_session(src, dst, sport, request, t0):
+    return [
+        _tcp(src, dst, sport, 80, "S", t0),
+        _tcp(dst, src, 80, sport, "SA", t0 + 0.01),
+        _tcp(src, dst, sport, 80, "A", t0 + 0.02),
+        _tcp(src, dst, sport, 80, "PA", t0 + 0.03, request),
+        _tcp(dst, src, 80, sport, "PA", t0 + 0.05, b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok"),
+        _tcp(src, dst, sport, 80, "FA", t0 + 0.06),
+    ]
+
+
+def test_sqli_request_alerts_as_webattack_via_l7():
+    """F-018: S7 (sqlmap) was invisible to the flow model; L7 must flag it."""
+    attack = b"GET /item.php?id=1%20UNION%20SELECT%20user,pass%20FROM%20users-- HTTP/1.1\r\nHost: v\r\n\r\n"
+    alerts = _run(_pipeline(), _http_session(ATTACKER, SERVER, 41000, attack, 1.0))
+    assert len(alerts) == 1
+    alert = alerts[0]
+    assert alert["attack_type"] == "WebAttack"
+    assert "L7-SQLI-001" in alert["signature_matched"]
+    # HIGH without ML/behaviour corroboration: alert, not block (decision rules).
+    assert alert["action_taken"] == "ALERTED"
+
+
+def test_benign_http_request_does_not_alert():
+    ok = b"GET /products?id=5&sort=price HTTP/1.1\r\nHost: v\r\nCookie: a=1; id=2\r\n\r\n"
+    assert _run(_pipeline(), _http_session(CLIENT, SERVER, 41001, ok, 1.0)) == []
+
+
+def test_l7_critical_severity_blocks():
+    attack = b"GET /?q=%3Cscript%3Ealert(1)%3C/script%3E HTTP/1.1\r\nHost: v\r\n\r\n"
+    config = _config(**{"l7.severity": "CRITICAL"})
+    alerts = _run(_pipeline(config=config), _http_session(ATTACKER, SERVER, 41002, attack, 1.0))
+    assert alerts and alerts[0]["action_taken"] == "BLOCKED"

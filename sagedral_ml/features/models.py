@@ -68,9 +68,21 @@ class FlowRecord:
     fwd_header_len: int = 0
     bwd_header_len: int = 0
 
+    # First bytes the client sent (L7 inspection, F-016/F-018). Not an ML
+    # feature and never part of to_feature_vector().
+    payload_head: bytes = field(default=b"", repr=False)
+
     @property
     def packet_count(self) -> int:
         return self.total_fwd_packets + self.total_bwd_packets
+
+    def append_payload(self, data: bytes, cap: int) -> None:
+        """Keep at most ``cap`` bytes of client->server payload."""
+        if not data or cap <= 0:
+            return
+        room = cap - len(self.payload_head)
+        if room > 0:
+            self.payload_head += bytes(data[:room])
 
     def add_packet(self, pkt_len: int, header_len: int, flags: Dict[str, bool], is_forward: bool, timestamp: float):
         """Add one packet. ``pkt_len`` is the transport payload size and

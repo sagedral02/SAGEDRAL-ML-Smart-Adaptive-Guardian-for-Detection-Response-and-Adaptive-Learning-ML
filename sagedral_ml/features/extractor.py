@@ -9,7 +9,7 @@ import logging
 from typing import Dict, Tuple, Optional
 from scapy.layers.inet import IP, TCP, UDP, ICMP
 from scapy.layers.inet6 import IPv6
-from scapy.packet import Packet, Padding
+from scapy.packet import Packet, Padding, Raw
 
 from sagedral_ml.features.models import FlowRecord
 
@@ -52,6 +52,9 @@ class FlowAggregator:
         self.active_flow_timeout: float = float(
             config.get("active_flow_timeout", self.flow_timeout)
         )
+        # F-016/F-018: bytes of client->server TCP payload kept per flow for
+        # L7 inspection (detection/payload_inspector.py). 0 disables.
+        self.payload_inspect_bytes: int = max(0, int(config.get("payload_inspect_bytes", 2048) or 0))
         self.active_flows: Dict[FlowKey, FlowRecord] = {}
         # key (both orientations) -> expiry timestamp of the tombstone
         self._closed: Dict[FlowKey, float] = {}
@@ -144,6 +147,11 @@ class FlowAggregator:
                 pkt_len -= len(packet[Padding])
             pkt_len = max(pkt_len, 0)
 
+        payload = b""
+        if self.payload_inspect_bytes and pkt_len > 0 and packet.haslayer(TCP) and packet.haslayer(Raw):
+            # Raw excludes Ethernet Padding; only a bounded prefix is copied.
+            payload = bytes(packet[Raw].load[: min(pkt_len, self.payload_inspect_bytes)])
+
         return {
             "src_ip": src_ip,
             "dst_ip": dst_ip,
@@ -154,6 +162,7 @@ class FlowAggregator:
             "header_len": header_len,
             "flags": flags,
             "timestamp": timestamp,
+            "payload": payload,
         }
 
     def process_packet(self, packet) -> None:
@@ -181,9 +190,11 @@ class FlowAggregator:
                     return
                 self._evict_oldest_flows_if_needed()
 
+            payload = info.get("payload") or b""
             if fwd_key in self.active_flows:
                 flow = self.active_flows[fwd_key]
                 flow.add_packet(info["pkt_len"], info["header_len"], flags, is_forward=True, timestamp=timestamp)
+                flow.append_payload(payload, self.payload_inspect_bytes)
                 target_key = fwd_key
             elif bwd_key in self.active_flows:
                 flow = self.active_flows[bwd_key]
@@ -219,6 +230,8 @@ class FlowAggregator:
                     info["pkt_len"], info["header_len"], flags,
                     is_forward=not swapped, timestamp=timestamp,
                 )
+                if not swapped:
+                    flow.append_payload(payload, self.payload_inspect_bytes)
                 self.active_flows[target_key] = flow
 
             # Completion check (TCP FIN/RST, or max packets)

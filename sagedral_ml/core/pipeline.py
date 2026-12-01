@@ -14,6 +14,7 @@ from typing import Any, Dict, Iterable, List, Optional, Set
 
 from sagedral_ml.detection.behavior import BehaviorTracker, merge_behavior
 from sagedral_ml.detection.ml_engine import MLResult
+from sagedral_ml.detection.payload_inspector import PayloadInspector, merge_payload
 from sagedral_ml.ips.models import AlertEvent
 from sagedral_ml.ips.response import ConnectionRateLimiter, calculate_escalated_duration
 
@@ -37,6 +38,7 @@ class DetectionPipeline:
         siem=None,
         notifier=None,
         metrics=None,
+        payload_inspector: Optional[PayloadInspector] = None,
     ) -> None:
         self.config = config
         self.signature_engine = signature_engine
@@ -44,6 +46,9 @@ class DetectionPipeline:
         self.decision_engine = decision_engine
         self.ips_module = ips_module
         self.behavior = behavior_tracker or BehaviorTracker.from_config(config)
+        # Rebuilt on apply_config() only when it came from config (not injected).
+        self._payload_from_config = payload_inspector is None
+        self.payload_inspector = payload_inspector or PayloadInspector.from_config(config)
         self.bridge = bridge
         self.ws_manager = ws_manager
         self.geoip = geoip
@@ -76,6 +81,8 @@ class DetectionPipeline:
                 config.get("capture", "exclude_api_traffic", True)
             )
             self.api_port = int(config.get("api", "port", 8000) or 8000)
+            if getattr(self, "_payload_from_config", False):
+                self.payload_inspector = PayloadInspector.from_config(config)
 
     # ------------------------------------------------------------ helpers
     def _local_ips(self) -> Set[str]:
@@ -128,6 +135,12 @@ class DetectionPipeline:
             sig_result = self.signature_engine.evaluate(vector)
             behaviour = self.behavior.observe(flow.src_ip, flow.dst_ip, vector, current_time)
             merge_behavior(sig_result, behaviour)
+            # F-016/F-018: content-based web attacks the flow statistics miss.
+            payload = self.payload_inspector.inspect(getattr(flow, "payload_head", b"") or b"")
+            if payload.matched:
+                merge_payload(sig_result, payload, self.payload_inspector.severity)
+                if self.metrics is not None:
+                    self.metrics.inc("sagedral_l7_matches_total")
             decision = self.decision_engine.decide(
                 sig_result, ml_result, src_ip=flow.src_ip, dst_ip=flow.dst_ip, now=current_time,
             )

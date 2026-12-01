@@ -56,6 +56,16 @@ DEFAULT_CONFIG_DICT: Dict[str, Any] = {
         # if packets keep trickling in and the idle timer never fires (e.g.
         # Slowloris half-open connections). Defaults to flow_timeout.
         "active_flow_timeout": 60,
+        # F-016/F-018: client->server bytes kept per flow for L7 inspection (0 = off).
+        "payload_inspect_bytes": 2048,
+    },
+    # F-016/F-018: content inspection of plaintext HTTP requests (SQLi, XSS,
+    # traversal, command injection, Log4Shell). TLS traffic cannot be read.
+    "l7": {
+        "enabled": True,
+        # HIGH = alert (block only when ML/behaviour corroborates); CRITICAL = block.
+        "severity": "HIGH",
+        "disabled_rules": [],
     },
     "behavior": {
         "enabled": True,
@@ -258,6 +268,12 @@ active_flow_timeout = 60                # F-017: force-emit long-lived flows (e.
 closed_flow_linger = 10                 # Seconds trailing packets of a closed TCP flow are absorbed
 max_packets_per_flow = 1000            # Max packets per flow
 max_active_flows = 50000               # Safety cap against high-cardinality flow exhaustion
+payload_inspect_bytes = 2048            # F-016/F-018: client bytes kept per flow for L7 inspection (0 = off)
+
+[l7]
+enabled = true                          # Inspect plaintext HTTP requests for SQLi/XSS/traversal/cmd-injection/Log4Shell
+severity = "HIGH"                       # HIGH = alert (block if ML/behaviour corroborates) | CRITICAL = block on match
+disabled_rules = []                     # e.g. ["L7-SQLI-004"]
 
 [behavior]
 enabled = true                          # Per-source behavioural detection (scan, brute force, floods)
@@ -435,6 +451,7 @@ class Config:
         "feature_extraction.max_packets_per_flow",
         "feature_extraction.max_active_flows",
         "feature_extraction.active_flow_timeout",
+        "feature_extraction.payload_inspect_bytes",
         "behavior.enabled",
         "behavior.window_seconds",
         "behavior.port_scan_distinct_ports",
@@ -628,6 +645,9 @@ class Config:
         capture_backend = self.get("capture", "backend", "scapy")
         if capture_backend not in ("scapy", "libpcap", "af_packet"):
             errors.append("capture.backend must be 'scapy', 'libpcap', or 'af_packet'")
+
+        if str(self.get("l7", "severity", "HIGH")).upper() not in ("MEDIUM", "HIGH", "CRITICAL"):
+            errors.append("l7.severity must be 'MEDIUM', 'HIGH', or 'CRITICAL'")
 
         database_backend = self.get("database", "backend", "sqlite")
         if database_backend not in ("sqlite", "postgresql"):
