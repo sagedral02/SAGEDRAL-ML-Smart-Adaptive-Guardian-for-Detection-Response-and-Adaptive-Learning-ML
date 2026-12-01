@@ -1,228 +1,227 @@
 #!/usr/bin/env python3
-"""Fetch CSE-CIC-IDS2018 flow data from AWS (quota-efficient) → sampled ZIP.
+"""Fetch CSE-CIC-IDS2018 flows to top up SAGEDRAL training data toward N rows per class.
 
-Goal: top up the SAGEDRAL training set toward ~100k rows PER CLASS by adding
-CICIDS2018, downloading ONLY what is needed (to save AWS egress/quota), then
-sampling a cap per class and packing the result into a single ZIP you upload
-back into the system (new "Training data" menu — see peskiza §17.J).
+The "Processed Traffic Data for ML Algorithms" CSVs are in the PUBLIC AWS Open
+Data bucket ``cse-cic-ids2018`` and can be read anonymously over HTTPS - no AWS
+account, no awscli, no egress bill (verified 2026-12-01: anonymous GET = 200).
 
-The CSE-CIC-IDS2018 "Processed Traffic Data for ML Algorithms" CSVs live in a
-PUBLIC but **requester-pays** S3 bucket, so you need AWS credentials configured
-(`aws configure`) and you pay only for the bytes you actually pull — this script
-is built to pull as little as possible.
+How it works (low memory, low disk - fine for a 3 GB WSL VM):
+  * streams each needed day-file over HTTPS, never storing the raw 0.1-4 GB CSV;
+  * maps labels with the SAME function the trainer uses (train_model._map_label);
+  * keeps a deterministic reservoir sample of up to --per-class rows per class
+    across all files (CICIDS files are time-ordered, so "first N rows" is biased);
+  * drops the repeated header lines that occur inside the 2018 files;
+  * writes ONE CSV PER SOURCE FILE into the output ZIP, each with its own header
+    (the 20-02 file has 4 extra columns; merging under one header shifts columns).
 
-WHY not "all": CICIDS2017 (already in $HOME) gives ~50k each for the big classes
-(NORMAL/DDoS/PortScan/DoS). The WEAK classes were Botnet(1949)/Infiltration(36)/
-WebAttack(2091)/BruteForce(7420) (peskiza F-015). So by default we download only
-the 2018 day-files that CONTAIN those weak classes and skip the giant DDoS files.
+Which files: only the day-files that contain the classes you ask for. Defaults
+are the classes CICIDS2017 cannot fill to 100k (peskiza F-015): Botnet,
+Infiltration, WebAttack, BruteForce. CICIDS2017 already has >100k NORMAL, DDoS,
+PortScan and DoS (Hulk/GoldenEye/slow* map to DoS_Slowloris).
 
-PREREQUISITES (run once, with YOUR AWS account):
-    sudo apt-get install -y awscli        # or: pip install awscli
-    aws configure                          # access key / secret / region
+Real-data ceiling (published CSE-CIC-IDS2018 counts): WebAttack has only ~0.9k
+rows in 2018 (+~2k in 2017) and Exfiltration has none in either dataset, so those
+two classes cannot reach 100k from real data. The script reports the shortfall.
 
-USAGE:
-    # default: fetch files for the weak classes, cap 100k/class, make a zip
-    python3 scripts/testing/fetch_cicids2018.py --per-class 100000 \
-        --out ~/cicids2018-topup.zip
+USAGE
+    python3 scripts/testing/fetch_cicids2018.py --out ~/cicids2018-topup.zip
+    python3 scripts/testing/fetch_cicids2018.py --classes Botnet,Infiltration --per-class 100000
+    python3 scripts/testing/fetch_cicids2018.py --list            # show files/sizes only
 
-    # choose classes explicitly (and thus which files to download):
-    python3 scripts/testing/fetch_cicids2018.py \
-        --classes Botnet,Infiltration,WebAttack,BruteForce --per-class 100000
-
-    # maximum quota saving: let S3 do the row filtering (S3 Select), transfer
-    # only matching rows instead of whole files:
-    python3 scripts/testing/fetch_cicids2018.py --use-s3-select --per-class 100000
-
-Then train combining your local 2017 + this 2018 zip, capped at 100k/class:
-    # (unzip both into a folder, or pass each path)
-    sudo sagedral-ml train \
-        --dataset /path/to/MachineLearningCVE \
-        --dataset /path/to/cicids2018-topup-extracted \
-        --max-rows-per-class 100000 --source cicids2017 --hot-reload
-
-NOTE: this script DOWNLOADS data; it does not need the SAGEDRAL runtime. Run it
-on any machine with awscli + your AWS creds (LNX can run it here if you provide
-credentials, but egress is billed to that AWS account).
+Then train with 2017 + this ZIP (unzipped), capped per class:
+    unzip ~/cicids2018-topup.zip -d ~/cicids2018-topup
+    sudo sagedral-ml train --dataset <MachineLearningCVE dir> --dataset ~/cicids2018-topup \\
+         --max-rows-per-class 100000 --hot-reload
+  or upload the ZIP in the dashboard menu "Dadus treinu" and press "Treina agora".
 """
 import argparse
-import csv
-import gzip
 import io
 import os
-import shlex
-import shutil
-import subprocess
+import random
 import sys
-import tempfile
+import time
+import urllib.parse
+import urllib.request
 import zipfile
 from collections import defaultdict
+from pathlib import Path
 
-BUCKET = "cse-cic-ids2018"
-PREFIX = "Processed Traffic Data for ML Algorithms"
+BASE_URL = "https://cse-cic-ids2018.s3.ca-central-1.amazonaws.com/"
+PREFIX = "Processed Traffic Data for ML Algorithms/"
 
-# 2018 day-file → the canonical classes it contains (besides NORMAL/Benign).
-# We skip the giant DDoS files by default (2017 already covers DDoS/PortScan).
+# Exact object names in the bucket (note the bucket's own typo "Thuesday").
 FILE_CLASSES = {
-    "Wednesday-14-02-2018_TrafficForML_CICFlowMeter.csv": ["BruteForce"],          # FTP/SSH brute
-    "Thursday-15-02-2018_TrafficForML_CICFlowMeter.csv": ["DoS_Slowloris"],        # GoldenEye/Slowloris
-    "Friday-16-02-2018_TrafficForML_CICFlowMeter.csv": ["DoS_Slowloris"],          # SlowHTTP/Hulk
-    "Tuesday-20-02-2018_TrafficForML_CICFlowMeter.csv": ["DDoS"],                   # DDoS-LOIC-HTTP (HUGE)
-    "Wednesday-21-02-2018_TrafficForML_CICFlowMeter.csv": ["DDoS"],                 # LOIC-UDP/HOIC
-    "Thursday-22-02-2018_TrafficForML_CICFlowMeter.csv": ["WebAttack"],            # web brute/XSS/SQLi
-    "Friday-23-02-2018_TrafficForML_CICFlowMeter.csv": ["WebAttack"],             # web brute/XSS/SQLi
+    "Wednesday-14-02-2018_TrafficForML_CICFlowMeter.csv": ["BruteForce"],       # FTP/SSH brute force
+    "Thursday-15-02-2018_TrafficForML_CICFlowMeter.csv": ["DoS_Slowloris"],     # GoldenEye/Slowloris
+    "Friday-16-02-2018_TrafficForML_CICFlowMeter.csv": ["DoS_Slowloris"],       # SlowHTTPTest/Hulk
+    "Thuesday-20-02-2018_TrafficForML_CICFlowMeter.csv": ["DDoS"],              # LOIC-HTTP (4 GB)
+    "Wednesday-21-02-2018_TrafficForML_CICFlowMeter.csv": ["DDoS"],             # LOIC-UDP/HOIC
+    "Thursday-22-02-2018_TrafficForML_CICFlowMeter.csv": ["WebAttack"],         # web brute/XSS/SQLi
+    "Friday-23-02-2018_TrafficForML_CICFlowMeter.csv": ["WebAttack"],           # web brute/XSS/SQLi
     "Wednesday-28-02-2018_TrafficForML_CICFlowMeter.csv": ["Infiltration"],
     "Thursday-01-03-2018_TrafficForML_CICFlowMeter.csv": ["Infiltration"],
     "Friday-02-03-2018_TrafficForML_CICFlowMeter.csv": ["Botnet"],
 }
-# Default: only the classes that were weak in 2017 (peskiza F-015).
-DEFAULT_CLASSES = ["Botnet", "Infiltration", "WebAttack", "BruteForce", "DoS_Slowloris"]
-
-# Map a raw 2018 label to our canonical class (mirrors train_model._map_label).
-def canon(label: str):
-    t = label.strip().upper().replace("-", " ")
-    t = " ".join(t.split())
-    if t in ("BENIGN", "NORMAL"):
-        return "NORMAL"
-    if "BOT" in t:
-        return "Botnet"
-    if "INFIL" in t:                       # Infilteration / Infiltration
-        return "Infiltration"
-    if "SQL" in t or "XSS" in t or "WEB" in t:
-        return "WebAttack"
-    if "BRUTE" in t or "FTP" in t or "SSH" in t or "PATATOR" in t:
-        return "BruteForce"
-    if "SLOWLORIS" in t or "SLOWHTTP" in t or "GOLDENEYE" in t or "HULK" in t or "DOS" in t and "DDOS" not in t:
-        return "DoS_Slowloris"
-    if "DDOS" in t or "DDOS" in t.replace(" ", ""):
-        return "DDoS"
-    if "PORTSCAN" in t.replace(" ", "") or "PORT SCAN" in t:
-        return "PortScan"
-    return None
+DEFAULT_CLASSES = ["Botnet", "Infiltration", "WebAttack", "BruteForce"]
+KNOWN_CLASSES = {"NORMAL", "DDoS", "PortScan", "BruteForce", "DoS_Slowloris", "WebAttack",
+                 "Botnet", "Infiltration", "Exfiltration"}
 
 
-def have_aws():
-    return shutil.which("aws") is not None
+def _label_mapper():
+    """Use the trainer's mapping so fetched labels are counted exactly as trained."""
+    try:
+        sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+        from sagedral_ml.scripts.train_model import _map_label  # noqa: WPS433
+        return _map_label
+    except Exception as exc:  # pragma: no cover - only when deps are missing
+        sys.exit("Cannot import sagedral_ml.scripts.train_model._map_label (%s). "
+                 "Run with the project venv, e.g. venv/bin/python." % exc)
 
 
 def files_for_classes(classes):
     wanted = set(classes)
-    files = [f for f, cls in FILE_CLASSES.items() if wanted & set(cls)]
-    return sorted(set(files))
+    return sorted(f for f, cls in FILE_CLASSES.items() if wanted & set(cls))
 
 
-def s3_download(fname, dest):
-    key = "s3://%s/%s/%s" % (BUCKET, PREFIX, fname)
-    cmd = ["aws", "s3", "cp", key, dest, "--request-payer", "requester"]
-    print("  $ " + " ".join(shlex.quote(c) for c in cmd))
-    subprocess.run(cmd, check=True)
+def url_for(fname):
+    return BASE_URL + urllib.parse.quote(PREFIX + fname)
 
 
-def s3_select_rows(fname, classes, per_class, writer, counts):
-    """Pull only matching rows for `classes` via S3 Select (quota-minimal)."""
-    key = "%s/%s" % (PREFIX, fname)
-    # Build a WHERE that keeps the weak classes + some NORMAL for balance.
-    # S3 Select over CSV with a header line; Label column name is "Label".
-    expr = "SELECT * FROM s3object s WHERE s.\"Label\" <> 'Benign'"
-    cmd = [
-        "aws", "s3api", "select-object-content",
-        "--bucket", BUCKET, "--key", key, "--request-payer", "requester",
-        "--expression-type", "SQL", "--expression", expr,
-        "--input-serialization", '{"CSV":{"FileHeaderInfo":"USE"},"CompressionType":"NONE"}',
-        "--output-serialization", '{"CSV":{}}',
-        "/dev/stdout",
-    ]
-    print("  $ aws s3api select-object-content … %s (rows matching non-Benign)" % fname)
-    proc = subprocess.run(cmd, check=True, capture_output=True, text=True)
-    for line in csv.reader(io.StringIO(proc.stdout)):
+class ReservoirSampler:
+    """Deterministic per-class reservoir over (file_index, raw_line) items."""
+
+    def __init__(self, caps, seed=42):
+        self.caps = caps                      # class -> max rows
+        self.seen = defaultdict(int)
+        self.kept = defaultdict(list)
+        self.rng = random.Random(seed)
+
+    def offer(self, cls, item):
+        cap = self.caps.get(cls, 0)
+        if cap <= 0:
+            return
+        self.seen[cls] += 1
+        bucket = self.kept[cls]
+        if len(bucket) < cap:
+            bucket.append(item)
+        else:
+            j = self.rng.randrange(self.seen[cls])
+            if j < cap:
+                bucket[j] = item
+
+
+def scan_lines(lines, file_index, sampler, map_label):
+    """Feed one file's data lines (header already consumed) to the sampler.
+
+    Returns the number of raw labels that did not map to a known class.
+    """
+    unknown = 0
+    for line in lines:
+        line = line.rstrip("\r\n")
         if not line:
             continue
-        cls = canon(line[-1])
-        if cls in classes and counts[cls] < per_class:
-            writer.writerow(line)
-            counts[cls] += 1
+        label = line.rsplit(",", 1)[-1].strip()
+        if label == "Label":           # repeated header inside 2018 files
+            continue
+        cls = map_label(label)
+        if cls is None:
+            unknown += 1
+            continue
+        sampler.offer(cls, (file_index, line))
+    return unknown
 
 
-def sample_file_local(path, classes, per_class, writer, header_out, counts):
-    """Stream a downloaded CSV, keep up to per_class rows for each wanted class."""
-    with open(path, newline="", encoding="utf-8-sig", errors="replace") as fh:
-        reader = csv.reader(fh)
-        header = next(reader, None)
-        if header is None:
-            return
-        if header_out["row"] is None:
-            header_out["row"] = header
-            writer.writerow(header)
-        # Label is the last column in CICFlowMeter CSVs.
-        for row in reader:
-            if not row:
-                continue
-            cls = canon(row[-1])
-            if cls in classes and counts[cls] < per_class:
-                writer.writerow(row)
-                counts[cls] += 1
-        # stop early if every class is full
-    return
+def stream_lines(url, retries=3):
+    """Yield decoded text lines from an HTTPS object, retrying the connection."""
+    for attempt in range(1, retries + 1):
+        try:
+            resp = urllib.request.urlopen(url, timeout=60)
+            total = int(resp.headers.get("Content-Length") or 0)
+            reader = io.TextIOWrapper(resp, encoding="utf-8", errors="replace", newline="")
+            return reader, total
+        except Exception as exc:  # noqa: BLE001
+            if attempt == retries:
+                raise
+            print("   connect failed (%s), retry %d/%d" % (exc, attempt, retries), flush=True)
+            time.sleep(5 * attempt)
+
+
+def write_zip(out_path, headers, sampler):
+    by_file = defaultdict(list)
+    for cls, items in sampler.kept.items():
+        for file_index, line in items:
+            by_file[file_index].append(line)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = out_path.with_suffix(out_path.suffix + ".partial")
+    with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as z:
+        for file_index, lines in sorted(by_file.items()):
+            name, header = headers[file_index]
+            arc = "cicids2018-" + name.replace("_TrafficForML_CICFlowMeter", "")
+            with z.open(arc, "w") as fh:
+                fh.write((header + "\n").encode("utf-8"))
+                for line in lines:
+                    fh.write((line + "\n").encode("utf-8"))
+    os.replace(tmp, out_path)
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--classes", default=",".join(DEFAULT_CLASSES),
-                    help="comma list of canonical classes to fetch (default: weak classes). "
-                         "Choices: Botnet,Infiltration,WebAttack,BruteForce,DoS_Slowloris,DDoS")
+                    help="comma list of classes to top up (default: %(default)s)")
     ap.add_argument("--per-class", type=int, default=100000, help="max rows kept per class (default 100000)")
-    ap.add_argument("--out", default=os.path.expanduser("~/cicids2018-topup.zip"), help="output ZIP path")
-    ap.add_argument("--workdir", default=None, help="temp dir for downloads (default: system temp)")
-    ap.add_argument("--use-s3-select", action="store_true", help="use S3 Select (transfer only matching rows)")
-    ap.add_argument("--keep-downloads", action="store_true", help="don't delete raw downloaded CSVs")
+    ap.add_argument("--normal", type=int, default=50000,
+                    help="2018 NORMAL rows to keep for network diversity (default 50000, 0 = none)")
+    ap.add_argument("--out", default=os.path.expanduser("~/cicids2018-topup.zip"), help="output ZIP")
+    ap.add_argument("--seed", type=int, default=42)
+    ap.add_argument("--list", action="store_true", help="only list the files that would be fetched")
     a = ap.parse_args()
 
-    if not have_aws():
-        sys.exit("aws CLI not found. Install: sudo apt-get install -y awscli  (then: aws configure)")
-
     classes = [c.strip() for c in a.classes.split(",") if c.strip()]
+    bad = [c for c in classes if c not in KNOWN_CLASSES]
+    if bad:
+        sys.exit("Unknown class(es): %s (known: %s)" % (bad, sorted(KNOWN_CLASSES)))
     files = files_for_classes(classes)
     if not files:
-        sys.exit("No 2018 files map to classes %s" % classes)
-    print("Classes   : %s" % classes)
-    print("Files (2018, requester-pays): %s" % files)
-    print("Per-class cap: %d   Output: %s" % (a.per_class, a.out))
-    print("NOTE: egress billed to YOUR AWS account. Giant DDoS files are skipped unless you add DDoS.\n")
+        sys.exit("No CICIDS2018 file contains %s" % classes)
 
-    work = a.workdir or tempfile.mkdtemp(prefix="cicids2018-")
-    os.makedirs(work, exist_ok=True)
-    out_csv = os.path.join(work, "cicids2018-topup.csv")
-    counts = defaultdict(int)
-    header_out = {"row": None}
+    print("Classes : %s (cap %d each) + NORMAL cap %d" % (classes, a.per_class, a.normal))
+    print("Files   : %d -> %s" % (len(files), ", ".join(files)))
+    if a.list:
+        for f in files:
+            req = urllib.request.Request(url_for(f), method="HEAD")
+            with urllib.request.urlopen(req, timeout=30) as r:
+                print("  %-55s %6.0f MB" % (f, int(r.headers.get("Content-Length", 0)) / 1e6))
+        return
 
-    with open(out_csv, "w", newline="", encoding="utf-8") as outfh:
-        writer = csv.writer(outfh)
-        for fname in files:
-            print("==> %s" % fname)
-            if a.use_s3_select:
-                if header_out["row"] is None:
-                    # Still need a header row for the combined CSV; fetch 1 line cheaply.
-                    header_out["row"] = ["(from-s3-select)"]
-                s3_select_rows(fname, set(classes), a.per_class, writer, counts)
-            else:
-                local = os.path.join(work, fname)
-                if not os.path.exists(local):
-                    s3_download(fname, local)
-                sample_file_local(local, set(classes), a.per_class, writer, header_out, counts)
-                if not a.keep_downloads:
-                    os.remove(local)
-            print("   counts so far: %s" % dict(counts))
+    map_label = _label_mapper()
+    caps = {c: a.per_class for c in classes}
+    caps["NORMAL"] = a.normal
+    sampler = ReservoirSampler(caps, seed=a.seed)
+    headers = {}
+    unknown_total = 0
+    started = time.time()
+    for index, fname in enumerate(files):
+        t0 = time.time()
+        print("==> [%d/%d] %s" % (index + 1, len(files), fname), flush=True)
+        reader, total = stream_lines(url_for(fname))
+        with reader:
+            header = reader.readline().rstrip("\r\n")
+            headers[index] = (fname, header)
+            unknown_total += scan_lines(reader, index, sampler, map_label)
+        print("    %.0f MB in %.0fs | kept so far: %s" % (
+            total / 1e6, time.time() - t0,
+            {k: len(v) for k, v in sorted(sampler.kept.items())}), flush=True)
 
-    # Zip the combined CSV.
-    os.makedirs(os.path.dirname(os.path.abspath(a.out)) or ".", exist_ok=True)
-    with zipfile.ZipFile(a.out, "w", zipfile.ZIP_DEFLATED) as z:
-        z.write(out_csv, arcname="cicids2018-topup.csv")
-    total = sum(counts.values())
-    print("\nDONE. %d rows across %d classes → %s" % (total, len(counts), a.out))
-    print("Per-class: %s" % dict(counts))
-    print("Next: upload this ZIP via the Training-data menu, OR train directly:")
-    print("  unzip %s -d <dir> && sudo sagedral-ml train --dataset <2017dir> --dataset <dir> --max-rows-per-class %d" % (a.out, a.per_class))
-    if not a.keep_downloads and not a.workdir:
-        shutil.rmtree(work, ignore_errors=True)
+    out = Path(a.out).expanduser()
+    write_zip(out, headers, sampler)
+    print("\nDONE in %.0f min -> %s (%.0f MB)" % ((time.time() - started) / 60, out, out.stat().st_size / 1e6))
+    print("Rows seen in 2018 per class : %s" % dict(sorted(sampler.seen.items())))
+    print("Rows kept per class         : %s" % {k: len(v) for k, v in sorted(sampler.kept.items())})
+    short = {c: len(sampler.kept.get(c, [])) for c in classes if len(sampler.kept.get(c, [])) < a.per_class}
+    if short:
+        print("SHORTFALL vs --per-class (CICIDS2018 has no more real rows): %s" % short)
+    if unknown_total:
+        print("Unmapped labels skipped: %d" % unknown_total)
 
 
 if __name__ == "__main__":
