@@ -1,9 +1,9 @@
 {
-  "finished": "2026-12-01T16:06:08",
-  "duration_s": 5,
+  "finished": "2026-12-01T16:16:02",
+  "duration_s": 99,
   "host": "HILUX-PC",
   "os": "Linux 6.18.58.1-microsoft-standard-WSL2",
-  "commit": "76e68ba",
+  "commit": "b29c001",
   "branch": "main",
   "dirty": false,
   "stages": [
@@ -11,19 +11,19 @@
       "name": "env",
       "status": "PASS",
       "detail": "python=/home/hp/SAGEDRAL-ML-Smart-Adaptive-Guardian-for-Detection-Response-and-Adaptive-Learning-ML/venv/bin/python (3.12.16) all core deps importable",
-      "seconds": 3.9
+      "seconds": 4.6
     },
     {
       "name": "compile",
       "status": "PASS",
       "detail": "compileall OK",
-      "seconds": 0.2
+      "seconds": 0.1
     },
     {
       "name": "pytest",
-      "status": "FAIL",
-      "detail": "    with open(_TEST_CFG_PATH, \"wb\") as f: |          ^^^^^^^^^^^^^^^^^^^^^^^^^^ | E   PermissionError: [Errno 13] Permission denied: '/tmp/sagedral-pytest-config.toml'",
-      "seconds": 0.7
+      "status": "PASS",
+      "detail": " | -- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html | 268 passed, 10 warnings in 92.22s (0:01:32)",
+      "seconds": 94.1
     },
     {
       "name": "checklist",
@@ -50,17 +50,8 @@
       "seconds": 0.0
     }
   ],
-  "gaps": [
-    {
-      "id": "TEST-000",
-      "severity": "high",
-      "title": "pytest gagal (tidak terparse)",
-      "evidence": "ImportError while loading conftest '/home/hp/SAGEDRAL-ML-Smart-Adaptive-Guardian-for-Detection-Response-and-Adaptive-Learning-ML/tests/conftest.py'.\ntests/conftest.py:66: in <module>\n    _install_test_config()\ntests/conftest.py:57: in _install_test_config\n    with open(_TEST_CFG_PATH, \"wb\") as f:\n         ^^^^^^^^^^^^^^^^^^^^^^^^^^\nE   PermissionError: [Errno 13] Permission denied: '/tmp/sagedral-pytest-config.toml'",
-      "hint": "lihat testing-reports/pytest.txt",
-      "ref": ""
-    }
-  ],
+  "gaps": [],
   "acknowledged": [],
-  "open_gaps": 1,
-  "failed_stages": 1
+  "open_gaps": 0,
+  "failed_stages": 0
 }

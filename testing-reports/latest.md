@@ -1,16 +1,16 @@
 # Laporan autotest
 
-- Waktu: 2026-12-01T16:06:08  (durasi 5s)
-- Host: HILUX-PC / Linux 6.18.58.1-microsoft-standard-WSL2  | Branch: main  | Commit: 76e68ba
-- Gap terbuka: **1**  | Stage gagal: **1**
+- Waktu: 2026-12-01T16:16:02  (durasi 99s)
+- Host: HILUX-PC / Linux 6.18.58.1-microsoft-standard-WSL2  | Branch: main  | Commit: b29c001
+- Gap terbuka: **0**  | Stage gagal: **0**
 
 ## Stage
 
 | Stage | Status | Detik | Detail |
 |---|---|---|---|
-| env | PASS | 3.9 | python=/home/hp/SAGEDRAL-ML-Smart-Adaptive-Guardian-for-Detection-Response-and-Adaptive-Learning-ML/venv/bin/python (3.12.16) all core deps importable |
-| compile | PASS | 0.2 | compileall OK |
-| pytest | FAIL | 0.7 |     with open(_TEST_CFG_PATH, "wb") as f: /          ^^^^^^^^^^^^^^^^^^^^^^^^^^ / E   PermissionError: [Errno 13] Permission denied: '/tmp/sagedral-pytest-config.toml' |
+| env | PASS | 4.6 | python=/home/hp/SAGEDRAL-ML-Smart-Adaptive-Guardian-for-Detection-Response-and-Adaptive-Learning-ML/venv/bin/python (3.12.16) all core deps importable |
+| compile | PASS | 0.1 | compileall OK |
+| pytest | PASS | 94.1 |  / -- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html / 268 passed, 10 warnings in 92.22s (0:01:32) |
 | checklist | PASS | 0.0 | 20/20 item terpenuhi; 0 belum |
 | offline-eval | SKIP | 0.0 | set --dataset atau env SAGEDRAL_DATASET (folder CSV CICIDS) untuk evaluasi 9 kelas |
 | log-scan | PASS | 0.0 | log repo dipindai (3 MB terakhir) |
@@ -18,6 +18,4 @@
 
 ## Gap (urut prioritas)
 
-- **[high] TEST-000** pytest gagal (tidak terparse)  
-  - bukti: `ImportError while loading conftest '/home/hp/SAGEDRAL-ML-Smart-Adaptive-Guardian-for-Detection-Response-and-Adaptive-Learning-ML/tests/conftest.py'.`
-  - saran: lihat testing-reports/pytest.txt
+Tidak ada gap.
