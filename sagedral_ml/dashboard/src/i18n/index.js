@@ -1,3 +1,9 @@
+import SHELL from './parts/shell';
+import OVERVIEW from './parts/overview';
+import ALERTS from './parts/alerts';
+import RESPONSE from './parts/response';
+import ADMIN from './parts/admin';
+
 // Tetun is the only dashboard language. Protocol, model and attack-class names
 // (TCP, LightGBM, PortScan, ...) stay in their technical form so operators can
 // match the UI with logs, the API and standards.
@@ -438,5 +444,8 @@ const TET = {
   confirm_dataset_delete_body: 'File CSV dataset ne’e sei hamos husi servidór.',
   dataset_deleted: 'Dataset {name} hamos ona.',
 };
+
+// sec17.F: each redesign area owns one part file; later keys win.
+Object.assign(TET, SHELL, OVERVIEW, ALERTS, RESPONSE, ADMIN);
 
 export default TET;

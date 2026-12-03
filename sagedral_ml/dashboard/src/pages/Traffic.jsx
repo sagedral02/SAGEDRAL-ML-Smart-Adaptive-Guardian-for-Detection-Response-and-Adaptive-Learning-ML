@@ -7,7 +7,7 @@ import { useRealtimeEvent } from '../realtime/RealtimeContext';
 import { useTranslation } from '../i18n/hook';
 import { apiErrorMessage } from '../lib/errors';
 import { formatAgo, formatBytes, formatCompact, formatNumber, formatTime } from '../lib/format';
-import { chartTheme } from '../lib/chartTheme';
+import { useChartTheme } from '../lib/chartTheme';
 
 // Stats are recorded every 5 seconds.
 const RANGES = [
@@ -15,8 +15,6 @@ const RANGES = [
   [180, 'traffic_range_15m'],
   [480, 'traffic_range_40m'],
 ];
-const tooltipStyle = chartTheme.tooltip;
-const axis = chartTheme.axis;
 
 // sec17.D: the X axis is the sample order (one point per STATS_INTERVAL s), not
 // the server wall clock, so a clock step on the sensor cannot make the live
@@ -24,21 +22,34 @@ const axis = chartTheme.axis;
 const STATS_INTERVAL = 5;
 
 function Chart({ data, dataKey, color, format, label }) {
+  const chart = useChartTheme();
   const last = data.length - 1;
   const ago = (seq) => formatAgo((last - seq) * STATS_INTERVAL);
   return (
     <div className="h-64">
       <ResponsiveContainer width="100%" height="100%">
         <AreaChart data={data} margin={{ top: 4, right: 4, bottom: 0, left: -8 }}>
-          <CartesianGrid stroke={chartTheme.grid} vertical={false} />
-          <XAxis dataKey="seq" type="number" domain={[0, Math.max(last, 1)]} tickFormatter={ago} minTickGap={50} {...axis} />
-          <YAxis tickFormatter={format} width={56} {...axis} />
+          <CartesianGrid stroke={chart.grid} vertical={false} />
+          <XAxis dataKey="seq" type="number" domain={[0, Math.max(last, 1)]} tickFormatter={ago} minTickGap={50} {...chart.axis} />
+          <YAxis tickFormatter={format} width={64} {...chart.axis} />
           <Tooltip
             labelFormatter={(seq) => `${ago(seq)} · ${formatTime(data[seq]?.timestamp)}`}
             formatter={(v) => [format(v), label]}
-            {...tooltipStyle}
+            cursor={{ stroke: chart.axisInk, strokeWidth: 1 }}
+            {...chart.tooltip}
           />
-          <Area type="monotone" dataKey={dataKey} stroke={color} fill={color} fillOpacity={0.12} strokeWidth={1.5} isAnimationActive={false} />
+          <Area
+            type="monotone"
+            dataKey={dataKey}
+            stroke={color}
+            fill={color}
+            fillOpacity={0.1}
+            strokeWidth={2}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            activeDot={{ r: 4, fill: color, stroke: chart.surface, strokeWidth: 2 }}
+            isAnimationActive={false}
+          />
         </AreaChart>
       </ResponsiveContainer>
     </div>
@@ -46,13 +57,14 @@ function Chart({ data, dataKey, color, format, label }) {
 }
 
 function summarize(rows, key) {
-  if (!rows.length) return { avg: null, peak: null };
+  if (!rows.length) return { avg: null, peak: null, now: null };
   const values = rows.map((row) => Number(row[key]) || 0);
-  return { avg: values.reduce((a, b) => a + b, 0) / values.length, peak: Math.max(...values) };
+  return { avg: values.reduce((a, b) => a + b, 0) / values.length, peak: Math.max(...values), now: values[values.length - 1] };
 }
 
 export function Traffic() {
   const { T } = useTranslation();
+  const chart = useChartTheme();
   const [limit, setLimit] = useState(60);
   const [rows, setRows] = useState([]);
   const [error, setError] = useState(null);
@@ -105,15 +117,15 @@ export function Traffic() {
         <div className="space-y-4">
           <Card
             title={T.traffic_pps}
-            actions={<span className="text-xs text-muted">{T.traffic_avg} {formatNumber(pps.avg, 1)} · {T.traffic_peak} {formatNumber(pps.peak, 1)}</span>}
+            actions={<span className="text-xs text-muted">{T.ov_now} <span className="text-ink font-medium">{formatNumber(pps.now, 1)}</span> · {T.traffic_avg} {formatNumber(pps.avg, 1)} · {T.traffic_peak} {formatNumber(pps.peak, 1)}</span>}
           >
-            <Chart data={series} dataKey="packets_per_sec" color={chartTheme.primary} format={formatCompact} label={T.traffic_pps} />
+            <Chart data={series} dataKey="packets_per_sec" color={chart.palette[0]} format={formatCompact} label={T.traffic_pps} />
           </Card>
           <Card
             title={T.traffic_bps}
-            actions={<span className="text-xs text-muted">{T.traffic_avg} {bytesPerSecond(bps.avg)} · {T.traffic_peak} {bytesPerSecond(bps.peak)}</span>}
+            actions={<span className="text-xs text-muted">{T.ov_now} <span className="text-ink font-medium">{bytesPerSecond(bps.now)}</span> · {T.traffic_avg} {bytesPerSecond(bps.avg)} · {T.traffic_peak} {bytesPerSecond(bps.peak)}</span>}
           >
-            <Chart data={series} dataKey="bytes_per_sec" color={chartTheme.secondary} format={bytesPerSecond} label={T.traffic_bps} />
+            <Chart data={series} dataKey="bytes_per_sec" color={chart.palette[2]} format={bytesPerSecond} label={T.traffic_bps} />
           </Card>
         </div>
       )}

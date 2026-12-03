@@ -1,9 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import toast from 'react-hot-toast';
-import { Save } from 'lucide-react';
+import { Cpu, Radar, Save, ShieldBan } from 'lucide-react';
 import { getConfig, getConfigSchema, updateConfig } from '../api/client';
-import { Badge, Banner, Button, Card, ConfirmDialog, ErrorState, Field, Input, PageHeader, Select, Spinner, Textarea, Toggle } from '../components/ui';
+import { Badge, Banner, Button, Card, ConfirmDialog, ErrorState, Field, Input, LoadingState, PageHeader, Select, Textarea, Toggle } from '../components/ui';
 import { useTranslation } from '../i18n/hook';
 import { apiErrorMessage } from '../lib/errors';
 
@@ -110,7 +110,7 @@ export function Settings() {
   };
 
   if (error) return (<><PageHeader title={T.settings_title} subtitle={T.settings_subtitle} /><Card><ErrorState message={error} onRetry={load} /></Card></>);
-  if (!values) return <div className="flex items-center gap-2 text-sm text-muted"><Spinner /> {T.loading}</div>;
+  if (!values) return <LoadingState />;
 
   const number = (key, step = 0.05, min = 0, max = 1) => (
     <Input type="number" step={step} min={min} max={max} value={values[key] ?? ''} onChange={(e) => set(key)(e.target.value === '' ? '' : Number(e.target.value))} className="tabular-nums" />
@@ -138,7 +138,7 @@ export function Settings() {
       )}
 
       <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
-        <Card title={T.settings_section_detection}>
+        <Card title={<h2 className="card-title flex items-center gap-2"><Radar className="w-4 h-4 text-muted" aria-hidden />{T.settings_section_detection}</h2>} subtitle={T.settings_section_detection_hint}>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <Field label={T.settings_alert_threshold} aside={restartBadge('decision.alert_threshold')} error={thresholdError}>
               {number('decision.alert_threshold')}
@@ -153,7 +153,7 @@ export function Settings() {
               {number('ml.min_packets', 1, 0, 1000)}
             </Field>
           </div>
-          <p className="help mb-4">{T.settings_threshold_help}</p>
+          <p className="help mt-3 mb-4 pb-4 border-b border-line">{T.settings_threshold_help}</p>
           <Toggle
             label={T.settings_corroboration}
             help={T.settings_corroboration_help}
@@ -163,7 +163,7 @@ export function Settings() {
           />
         </Card>
 
-        <Card title={T.settings_section_ips}>
+        <Card title={<h2 className="card-title flex items-center gap-2"><ShieldBan className="w-4 h-4 text-muted" aria-hidden />{T.settings_section_ips}</h2>} subtitle={T.settings_section_ips_hint}>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-4">
             <Field label={T.settings_backend} aside={restartBadge('ips.preferred_backend')}>
               <Select value={values['ips.preferred_backend'] || 'nftables'} onChange={(e) => set('ips.preferred_backend')(e.target.value)}>
@@ -196,11 +196,11 @@ export function Settings() {
             aside={restartBadge('ips.rate_limit_enabled')}
           />
           <p className="text-sm mt-4">
-            <Link to="/blocked-ips?tab=whitelist" className="text-accent hover:underline">{T.settings_whitelist_link}</Link>
+            <Link to="/blocked-ips?tab=whitelist" className="link">{T.settings_whitelist_link}</Link>
           </p>
         </Card>
 
-        <Card title={T.settings_section_capture}>
+        <Card title={<h2 className="card-title flex items-center gap-2"><Cpu className="w-4 h-4 text-muted" aria-hidden />{T.settings_section_capture}</h2>} subtitle={T.settings_section_capture_hint}>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-4">
             <Field label={T.settings_capture_iface} help={T.settings_capture_iface_help} aside={restartBadge('capture.interface')}>
               <Input value={values['capture.interface'] || ''} onChange={(e) => set('capture.interface')(e.target.value)} className="font-mono" placeholder="enxc8..." />

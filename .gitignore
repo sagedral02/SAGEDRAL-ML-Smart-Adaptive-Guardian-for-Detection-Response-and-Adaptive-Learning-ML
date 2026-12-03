@@ -17,6 +17,7 @@ eggs/
 lib/
 lib64/
 parts/
+!sagedral_ml/dashboard/src/i18n/parts/
 sdist/
 var/
 wheels/

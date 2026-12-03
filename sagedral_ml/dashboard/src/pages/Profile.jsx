@@ -8,7 +8,7 @@ import { RoleBadge } from '../components/SeverityBadge';
 import { Banner, Button, Card, Field, Input, KeyValue, PageHeader } from '../components/ui';
 import { useTranslation } from '../i18n/hook';
 import { apiErrorMessage } from '../lib/errors';
-import { formatDateTime } from '../lib/format';
+import { formatDateTime, initials } from '../lib/format';
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -84,7 +84,7 @@ function PasswordForm() {
   return (
     <form onSubmit={submit} className="space-y-4" noValidate>
       <p className="text-sm text-muted">{T.password_hint}</p>
-      {error && <div role="alert" className="rounded-md border border-bad/30 bg-bad/5 px-3 py-2 text-sm">{error}</div>}
+      {error && <Banner tone="bad" title={error} className="mb-0" />}
       <Field label={T.password_current} required error={submitted && !current ? T.field_required : null}>
         <PasswordInput value={current} onChange={setCurrent} autoComplete="current-password" />
       </Field>
@@ -97,7 +97,7 @@ function PasswordForm() {
         showErrors={submitted}
         newLabel={T.password_new}
       />
-      <div className="flex justify-end">
+      <div className="flex justify-end pt-4 border-t border-line">
         <Button type="submit" variant="primary" loading={saving}>{T.password_title}</Button>
       </div>
     </form>
@@ -119,7 +119,21 @@ export function Profile() {
 
   return (
     <>
-      <PageHeader title={T.profile_title} subtitle={T.profile_subtitle} />
+      <PageHeader
+        title={T.profile_title}
+        subtitle={T.profile_subtitle}
+        meta={user && (
+          <>
+            <span className="inline-flex items-center gap-2">
+              <span className="w-6 h-6 rounded-full bg-accent-soft text-accent-ink flex items-center justify-center text-[11px] font-semibold" aria-hidden>
+                {initials(user.full_name || user.username)}
+              </span>
+              <span className="text-ink font-medium">{user.full_name || user.username}</span>
+            </span>
+            <RoleBadge role={user.role} />
+          </>
+        )}
+      />
       {user?.must_change_password && <Banner tone="warn">{T.must_change_banner}</Banner>}
       <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
         <div className="space-y-4">
@@ -135,7 +149,7 @@ export function Profile() {
             />
             <p className="help mt-3">{T[`role_${user?.role}_desc`]}</p>
           </Card>
-          <Card title={T.edit}>
+          <Card title={T.profile_edit}>
             <ProfileForm />
           </Card>
         </div>

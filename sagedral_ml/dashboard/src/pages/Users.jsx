@@ -1,13 +1,13 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import clsx from 'clsx';
 import toast from 'react-hot-toast';
-import { KeyRound, Lock, MoreHorizontal, Pencil, Power, Trash2, Unlock, UserPlus, Users as UsersIcon } from 'lucide-react';
+import { KeyRound, Lock, MoreHorizontal, Search, Pencil, Power, Trash2, Unlock, UserPlus, Users as UsersIcon } from 'lucide-react';
 import { createUser, deleteUser, getUsers, resetUserPassword, unlockUser, updateUser } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
 import { NewPasswordFields, passwordProblems } from '../components/PasswordFields';
 import { RoleBadge } from '../components/SeverityBadge';
 import {
-  Badge, Button, Card, ConfirmDialog, DataTable, Drawer, EmptyState, Field, Input, Modal, PageHeader, Pagination, Select,
+  Badge, Button, Card, Checkbox, ConfirmDialog, DataTable, Drawer, EmptyState, Field, Input, Modal, PageHeader, Pagination, Select, Toolbar,
 } from '../components/ui';
 import { useTranslation } from '../i18n/hook';
 import { apiErrorMessage } from '../lib/errors';
@@ -46,10 +46,10 @@ function RolePicker({ value, onChange, disabled }) {
             checked={value === role}
             onChange={() => onChange(role)}
             disabled={disabled}
-            className="mt-0.5 accent-[#6f42e0]"
+            className="mt-0.5 accent-accent"
           />
           <span>
-            <span className="block text-sm font-medium">{T[`role_${role}`]}</span>
+            <span className="block text-sm font-medium text-ink">{T[`role_${role}`]}</span>
             <span className="block text-xs text-muted mt-0.5">{T[`role_${role}_desc`]}</span>
           </span>
         </label>
@@ -243,10 +243,9 @@ function ResetPasswordModal({ user, onClose, onDone }) {
             showErrors={submitted}
             newLabel={T.password_new}
           />
-          <label className="flex items-center gap-2 mt-4 text-sm">
-            <input type="checkbox" checked={requireChange} onChange={(e) => setRequireChange(e.target.checked)} className="accent-[#6f42e0]" />
-            {T.reset_require_change}
-          </label>
+          <div className="mt-4">
+            <Checkbox checked={requireChange} onChange={(e) => setRequireChange(e.target.checked)} label={T.reset_require_change} />
+          </div>
         </div>
       )}
     </Modal>
@@ -282,7 +281,7 @@ function RowMenu({ user, isSelf, onAction }) {
               key={item.key}
               type="button"
               role="menuitem"
-              className={clsx('w-full flex items-center gap-2 px-3 h-9 text-sm hover:bg-raised', item.danger && 'text-bad')}
+              className={clsx('w-full flex items-center gap-2 px-3 h-9 text-sm hover:bg-raised', item.danger ? 'text-bad' : 'text-ink')}
               onClick={() => {
                 setOpen(false);
                 onAction(item.key, user);
@@ -390,11 +389,11 @@ export function Users() {
       header: T.col_user,
       render: (u) => (
         <div className="flex items-center gap-3 min-w-0">
-          <span className="w-8 h-8 shrink-0 rounded-full bg-raised border border-line flex items-center justify-center text-xs font-semibold">
+          <span className="w-8 h-8 shrink-0 rounded-full bg-accent-soft text-accent-ink flex items-center justify-center text-xs font-semibold" aria-hidden>
             {initials(u.full_name || u.username)}
           </span>
           <div className="min-w-0">
-            <p className="font-medium truncate">
+            <p className="font-medium text-ink truncate">
               {u.full_name || u.username}
               {u.id === me?.id && <span className="ml-2 text-xs text-muted font-normal">({T.you})</span>}
             </p>
@@ -421,9 +420,10 @@ export function Users() {
         actions={<Button variant="primary" icon={UserPlus} onClick={() => setDrawer({ open: true, user: null })}>{T.users_add}</Button>}
       />
       <Card flush>
-        <div className="flex flex-wrap items-end gap-3 p-4 border-b border-line">
-          <div className="flex-1 min-w-[14rem]">
-            <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder={T.users_search} aria-label={T.search} />
+        <Toolbar aside={<span className="tabular-nums">{t('users_total', { total })}</span>}>
+          <div className="relative flex-1 min-w-[14rem] max-w-md">
+            <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-4 h-4 text-muted pointer-events-none" aria-hidden />
+            <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder={T.users_search} aria-label={T.search} className="pl-8" />
           </div>
           <Select value={role} onChange={(e) => setRole(e.target.value)} className="w-40" aria-label={T.users_filter_role}>
             <option value="">{T.users_filter_role}: {T.filter_all}</option>
@@ -435,7 +435,7 @@ export function Users() {
             <option value="disabled">{T.status_disabled}</option>
             <option value="locked">{T.status_locked}</option>
           </Select>
-        </div>
+        </Toolbar>
         <DataTable
           columns={columns}
           rows={rows}

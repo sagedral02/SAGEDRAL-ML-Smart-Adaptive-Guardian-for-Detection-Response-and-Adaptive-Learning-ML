@@ -1,37 +1,43 @@
 /** @type {import('tailwindcss').Config} */
+// sec17.F: every colour is a theme token (RGB channels in CSS variables, see
+// src/index.css) so the console switches light/dark without `dark:` variants.
+const token = (name) => `rgb(var(--${name}) / <alpha-value>)`;
+
 export default {
   content: ['./index.html', './src/**/*.{js,jsx}'],
+  darkMode: ['selector', '[data-theme="dark"]'],
   theme: {
     extend: {
       colors: {
-        // Light console surfaces.
-        canvas: '#f3f3f7',
-        surface: '#ffffff',
-        raised: '#f7f7fa',
-        line: '#e3e3ea',
-        ink: '#1f1d2b',
-        muted: '#6e6b82',
-        // Dark top bar ("chrome").
-        chrome: { DEFAULT: '#241a34', hover: '#33274a' },
-        // Single purple accent for links, active nav and primary actions.
-        accent: { DEFAULT: '#6f42e0', hover: '#5d33cc', soft: 'rgba(111,66,224,0.10)' },
+        // Console surfaces.
+        canvas: token('canvas'),
+        surface: token('surface'),
+        raised: token('raised'),
+        line: token('line'),
+        ink: token('ink'),
+        muted: token('muted'),
+        // Dark navigation chrome (sidebar + top bar) in both themes.
+        chrome: { DEFAULT: token('chrome'), hover: token('chrome-hover'), line: token('chrome-line'), ink: token('chrome-ink') },
+        // Single accent for links, active nav and primary actions.
+        accent: { DEFAULT: token('accent'), hover: token('accent-hover'), soft: 'rgb(var(--accent) / 0.12)', ink: token('accent-ink') },
+        // Severity / status: reserved, always shipped with icon + label.
         sev: {
-          critical: '#d42b2b',
-          high: '#ef6c1a',
-          medium: '#b8920a',
-          low: '#8c8aa0',
+          critical: token('sev-critical'),
+          high: token('sev-high'),
+          medium: token('sev-medium'),
+          low: token('sev-low'),
         },
-        ok: '#16a34a',
-        warn: '#d97706',
-        bad: '#d42b2b',
+        ok: token('ok'),
+        warn: token('warn'),
+        bad: token('bad'),
       },
       fontFamily: {
-        sans: ['Lato', 'system-ui', '-apple-system', '"Segoe UI"', 'Roboto', 'Ubuntu', '"Helvetica Neue"', 'Arial', 'sans-serif'],
+        sans: ['Inter', 'system-ui', '-apple-system', '"Segoe UI"', 'Roboto', 'Ubuntu', '"Helvetica Neue"', 'Arial', 'sans-serif'],
         mono: ['ui-monospace', 'SFMono-Regular', '"Cascadia Mono"', '"DejaVu Sans Mono"', 'Menlo', 'Consolas', 'monospace'],
       },
       boxShadow: {
-        card: '0 1px 2px rgba(31,29,43,0.04)',
-        overlay: '0 16px 48px rgba(20,16,40,0.18)',
+        card: '0 1px 2px rgb(var(--shadow) / 0.06)',
+        overlay: '0 16px 48px rgb(var(--shadow) / 0.28)',
       },
     },
   },

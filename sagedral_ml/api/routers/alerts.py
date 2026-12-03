@@ -38,6 +38,8 @@ async def list_alerts(
     src_ip: Optional[str] = None,
     start_time: Optional[float] = None,
     end_time: Optional[float] = None,
+    status: Optional[str] = None,
+    action: Optional[str] = None,
     db: AsyncSession = Depends(get_db),
     _user=Depends(get_current_user),
 ):
@@ -50,6 +52,8 @@ async def list_alerts(
         src_ip=src_ip,
         start_time=start_time,
         end_time=end_time,
+        status=status,
+        action_taken=action,
     )
     items = [AlertItem(**a.to_dict()) for a in alerts]
     return AlertListResponse(total=total, page=page, limit=limit, data=items)
@@ -62,6 +66,8 @@ async def export_alerts_csv(
     src_ip: Optional[str] = None,
     start_time: Optional[float] = None,
     end_time: Optional[float] = None,
+    status: Optional[str] = None,
+    action: Optional[str] = None,
     db: AsyncSession = Depends(get_db),
     _user=Depends(get_current_user),
 ):
@@ -74,6 +80,8 @@ async def export_alerts_csv(
         src_ip=src_ip,
         start_time=start_time,
         end_time=end_time,
+        status=status,
+        action_taken=action,
     )
     output = io.StringIO()
     fields = [

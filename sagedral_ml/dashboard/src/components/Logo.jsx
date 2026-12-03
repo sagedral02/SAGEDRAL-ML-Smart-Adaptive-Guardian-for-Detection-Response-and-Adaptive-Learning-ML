@@ -2,9 +2,11 @@ import React from 'react';
 
 /**
  * SAGEDRAL-ML mark: a shield with a geometric "S" cut through it.
- * ``fill`` colours the shield, ``stroke`` the letter.
+ * ``fill`` colours the shield, ``stroke`` the letter. Defaults are theme
+ * tokens: the shield follows ``currentColor`` and the letter is cut in the
+ * chrome colour so the mark sits on the dark navigation in both themes.
  */
-export function LogoMark({ className = 'w-7 h-7', fill = 'currentColor', stroke = '#241a34' }) {
+export function LogoMark({ className = 'w-7 h-7', fill = 'currentColor', stroke = 'rgb(var(--chrome))' }) {
   return (
     <svg viewBox="0 0 32 32" className={className} aria-hidden="true" focusable="false">
       <path d="M16 2.5 27 6.6V15c0 7-4.9 12.4-11 14.5C9.9 27.4 5 22 5 15V6.6L16 2.5Z" fill={fill} />

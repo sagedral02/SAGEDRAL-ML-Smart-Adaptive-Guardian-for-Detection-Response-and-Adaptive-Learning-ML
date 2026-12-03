@@ -74,8 +74,14 @@ async def get_alerts(
     src_ip: Optional[str] = None,
     start_time: Optional[float] = None,
     end_time: Optional[float] = None,
+    status: Optional[str] = None,
+    action_taken: Optional[str] = None,
 ) -> Tuple[List[AlertModel], int]:
     filters = []
+    if status:
+        filters.append(AlertModel.status == status.lower())
+    if action_taken:
+        filters.append(AlertModel.action_taken == action_taken.upper())
     if severity:
         filters.append(AlertModel.severity == severity.upper())
     if attack_type:

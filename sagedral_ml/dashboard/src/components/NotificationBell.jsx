@@ -88,9 +88,9 @@ export function NotificationBell() {
         aria-expanded={open}
         aria-haspopup="dialog"
         aria-label={unread ? `${T.notif_bell}: ${t('notif_unread', { count: unread })}` : T.notif_bell}
-        className="relative h-9 w-9 flex items-center justify-center rounded-md text-white/90 hover:bg-chrome-hover"
+        className="relative h-9 w-9 flex items-center justify-center rounded-md text-muted hover:text-ink hover:bg-raised"
       >
-        <Bell className="w-5 h-5" strokeWidth={1.7} aria-hidden />
+        <Bell className="w-[18px] h-[18px]" strokeWidth={1.7} aria-hidden />
         {unread > 0 && (
           <span className="absolute top-1 right-1 min-w-[1.1rem] h-[1.1rem] px-1 rounded-full bg-bad text-white text-[10px] font-semibold leading-[1.1rem] text-center">
             {unread > 99 ? '99+' : unread}
@@ -105,7 +105,7 @@ export function NotificationBell() {
               {unread > 0 && <p className="text-xs text-muted">{t('notif_unread', { count: unread })}</p>}
             </div>
             {unread > 0 && (
-              <button type="button" className="text-xs text-accent hover:underline" onClick={markRead}>
+              <button type="button" className="text-xs text-accent-ink hover:underline" onClick={markRead}>
                 {T.notif_mark_read}
               </button>
             )}

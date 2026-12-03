@@ -54,6 +54,33 @@ async def test_create_and_get_alerts(async_session):
 
 
 @pytest.mark.asyncio
+async def test_get_alerts_filters_status_and_action(async_session):
+    base = {
+        "timestamp": time.time(),
+        "src_ip": "192.168.1.100",
+        "dst_ip": "10.0.0.1",
+        "protocol": "TCP",
+        "attack_type": "PortScan",
+        "severity": "HIGH",
+        "final_score": 0.8,
+        "signature_matched": [],
+    }
+    await crud.create_alert(async_session, {**base, "alert_id": "f-1", "action_taken": "BLOCKED"})
+    await crud.create_alert(async_session, {**base, "alert_id": "f-2", "action_taken": "ALERTED"})
+    await crud.create_alert(async_session, {**base, "alert_id": "f-3", "action_taken": "ALERTED"})
+    assert await crud.close_alert(async_session, "f-3")
+
+    blocked, total = await crud.get_alerts(async_session, action_taken="blocked")
+    assert total == 1 and blocked[0].alert_id == "f-1"
+
+    open_alerted, total = await crud.get_alerts(async_session, status="open", action_taken="ALERTED")
+    assert total == 1 and open_alerted[0].alert_id == "f-2"
+
+    closed, total = await crud.get_alerts(async_session, status="closed")
+    assert total == 1 and closed[0].alert_id == "f-3"
+
+
+@pytest.mark.asyncio
 async def test_block_and_unblock_ip_db(async_session):
     blocked = await crud.block_ip_db(async_session, ip="10.0.0.55", reason="Test block", duration_seconds=60)
     assert blocked.ip == "10.0.0.55"

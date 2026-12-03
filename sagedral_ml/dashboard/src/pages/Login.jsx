@@ -1,19 +1,13 @@
 import React, { useState } from 'react';
+import { Activity, Ban, BrainCircuit } from 'lucide-react';
 import { Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { login } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
 import { LogoMark } from '../components/Logo';
 import { PasswordInput } from '../components/PasswordFields';
-import { Button, Field, Input } from '../components/ui';
+import { Banner, Button, Field, Input } from '../components/ui';
 import { useTranslation } from '../i18n/hook';
 import { apiErrorMessage } from '../lib/errors';
-
-const BACKDROP = {
-  background:
-    'radial-gradient(1100px 600px at 15% -10%, #7b7fd4 0%, transparent 60%),' +
-    'radial-gradient(900px 520px at 105% 110%, #4a2f86 0%, transparent 60%),' +
-    '#1b1428',
-};
 
 export function Login() {
   const { T } = useTranslation();
@@ -45,36 +39,66 @@ export function Login() {
     }
   };
 
+  const capabilities = [
+    [Activity, T.login_cap_detect],
+    [Ban, T.login_cap_respond],
+    [BrainCircuit, T.login_cap_learn],
+  ];
+
   return (
-    <div className="min-h-screen flex items-center justify-center px-4" style={BACKDROP}>
-      <div className="w-full max-w-sm">
-        <div className="flex items-center gap-3 mb-6 text-white">
-          <LogoMark className="w-9 h-9" fill="#ffffff" stroke="#241a34" />
+    <div className="min-h-screen grid lg:grid-cols-[minmax(0,5fr)_minmax(0,6fr)] bg-canvas">
+      <aside className="hidden lg:flex flex-col justify-between bg-chrome text-chrome-ink border-r border-chrome-line px-10 py-10">
+        <div className="flex items-center gap-3 text-white">
+          <LogoMark className="w-8 h-8" />
           <div>
-            <p className="text-lg font-semibold tracking-tight leading-none">{T.app_brand}</p>
-            <p className="text-xs text-white/70 mt-1">{T.login_subtitle}</p>
+            <p className="text-base font-semibold tracking-tight leading-none">{T.app_brand}</p>
+            <p className="text-xs text-chrome-ink mt-1">{T.app_product}</p>
           </div>
         </div>
+        <div className="max-w-sm">
+          <p className="text-2xl font-semibold tracking-tight text-white leading-snug">{T.login_subtitle}</p>
+          <ul className="mt-8 space-y-4">
+            {capabilities.map(([Icon, text]) => (
+              <li key={text} className="flex items-start gap-3 text-sm">
+                <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-chrome-line bg-chrome-hover">
+                  <Icon className="w-4 h-4 text-white" aria-hidden />
+                </span>
+                <span className="pt-1">{text}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+        <p className="text-xs text-chrome-ink/70">{T.login_footer}</p>
+      </aside>
 
-        <form onSubmit={submit} className="bg-surface rounded-lg shadow-overlay p-6 space-y-4" noValidate>
-          <h1 className="text-lg font-semibold">{T.login_title}</h1>
-          {error && (
-            <div role="alert" className="rounded-md border border-bad/30 bg-bad/5 px-3 py-2 text-sm text-ink">
-              {error}
+      <main className="flex items-center justify-center px-4 py-10">
+        <div className="w-full max-w-sm">
+          <div className="lg:hidden flex items-center gap-3 mb-8 text-ink">
+            <LogoMark className="w-8 h-8" stroke="rgb(var(--canvas))" />
+            <div>
+              <p className="text-base font-semibold tracking-tight leading-none">{T.app_brand}</p>
+              <p className="text-xs text-muted mt-1">{T.login_subtitle}</p>
             </div>
-          )}
-          <Field label={T.login_username}>
-            <Input value={username} onChange={(event) => setUsername(event.target.value)} autoComplete="username" autoFocus required />
-          </Field>
-          <Field label={T.login_password}>
-            <PasswordInput value={password} onChange={setPassword} autoComplete="current-password" required />
-          </Field>
-          <Button type="submit" variant="primary" className="w-full" loading={loading} disabled={!username || !password}>
-            {loading ? T.login_loading : T.login_button}
-          </Button>
-          <p className="text-xs text-muted">{T.login_footer}</p>
-        </form>
-      </div>
+          </div>
+
+          <h1 className="text-xl font-semibold tracking-tight text-ink">{T.login_title}</h1>
+          <p className="text-sm text-muted mt-1 mb-6">{T.login_hint}</p>
+
+          <form onSubmit={submit} className="card p-6 space-y-4" noValidate>
+            {error && <Banner tone="bad" title={error} className="mb-0" />}
+            <Field label={T.login_username}>
+              <Input value={username} onChange={(event) => setUsername(event.target.value)} autoComplete="username" autoFocus required />
+            </Field>
+            <Field label={T.login_password}>
+              <PasswordInput value={password} onChange={setPassword} autoComplete="current-password" required />
+            </Field>
+            <Button type="submit" variant="primary" className="w-full" loading={loading} disabled={!username || !password}>
+              {loading ? T.login_loading : T.login_button}
+            </Button>
+          </form>
+          <p className="text-xs text-muted mt-4 lg:hidden">{T.login_footer}</p>
+        </div>
+      </main>
     </div>
   );
 }

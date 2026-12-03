@@ -4,24 +4,27 @@ import { ChevronDown, ChevronUp, ChevronsUp, Minus } from 'lucide-react';
 import { Badge } from './ui';
 import { useTranslation } from '../i18n/hook';
 
+// Severity hues are identical in both themes; the glyph colour is picked per
+// hue for contrast (dark glyph on the light orange/amber discs).
 const SEVERITY = {
-  CRITICAL: { bg: 'bg-sev-critical', Icon: ChevronsUp },
-  HIGH: { bg: 'bg-sev-high', Icon: ChevronUp },
-  MEDIUM: { bg: 'bg-sev-medium', Icon: Minus },
-  LOW: { bg: 'bg-sev-low', Icon: ChevronDown },
+  CRITICAL: { bg: 'bg-sev-critical', fg: 'text-white', Icon: ChevronsUp },
+  HIGH: { bg: 'bg-sev-high', fg: 'text-black/80', Icon: ChevronUp },
+  MEDIUM: { bg: 'bg-sev-medium', fg: 'text-black/80', Icon: Minus },
+  LOW: { bg: 'bg-sev-low', fg: 'text-white', Icon: ChevronDown },
 };
 
-/** Round coloured icon followed by the severity name. */
-export function SeverityBadge({ severity }) {
+/** Round coloured icon followed by the severity name (colour is never the only cue). */
+export function SeverityBadge({ severity, className }) {
   const { T } = useTranslation();
   const key = String(severity || 'LOW').toUpperCase();
-  const { bg, Icon } = SEVERITY[key] || SEVERITY.LOW;
+  const known = Boolean(SEVERITY[key]);
+  const { bg, fg, Icon } = SEVERITY[key] || SEVERITY.LOW;
   return (
-    <span className="inline-flex items-center gap-2 text-sm text-ink whitespace-nowrap">
-      <span className={clsx('w-4 h-4 rounded-full text-white flex items-center justify-center shrink-0', bg)} aria-hidden>
+    <span className={clsx('inline-flex items-center gap-2 text-sm text-ink whitespace-nowrap', className)}>
+      <span className={clsx('w-4 h-4 rounded-full flex items-center justify-center shrink-0', bg, fg)} aria-hidden>
         <Icon className="w-3 h-3" strokeWidth={3} />
       </span>
-      {T[`severity_${key}`] || key}
+      {T[`severity_${key}`] || (known ? key : severity || key)}
     </span>
   );
 }

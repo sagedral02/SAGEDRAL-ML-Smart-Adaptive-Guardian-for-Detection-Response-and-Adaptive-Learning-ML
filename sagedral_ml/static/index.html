@@ -3,15 +3,23 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="color-scheme" content="light" />
+    <meta name="color-scheme" content="light dark" />
+    <script>
+      // Stamp the saved theme before first paint (no light flash on dark).
+      try {
+        var m = localStorage.getItem('sagedral_theme');
+        var d = m === 'dark' || ((!m || m === 'system') && matchMedia('(prefers-color-scheme: dark)').matches);
+        document.documentElement.dataset.theme = d ? 'dark' : 'light';
+      } catch (e) {}
+    </script>
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <title>SAGEDRAL-ML</title>
-    <script type="module" crossorigin src="/assets/index-BH_r-_AD.js"></script>
+    <script type="module" crossorigin src="/assets/index-CLYYwybh.js"></script>
     <link rel="modulepreload" crossorigin href="/assets/react-09r0JwNi.js">
-    <link rel="modulepreload" crossorigin href="/assets/charts-BVaE4F3f.js">
-    <link rel="stylesheet" crossorigin href="/assets/index-DAUE_lNW.css">
+    <link rel="modulepreload" crossorigin href="/assets/charts-D4En2ct3.js">
+    <link rel="stylesheet" crossorigin href="/assets/index-Eq81qv46.css">
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root"></div>
   </body>
 </html>

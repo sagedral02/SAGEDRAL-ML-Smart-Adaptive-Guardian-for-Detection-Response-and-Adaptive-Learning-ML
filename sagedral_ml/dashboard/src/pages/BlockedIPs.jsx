@@ -1,15 +1,15 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import toast from 'react-hot-toast';
-import { Ban, Plus, RefreshCw, ShieldCheck, Trash2 } from 'lucide-react';
+import { Ban, Clock, History, Plus, RefreshCw, Search, ShieldCheck, Trash2, UserRound, Zap } from 'lucide-react';
 import { addWhitelist, blockIP, getBlockedIPs, getConfig, getWhitelist, removeWhitelist, unblockIP } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
 import {
-  Badge, Button, Card, ConfirmDialog, DataTable, EmptyState, Field, Input, Modal, PageHeader, Select, Tabs,
+  Badge, Button, Card, ConfirmDialog, DataTable, EmptyState, Field, Input, Modal, PageHeader, Select, Stat, Tabs, Toolbar,
 } from '../components/ui';
 import { useTranslation } from '../i18n/hook';
 import { apiErrorMessage } from '../lib/errors';
-import { formatDateTime, formatRelative } from '../lib/format';
+import { formatDateTime, formatDuration, formatNumber, formatRelative } from '../lib/format';
 
 const IP_PATTERN = /^[0-9a-fA-F:.]+(\/\d{1,3})?$/;
 const DURATIONS = [
@@ -19,6 +19,76 @@ const DURATIONS = [
   [604800, 'duration_7d'],
   [0, 'duration_perm'],
 ];
+const AUTO_REASON = /^Auto-blocked:\s*(.+)$/i;
+const EXPIRING_SOON = 3600;
+
+/** Attack class of a system block ("Auto-blocked: PortScan"); null for manual reasons. */
+function attackOf(row) {
+  const match = AUTO_REASON.exec(row.reason || '');
+  return match ? match[1].trim() : null;
+}
+
+function matches(row, query) {
+  if (!query) return true;
+  const q = query.trim().toLowerCase();
+  return row.ip.includes(q) || (row.reason || '').toLowerCase().includes(q) || (row.blocked_by || '').toLowerCase().includes(q);
+}
+
+/** Re-render every 30 s so remaining-time cells stay current. */
+function useNow(intervalMs = 30000) {
+  const [now, setNow] = useState(() => Date.now() / 1000);
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now() / 1000), intervalMs);
+    return () => clearInterval(timer);
+  }, [intervalMs]);
+  return now;
+}
+
+function SourceBadge({ row }) {
+  const { T } = useTranslation();
+  if (row.blocked_by === 'system') {
+    return (
+      <Badge tone="accent" title={T.block_source_auto_hint}>
+        <Zap className="w-3 h-3" aria-hidden />
+        {T.block_source_auto}
+      </Badge>
+    );
+  }
+  return (
+    <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+      <Badge>
+        <UserRound className="w-3 h-3" aria-hidden />
+        {T.block_source_manual}
+      </Badge>
+      {row.blocked_by && row.blocked_by !== 'manual' && <span className="text-xs text-muted">{row.blocked_by}</span>}
+    </span>
+  );
+}
+
+function AttackCell({ row }) {
+  const { T } = useTranslation();
+  const attack = attackOf(row);
+  return attack ? <Badge className="mono">{attack}</Badge> : <span className="text-muted">{T.empty_dash}</span>;
+}
+
+function ReasonCell({ row }) {
+  const { T } = useTranslation();
+  const text = attackOf(row) ? T.reason_auto_detected : row.reason;
+  return (
+    <span className="block max-w-[18rem] truncate text-muted" title={row.reason || ''}>
+      {text || T.empty_dash}
+    </span>
+  );
+}
+
+function TimeCell({ value }) {
+  return (
+    <span className="block whitespace-nowrap">
+      <span className="mono text-ink">{formatDateTime(value)}</span>
+      <span className="block text-xs text-muted">{formatRelative(value)}</span>
+    </span>
+  );
+}
 
 function BlockModal({ open, onClose, onDone }) {
   const { t, T } = useTranslation();
@@ -168,6 +238,7 @@ export function BlockedIPs() {
   const { canRespond, isAdmin } = useAuth();
   const [params, setParams] = useSearchParams();
   const tab = ['whitelist', 'history'].includes(params.get('tab')) ? params.get('tab') : 'blocked';
+  const now = useNow();
   const [blocked, setBlocked] = useState([]);
   const [history, setHistory] = useState([]);
   const [whitelist, setWhitelist] = useState([]);
@@ -187,7 +258,7 @@ export function BlockedIPs() {
       const [b, w] = await Promise.all([getBlockedIPs({ include_inactive: true }), getWhitelist()]);
       const all = b.data || [];
       setBlocked(all.filter((row) => row.is_active !== false));
-      setHistory(all.filter((row) => row.is_active === false));
+      setHistory(all.filter((row) => row.is_active === false).sort((x, y) => (y.blocked_at || 0) - (x.blocked_at || 0)));
       setWhitelist(w.data || []);
       setError(null);
       getConfig()
@@ -204,10 +275,14 @@ export function BlockedIPs() {
     load();
   }, [load]);
 
-  const filteredBlocked = useMemo(
-    () => blocked.filter((row) => !query || row.ip.includes(query.trim()) || (row.reason || '').toLowerCase().includes(query.toLowerCase())),
-    [blocked, query]
-  );
+  const filteredBlocked = useMemo(() => blocked.filter((row) => matches(row, query)), [blocked, query]);
+  const filteredHistory = useMemo(() => history.filter((row) => matches(row, query)), [history, query]);
+
+  const kpis = useMemo(() => {
+    const auto = blocked.filter((row) => row.blocked_by === 'system').length;
+    const expiring = blocked.filter((row) => row.auto_unblock_at && row.auto_unblock_at - now <= EXPIRING_SOON).length;
+    return { active: blocked.length, auto, manual: blocked.length - auto, expiring };
+  }, [blocked, now]);
 
   const whitelistRows = useMemo(
     () => [
@@ -231,16 +306,43 @@ export function BlockedIPs() {
     }
   };
 
+  const ipColumn = {
+    key: 'ip',
+    header: T.col_ip,
+    render: (r) => (
+      <Link to={`/alerts?src_ip=${encodeURIComponent(r.ip)}`} className="mono link" title={T.blocked_view_alerts}>
+        {r.ip}
+      </Link>
+    ),
+  };
+
   const blockedColumns = [
-    { key: 'ip', header: T.col_ip, render: (r) => <span className="mono">{r.ip}</span> },
-    { key: 'at', header: T.col_blocked_at, render: (r) => <span className="text-muted whitespace-nowrap" title={formatDateTime(r.blocked_at)}>{formatRelative(r.blocked_at)}</span> },
+    ipColumn,
+    { key: 'attack', header: T.col_attack, render: (r) => <AttackCell row={r} /> },
+    { key: 'reason', header: T.col_reason, render: (r) => <ReasonCell row={r} /> },
+    { key: 'source', header: T.col_block_source, render: (r) => <SourceBadge row={r} /> },
+    { key: 'at', header: T.col_blocked_at, render: (r) => <TimeCell value={r.blocked_at} /> },
     {
       key: 'exp',
       header: T.col_expires,
-      render: (r) => (r.auto_unblock_at ? <span className="mono text-muted">{formatDateTime(r.auto_unblock_at)}</span> : <Badge>{T.blocked_permanent}</Badge>),
+      render: (r) => (r.auto_unblock_at ? <span className="mono text-muted whitespace-nowrap">{formatDateTime(r.auto_unblock_at)}</span> : <Badge>{T.blocked_permanent}</Badge>),
     },
-    { key: 'reason', header: T.col_reason, className: 'max-w-xs truncate', render: (r) => <span title={r.reason}>{r.reason || T.empty_dash}</span> },
-    { key: 'by', header: T.col_by, render: (r) => (r.blocked_by === 'system' ? <Badge tone="accent">{T.blocked_by_system}</Badge> : <Badge>{r.blocked_by}</Badge>) },
+    {
+      key: 'remaining',
+      header: T.col_block_remaining,
+      render: (r) => {
+        if (!r.auto_unblock_at) return <span className="text-muted">{T.empty_dash}</span>;
+        const left = r.auto_unblock_at - now;
+        if (left <= 0) return <span className="text-muted">{T.remaining_due}</span>;
+        const soon = left <= EXPIRING_SOON;
+        return (
+          <span className={soon ? 'inline-flex items-center gap-1.5 tabular-nums text-warn whitespace-nowrap' : 'tabular-nums text-ink whitespace-nowrap'}>
+            {soon && <Clock className="w-3.5 h-3.5" aria-hidden />}
+            {formatDuration(left)}
+          </span>
+        );
+      },
+    },
     ...(canRespond
       ? [{
           key: 'actions',
@@ -255,27 +357,49 @@ export function BlockedIPs() {
       : []),
   ];
 
-  const filteredHistory = useMemo(
-    () => history.filter((row) => !query || row.ip.includes(query.trim()) || (row.reason || '').toLowerCase().includes(query.toLowerCase())),
-    [history, query]
-  );
+  // The DB keeps the scheduled release, not the actual one: a block that went
+  // inactive before its schedule (or had none) was released by an operator.
+  const releaseOf = (r) => (r.auto_unblock_at && r.auto_unblock_at <= now ? { manual: false, at: r.auto_unblock_at } : { manual: true, at: null });
 
   const historyColumns = [
-    { key: 'ip', header: T.col_ip, render: (r) => <span className="mono">{r.ip}</span> },
-    { key: 'at', header: T.col_blocked_at, render: (r) => <span className="mono text-muted whitespace-nowrap">{formatDateTime(r.blocked_at)}</span> },
+    ipColumn,
+    { key: 'attack', header: T.col_attack, render: (r) => <AttackCell row={r} /> },
+    { key: 'reason', header: T.col_reason, render: (r) => <ReasonCell row={r} /> },
+    { key: 'source', header: T.col_block_source, render: (r) => <SourceBadge row={r} /> },
+    { key: 'at', header: T.col_blocked_at, render: (r) => <TimeCell value={r.blocked_at} /> },
     {
       key: 'end',
-      header: T.col_expires, // DB keeps the scheduled auto-unblock time, not the actual release time
-      render: (r) => (r.auto_unblock_at ? <span className="mono text-muted whitespace-nowrap">{formatDateTime(r.auto_unblock_at)}</span> : <span className="text-muted">{T.empty_dash}</span>),
+      header: T.col_released,
+      render: (r) => {
+        const release = releaseOf(r);
+        return release.at ? <TimeCell value={release.at} /> : <span className="text-muted" title={T.history_manual_time_hint}>{T.history_time_unknown}</span>;
+      },
     },
-    { key: 'reason', header: T.col_reason, className: 'max-w-xs truncate', render: (r) => <span title={r.reason}>{r.reason || T.empty_dash}</span> },
-    { key: 'by', header: T.col_by, render: (r) => (r.blocked_by === 'system' ? <Badge tone="accent">{T.blocked_by_system}</Badge> : <Badge>{r.blocked_by}</Badge>) },
-    { key: 'status', header: T.col_status, render: () => <Badge tone="ok">{T.status_released}</Badge> },
+    {
+      key: 'duration',
+      header: T.col_block_duration,
+      render: (r) => {
+        const release = releaseOf(r);
+        return release.at ? <span className="tabular-nums">{formatDuration(release.at - r.blocked_at)}</span> : <span className="text-muted">{T.empty_dash}</span>;
+      },
+    },
+    {
+      key: 'status',
+      header: T.col_status,
+      render: (r) => (releaseOf(r).manual
+        ? <Badge dot>{T.history_released_manual}</Badge>
+        : <Badge tone="ok" dot>{T.history_released_auto}</Badge>),
+    },
   ];
 
   const whitelistColumns = [
     { key: 'ip', header: T.whitelist_entry, render: (r) => <span className="mono">{r.ip}</span> },
     { key: 'note', header: T.whitelist_note, render: (r) => <span className="text-muted">{r.note || T.empty_dash}</span> },
+    {
+      key: 'kind',
+      header: T.col_block_source,
+      render: (r) => (r.kind === 'protected' ? <Badge tone="accent">{T.whitelist_kind_config}</Badge> : <Badge>{T.whitelist_kind_manual}</Badge>),
+    },
     ...(isAdmin
       ? [{
           key: 'actions',
@@ -288,6 +412,13 @@ export function BlockedIPs() {
         }]
       : []),
   ];
+
+  const search = (
+    <div className="relative w-full max-w-xs">
+      <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-4 h-4 text-muted pointer-events-none" aria-hidden />
+      <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder={T.blocked_search} className="pl-8" aria-label={T.blocked_search} />
+    </div>
+  );
 
   return (
     <>
@@ -303,6 +434,19 @@ export function BlockedIPs() {
         }
       />
 
+      <div className="grid grid-cols-2 xl:grid-cols-4 gap-4 mb-4">
+        <Stat label={T.blocked_kpi_active} value={formatNumber(kpis.active)} hint={T.stat_blocked_hint} icon={Ban} />
+        <Stat label={T.blocked_kpi_auto} value={formatNumber(kpis.auto)} hint={T.blocked_kpi_auto_hint} icon={Zap} />
+        <Stat label={T.blocked_kpi_manual} value={formatNumber(kpis.manual)} hint={T.blocked_kpi_manual_hint} icon={UserRound} />
+        <Stat
+          label={T.blocked_kpi_expiring}
+          value={formatNumber(kpis.expiring)}
+          tone={kpis.expiring ? 'warn' : undefined}
+          hint={t('blocked_kpi_history', { count: history.length })}
+          icon={Clock}
+        />
+      </div>
+
       <Tabs
         value={tab}
         onChange={(value) => setParams(value === 'blocked' ? {} : { tab: value })}
@@ -315,26 +459,20 @@ export function BlockedIPs() {
 
       {tab === 'history' ? (
         <Card flush>
-          <div className="p-4 border-b border-line flex flex-wrap items-center justify-between gap-3">
-            <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder={T.blocked_search} className="max-w-xs" />
-            <span className="text-sm text-muted">{T.history_hint}</span>
-          </div>
+          <Toolbar aside={<span className="max-w-md">{T.history_hint}</span>}>{search}</Toolbar>
           <DataTable
             columns={historyColumns}
             rows={filteredHistory}
-            rowKey={(r) => `h:${r.ip}:${r.blocked_at}`}
+            rowKey={(r) => `h:${r.id ?? r.ip}:${r.blocked_at}`}
             loading={loading}
             error={error}
             onRetry={load}
-            empty={<EmptyState title={T.history_empty} />}
+            empty={<EmptyState icon={History} title={query ? T.blocked_no_match : T.history_empty} />}
           />
         </Card>
       ) : tab === 'blocked' ? (
         <Card flush>
-          <div className="p-4 border-b border-line flex flex-wrap items-center justify-between gap-3">
-            <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder={T.blocked_search} className="max-w-xs" />
-            {!canRespond && <span className="text-sm text-muted">{T.readonly_hint}</span>}
-          </div>
+          <Toolbar aside={canRespond ? t('blocked_showing', { shown: filteredBlocked.length, total: blocked.length }) : T.readonly_hint}>{search}</Toolbar>
           <DataTable
             columns={blockedColumns}
             rows={filteredBlocked}
@@ -342,12 +480,22 @@ export function BlockedIPs() {
             loading={loading}
             error={error}
             onRetry={load}
-            empty={<EmptyState icon={ShieldCheck} title={T.blocked_empty} />}
+            empty={
+              <EmptyState icon={ShieldCheck} title={query ? T.blocked_no_match : T.blocked_empty}>
+                {!query && history.length > 0 && (
+                  <button type="button" className="link" onClick={() => setParams({ tab: 'history' })}>
+                    {t('blocked_empty_history', { count: history.length })}
+                  </button>
+                )}
+              </EmptyState>
+            }
           />
         </Card>
       ) : (
         <Card flush>
-          <p className="p-4 border-b border-line text-sm text-muted">{T.whitelist_hint}</p>
+          <Toolbar>
+            <p className="text-sm text-muted">{T.whitelist_hint}</p>
+          </Toolbar>
           <DataTable
             columns={whitelistColumns}
             rows={whitelistRows}
@@ -355,7 +503,7 @@ export function BlockedIPs() {
             loading={loading}
             error={error}
             onRetry={load}
-            empty={<EmptyState title={T.whitelist_empty} />}
+            empty={<EmptyState icon={ShieldCheck} title={T.whitelist_empty} />}
           />
         </Card>
       )}

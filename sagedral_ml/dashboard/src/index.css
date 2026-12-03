@@ -2,10 +2,79 @@
 @tailwind components;
 @tailwind utilities;
 
-@layer base {
-  html {
-    color-scheme: light;
+/* sec17.F theme tokens: RGB channels consumed by tailwind.config.js.
+   Dark values are declared for the OS preference (unless the user pinned light)
+   and for an explicit data-theme="dark" stamp set by ThemeContext. */
+:root {
+  color-scheme: light;
+  --canvas: 244 245 248;
+  --surface: 255 255 255;
+  --raised: 247 248 250;
+  --line: 226 228 234;
+  --ink: 23 25 33;
+  --muted: 98 104 119;
+  --chrome: 17 19 27;
+  --chrome-hover: 32 35 47;
+  --chrome-line: 44 48 62;
+  --chrome-ink: 196 200 214;
+  --accent: 98 80 214;
+  --accent-hover: 80 62 196;
+  --accent-ink: 88 70 204;
+  --sev-critical: 208 59 59;
+  --sev-high: 236 131 90;
+  --sev-medium: 250 178 25;
+  --sev-low: 120 126 142;
+  --ok: 22 128 61;
+  --warn: 180 105 0;
+  --bad: 200 48 48;
+  --shadow: 15 17 26;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    color-scheme: dark;
+    --canvas: 12 13 18;
+    --surface: 21 23 30;
+    --raised: 28 31 40;
+    --line: 43 47 60;
+    --ink: 231 233 239;
+    --muted: 150 156 172;
+    --chrome: 9 10 14;
+    --chrome-hover: 26 29 38;
+    --chrome-line: 36 40 52;
+    --chrome-ink: 190 195 208;
+    --accent: 116 100 228;
+    --accent-hover: 136 121 236;
+    --accent-ink: 164 154 240;
+    --sev-low: 132 138 154;
+    --ok: 74 222 128;
+    --warn: 251 191 36;
+    --bad: 248 113 113;
+    --shadow: 0 0 0;
   }
+}
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --canvas: 12 13 18;
+  --surface: 21 23 30;
+  --raised: 28 31 40;
+  --line: 43 47 60;
+  --ink: 231 233 239;
+  --muted: 150 156 172;
+  --chrome: 9 10 14;
+  --chrome-hover: 26 29 38;
+  --chrome-line: 36 40 52;
+  --chrome-ink: 190 195 208;
+  --accent: 116 100 228;
+  --accent-hover: 136 121 236;
+  --accent-ink: 164 154 240;
+  --sev-low: 132 138 154;
+  --ok: 74 222 128;
+  --warn: 251 191 36;
+  --bad: 248 113 113;
+  --shadow: 0 0 0;
+}
+
+@layer base {
   body {
     @apply bg-canvas text-ink font-sans text-sm antialiased;
   }
@@ -45,7 +114,7 @@
     @apply text-muted hover:text-ink hover:bg-raised;
   }
   .btn-danger {
-    @apply bg-bad text-white hover:bg-red-700;
+    @apply bg-[rgb(var(--sev-critical))] text-white hover:opacity-90;
   }
   .btn-icon {
     @apply h-9 w-9 px-0;
@@ -91,7 +160,7 @@
     @apply cursor-pointer hover:bg-raised;
   }
   .link {
-    @apply text-accent font-medium hover:underline;
+    @apply text-accent-ink font-medium hover:underline;
   }
   .mono {
     @apply font-mono text-[13px];
