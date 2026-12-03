@@ -856,6 +856,8 @@ bash scripts/testing/report_finding.sh --role LNX --scenario "SYN Flood" --statu
 
 - `[2026-12-03] [WIN/DEV]` **Bukti deteksi alert kini disimpan di DB (drawer storyline tak lagi bergantung WebSocket).** Akar: skema `alerts` awal hanya menyimpan skor akhir; `ml_attack_class`/`class_confidence`/`model_version`, sub-skor signature & flag behaviour tak pernah ditulis, dan `feature_vector_json` sebenarnya SUDAH tersimpan tapi tidak dikembalikan `to_dict()`/`AlertItem`. Fix: migrasi `20261203_alert_evidence` (kolom `ml_attack_class`, `ml_confidence`, `ml_model_version`, `signature_score`, `behavioral`; idempoten), `pipeline._emit` mengisinya, API `/alerts` mengembalikannya + `feature_vector`; drawer langkah Desizaun tampilkan skor assinatura × bobot, skor ML × bobot, korelasi komportamentu. **UJI WSL (PostgreSQL):** pytest 299 passed; migrasi head `20261203_alert_evidence`; alert LIVE Log4Shell → `L7-LOG4J-001`, `ml_class=NORMAL conf=0.997`, `sig=0.75`, `beh=False`, 28 fitur. Alert lama: detail paket muncul (10/10 punya vektor); kelas/confidence ML lama = kosong (tak pernah direkam, tak bisa dipulihkan).
 
+- `[2026-12-03] [WIN/DEV]` **F-008 DITUTUP — keputusan pemilik 2026-12-03: behaviour spesifik (BEH-001/002/003/005) boleh BLOCK di bawah `block_threshold`; volume umum BEH-004 hanya ALERT kecuali ML mengkorroborasi atau skor ≥ `block_threshold`; atur via `[decision].alert_only_behavior_rules`.** Alasan: rule spesifik = bukti pola serangan (contoh S2c PortScan diblok walau skor ML rendah); volume umum memicu FP pada host sibuk (NAT, BitTorrent, update) — persis kasus ICMP F-008. Pengaman tetap: whitelist, sumber spoofed → ALERT, auto-unblock 1 jam, eskalasi strike. Tidak ada perubahan kode (sudah aktif sejak `1239e2b`).
+
 ### 13.6 Temuan Testing
 
 > Diisi oleh `scripts/testing/report_finding.sh` (atau manual dengan format sama). Satu blok per temuan, nomor `F-xxx` naik terus; jangan hapus temuan lama — ubah status tindak lanjutnya saja.
@@ -1151,9 +1153,9 @@ Nov 28 19:21:29 gaio-Aspire-A515-56 NetworkManager[903]: <info>  [1795861289.021
 
 </details>
 
-#### F-008 ❌ FAIL — IPS — benign ICMP di-block sbg BruteForce pada skor 0.44 < block_threshold 0.7
+#### F-008 ✅ FIXED (awal ❌ FAIL) — IPS — benign ICMP di-block sbg BruteForce pada skor 0.44 < block_threshold 0.7
 - **Waktu:** 2026-11-28 19:51 · **Oleh:** LNX · **Severity:** high · **Commit:** `caabcc0`
-- **Status tindak lanjut:** OPEN
+- **Status tindak lanjut:** FIXED (`1239e2b`; keputusan pemilik 2026-12-03: behaviour spesifik (BEH-001/002/003/005) boleh BLOCK di bawah `block_threshold`; volume umum BEH-004 hanya ALERT kecuali ML mengkorroborasi atau skor ≥ `block_threshold`; atur via `[decision].alert_only_behavior_rules`)
 - **Temuan:** IP attacker 192.168.88.245 (ping/tracert verifikasi WIN, flow ICMP dst_port=0) di-auto-block 19:38:38 sebagai BruteForce dengan final_score 0.44 — PADAHAL decision.block_threshold=0.7. Dua masalah: (1) benign ICMP salah klasifikasi BruteForce (F-005 residual FP + behaviour BEH-003?); (2) BLOCK terjadi di bawah block_threshold → kemungkinan jalur behaviour/strike-escalation memaksa block tanpa menghormati block_threshold, atau require_corroboration meloloskan HIGH behaviour. Perlu ditinjau agent pengembang: behavior.py BEH-003 (brute force) tidak seharusnya kena ICMP dst_port 0; dan decision_engine harus hormati block_threshold atau dokumentasikan override. MITIGASI sesi uji: 192.168.88.245 ditambah ke [ips].whitelist (aman: serangan S2-S5 pakai spoofed IP, bukan 88.245), service restart, blocklist kini kosong, DB is_active=0.
 
 <details><summary>Log / bukti</summary>
@@ -1284,7 +1286,7 @@ Normal FP 1.1% · DDoS 99.7% · PortScan 99.8% · BruteForce 99.5% · DoS_Slowlo
 2. **F-010/F-013/F-014**: korelasi per-DESTINASI multi-protokol + scan terdistribusi + brute force lintas-source.
 3. **F-015**: oversample/augment Botnet+Infiltration; data sintetis utk Exfiltration; kalibrasi threshold.
 4. **F-016/F-018**: inspeksi payload L7 untuk kelas berbasis-konten.
-5. **F-008**: tinjau block-vs-threshold di jalur behaviour.
+5. ~~**F-008**: tinjau block-vs-threshold di jalur behaviour.~~ ✅ diputuskan 2026-12-03 (§13.6 F-008).
 
 **Tool uji tersedia:** `capture_session.sh`, `report_finding.sh`, `eval_model_fp.py`, `eval_all_classes.py`, `lab_prepare.sh`, `mikrotik_api.py`, `victim_server.py`, `attack_*.py`.
 
@@ -1398,7 +1400,7 @@ Normal FP 1.1% · DDoS 99.7% · PortScan 99.8% · BruteForce 99.5% · DoS_Slowlo
 - **Realtime chart** backend sudah tahan lompatan jam (§17.D ✅).
 
 ### 18.B — WAJIB sebelum produksi (urut; dengan kriteria terima)
-> **Status 2026-12-01 (diuji di WSL Ubuntu 26.04, Python sistem 3.14):** #1 ✅ TERBUKTI di mesin bersih (§13.5 2026-12-01) · #6 ✅ (notifikasi persisten, riwayat blokir, drift informatif, grafik label relatif) · #9 ✅ cabang PostgreSQL uninstall/backup + F-001 (kode service di `/opt/sagedral-ml/src`). **Sisa:** #3 butuh dataset CICIDS 2017+2018 di mesin uji · #4/#5 retest LIVE S2/S4/S5/S6c butuh lab fisik · ~~#7 redesign penuh~~ ✅ 2026-12-03 · ~~#8 L7~~ ✅ (`21b8221`, uji LIVE WSL 2026-12-03) · F-008 keputusan pemilik.
+> **Status 2026-12-01 (diuji di WSL Ubuntu 26.04, Python sistem 3.14):** #1 ✅ TERBUKTI di mesin bersih (§13.5 2026-12-01) · #6 ✅ (notifikasi persisten, riwayat blokir, drift informatif, grafik label relatif) · #9 ✅ cabang PostgreSQL uninstall/backup + F-001 (kode service di `/opt/sagedral-ml/src`). **Sisa:** #3 butuh dataset CICIDS 2017+2018 di mesin uji · #4/#5 retest LIVE S2/S4/S5/S6c butuh lab fisik · ~~#7 redesign penuh~~ ✅ 2026-12-03 · ~~#8 L7~~ ✅ (`21b8221`, uji LIVE WSL 2026-12-03) · ~~F-008~~ ✅ diputuskan pemilik 2026-12-03 (BEH-004 alert-only).
 1. **[Installer SEKALI-RUN — keputusan pemilik] satu `install.sh` first-run = seluruh sistem siap.** Satu perintah memasang SEMUA yang diperlukan tanpa langkah manual lanjutan: (a) semua paket sistem (python3-venv/dev, build-essential, libpcap, nftables, tcpdump, dll — sudah ada); (b) **PostgreSQL native** (apt) + buat role/db + `config backend=postgresql` + **driver Python `pip install -e ".[postgres]"` (asyncpg+psycopg2)** — §17.E; (c) semua dependency Python (requirements + package editable); (d) `database migrate` (alembic head); (e) `model init` (model siap); (f) nftables + sysctl + systemd + logrotate (sudah ada); (g) seed admin + tulis kredensial ke file rahasia. **Default DB = PostgreSQL untuk produksi** (SQLite tetap opsi `--db sqlite` untuk dev). Idempoten & aman diulang. **Kriteria terima: di mesin BERSIH, `sudo bash install.sh` satu kali → service active, `/healthz` ok, dashboard login jalan, DB PostgreSQL termigrasi & terisi, model loaded — TANPA langkah manual tambahan.**
 2. **[Keamanan]** Review `config.toml` perms (0640 root:sagedral — sudah), rahasia tak masuk repo (sudah: `.gitignore`/file secret). Set `listen_addresses=localhost` + `scram-sha-256` PG. Opsional: isi `[auth].secret_key` manual (≥32 char) untuk multi-node konsisten.
 3. **[Model] Retrain 100k/kelas (CICIDS2017+2018, §17.J) + ketidakseimbangan + ADAPTIF auto-retrain-on-drift (F-005/F-015, §14.4, §14.5)** — Kriteria: `eval_all_classes.py` Botnet/Infiltration naik; `eval_model_fp.py` FP lab turun; PSI (§17.B) turun < limit setelah baseline.
@@ -1407,7 +1409,7 @@ Normal FP 1.1% · DDoS 99.7% · PortScan 99.8% · BruteForce 99.5% · DoS_Slowlo
 6. **[Dashboard] Notifikasi persisten + riwayat blokir + penjelasan drift + realtime frontend (§17.A/B/C/D-sisa)** — butuh `node`/rebuild. Kriteria: alert masuk saat tab aktif muncul & tersimpan; Blocked IPs tampilkan riwayat; drift informatif; grafik live label relatif.
 7. **[UI] Redesign SentinelOne-grade (§17.F)** — skill `dataviz`+`artifact-design`; anti-slop. ✅ 2026-12-03 (lihat §13.5).
 8. **[Payload] Inspeksi L7 untuk WebAttack (F-016/F-018)** — opsional/berat; atau terima deteksi berbasis flow.
-9. **[Ops] Cabang PostgreSQL di `uninstall.sh` & `backup create/restore`** (`pg_dump`/`pg_restore`). Unit systemd: unit repo (`User=sagedral`,`ProtectHome=true`) vs repo di `/home` (F-001) → clone ke `/opt/sagedral-ml/src` saat produksi. Capture fallback interface (F-006): jangan auto-pindah ke bridge docker bila `capture.interface` eksplisit. Block-below-threshold (F-008): tinjau jalur behaviour vs `block_threshold`.
+9. **[Ops] Cabang PostgreSQL di `uninstall.sh` & `backup create/restore`** (`pg_dump`/`pg_restore`). Unit systemd: unit repo (`User=sagedral`,`ProtectHome=true`) vs repo di `/home` (F-001) → clone ke `/opt/sagedral-ml/src` saat produksi. Capture fallback interface (F-006): jangan auto-pindah ke bridge docker bila `capture.interface` eksplisit. ~~Block-below-threshold (F-008)~~ ✅ diputuskan 2026-12-03.
 
 ### 18.C — Verdict hand-off
 **peskiza.md SIAP di-hand-off** sebagai dokumen kerja tunggal: §1–12 (lab/topologi), §13 (koordinasi+F-001..F-018), §14 (arsitektur+roadmap), §15 (metode serangan), §16 (hasil S1–S7), §17 (analisis dashboard+plan), §18 (checklist produksi ini). **Agent pengembang: `git pull`, kerjakan §18.B berurutan (mulai #1 PostgreSQL), centang kriteria terima, catat progres di §13.5 + commit/push.** SQLite tetap jalan sampai #1 selesai → tanpa downtime saat transisi.
