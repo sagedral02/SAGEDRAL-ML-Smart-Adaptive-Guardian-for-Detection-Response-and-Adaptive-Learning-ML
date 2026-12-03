@@ -81,6 +81,36 @@ async def test_get_alerts_filters_status_and_action(async_session):
 
 
 @pytest.mark.asyncio
+async def test_alert_evidence_round_trip(async_session):
+    """ML class/confidence, sub-scores and the feature vector survive a reload."""
+    await crud.create_alert(async_session, {
+        "alert_id": "ev-1", "timestamp": time.time(), "src_ip": "192.168.88.245",
+        "dst_ip": "192.168.20.50", "dst_port": 80, "protocol": "TCP",
+        "attack_type": "WebAttack", "severity": "HIGH", "final_score": 0.62,
+        "action_taken": "ALERTED", "signature_matched": ["L7-SQLI-001"],
+        "ml_anomaly_score": 0.41, "feature_vector": {"total_fwd_packets": 6, "syn_flag_count": 1},
+        "ml_attack_class": "WebAttack", "ml_confidence": 0.88, "ml_model_version": "1.0.x",
+        "signature_score": 0.75, "behavioral": False,
+    })
+    alerts, _ = await crud.get_alerts(async_session)
+    row = alerts[0].to_dict()
+    assert row["feature_vector"] == {"total_fwd_packets": 6, "syn_flag_count": 1}
+    assert row["ml_attack_class"] == "WebAttack"
+    assert row["ml_confidence"] == 0.88
+    assert row["ml_model_version"] == "1.0.x"
+    assert row["signature_score"] == 0.75
+    assert row["behavioral"] is False
+
+    # Rows written before the evidence columns existed stay readable.
+    await crud.create_alert(async_session, {
+        "alert_id": "ev-old", "src_ip": "10.0.0.9", "dst_ip": "10.0.0.1",
+        "final_score": 0.5, "action_taken": "ALERTED",
+    })
+    old = (await crud.get_alert_by_alert_id(async_session, "ev-old")).to_dict()
+    assert old["feature_vector"] is None and old["behavioral"] is None and old["ml_attack_class"] is None
+
+
+@pytest.mark.asyncio
 async def test_block_and_unblock_ip_db(async_session):
     blocked = await crud.block_ip_db(async_session, ip="10.0.0.55", reason="Test block", duration_seconds=60)
     assert blocked.ip == "10.0.0.55"

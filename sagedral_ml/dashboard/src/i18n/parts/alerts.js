@@ -27,7 +27,7 @@ const STRINGS = {
   al_flow_bytes_split: '{fwd} ba / {bwd} fila',
   al_flow_rate: 'Razaun',
   al_flow_flags: 'Flag TCP',
-  al_flow_vector_missing: 'Detallu pakote disponível de’it ba alerta diretu (WebSocket).',
+  al_flow_vector_missing: 'Alerta ida-ne’e laiha detallu pakote ne’ebé rai iha baze dadus.',
 
   // Step 2 - detection layers
   al_step_detection: 'Lapis deteksaun',
@@ -54,6 +54,9 @@ const STRINGS = {
   al_threshold_alert: 'Alerta',
   al_threshold_block: 'Bloke',
   al_decision_class: 'Klasifikasaun finál',
+  al_decision_sig_score: 'Skór assinatura',
+  al_decision_ml_score: 'Skór ML',
+  al_decision_behavioral: 'Korelasaun komportamentu',
   al_decision_block_zone: 'Pontuasaun iha zona bloke.',
   al_decision_alert_zone: 'Pontuasaun iha zona alerta.',
   al_decision_below: 'Pontuasaun okos limite alerta (regra ka limite koneksaun mak hamosu alerta).',

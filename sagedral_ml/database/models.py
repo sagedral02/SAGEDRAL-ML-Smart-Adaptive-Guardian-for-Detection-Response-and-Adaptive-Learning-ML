@@ -40,6 +40,12 @@ class AlertModel(Base):
     src_country = Column(String(100), nullable=True, index=True)
     src_country_code = Column(String(8), nullable=True)
     feature_vector_json = Column(Text, nullable=True)
+    # Detection evidence for the alert drawer storyline (20261203_alert_evidence).
+    ml_attack_class = Column(String(50), nullable=True)
+    ml_confidence = Column(Float, nullable=True)
+    ml_model_version = Column(String(100), nullable=True)
+    signature_score = Column(Float, nullable=True)
+    behavioral = Column(Integer, nullable=True)  # 1 = behaviour correlation contributed
     status = Column(String(20), default="open", index=True)  # open, closed, investigated
     feedback_label = Column(String(30), nullable=True, index=True)
     feedback_notes = Column(Text, nullable=True)
@@ -59,6 +65,12 @@ class AlertModel(Base):
                 sig_matched = json.loads(self.signature_matched)
             except Exception:
                 sig_matched = [self.signature_matched]
+        feature_vector = None
+        if self.feature_vector_json:
+            try:
+                feature_vector = json.loads(self.feature_vector_json)
+            except Exception:
+                feature_vector = None
         return {
             "id": self.id,
             "alert_id": self.alert_id,
@@ -78,6 +90,12 @@ class AlertModel(Base):
             "total_bytes": self.total_bytes,
             "src_country": self.src_country,
             "src_country_code": self.src_country_code,
+            "feature_vector": feature_vector if isinstance(feature_vector, dict) else None,
+            "ml_attack_class": self.ml_attack_class,
+            "ml_confidence": self.ml_confidence,
+            "ml_model_version": self.ml_model_version,
+            "signature_score": self.signature_score,
+            "behavioral": None if self.behavioral is None else bool(self.behavioral),
             "status": self.status or "open",
             "feedback_label": self.feedback_label,
             "feedback_notes": self.feedback_notes,

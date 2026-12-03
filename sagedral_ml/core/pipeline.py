@@ -188,6 +188,11 @@ class DetectionPipeline:
             name: vector.get(name, 0.0) for name in self.ml_engine.feature_names
         }
         alert["ml_model_version"] = ml_result.model_version
+        # Evidence kept with the alert so the drawer can explain it later, not only live.
+        alert["ml_attack_class"] = ml_result.attack_class
+        alert["ml_confidence"] = ml_result.class_confidence
+        alert["signature_score"] = sig_result.signature_score
+        alert["behavioral"] = bool(getattr(sig_result, "behavioral", False))
         country_name, country_code = (None, None)
         if self.geoip is not None:
             country_name, country_code = self.geoip.country(flow.src_ip)

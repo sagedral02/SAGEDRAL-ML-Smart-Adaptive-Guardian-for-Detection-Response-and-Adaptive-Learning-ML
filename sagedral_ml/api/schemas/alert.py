@@ -2,7 +2,7 @@
 Pydantic schemas for Alert API resources.
 """
 
-from typing import List, Optional
+from typing import Any, Dict, List, Optional
 from pydantic import BaseModel, Field
 
 
@@ -24,6 +24,12 @@ class AlertItem(BaseModel):
     total_bytes: Optional[int] = None
     src_country: Optional[str] = None
     src_country_code: Optional[str] = None
+    feature_vector: Optional[Dict[str, Any]] = None
+    ml_attack_class: Optional[str] = None
+    ml_confidence: Optional[float] = None
+    ml_model_version: Optional[str] = None
+    signature_score: Optional[float] = None
+    behavioral: Optional[bool] = None
     status: Optional[str] = "open"
     feedback_label: Optional[str] = None
     feedback_notes: Optional[str] = None

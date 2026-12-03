@@ -57,6 +57,11 @@ async def create_alert(db: AsyncSession, alert_data: Dict[str, Any]) -> AlertMod
         )
         if alert_data.get("feature_vector") is not None
         else None,
+        ml_attack_class=alert_data.get("ml_attack_class"),
+        ml_confidence=alert_data.get("ml_confidence"),
+        ml_model_version=alert_data.get("ml_model_version"),
+        signature_score=alert_data.get("signature_score"),
+        behavioral=None if alert_data.get("behavioral") is None else int(bool(alert_data.get("behavioral"))),
         status=alert_data.get("status", "open"),
     )
     db.add(alert)

@@ -195,6 +195,19 @@ function DecisionStep({ alert, config }) {
       <div className="mt-3">
         <Facts
           items={[
+            isNum(alert.signature_score) && [
+              T.al_decision_sig_score,
+              <span className="mono">
+                {formatPercent(alert.signature_score)} × {config.weightSignature.toFixed(1)}
+              </span>,
+            ],
+            isNum(alert.ml_anomaly_score) && [
+              T.al_decision_ml_score,
+              <span className="mono">
+                {formatPercent(alert.ml_anomaly_score)} × {config.weightMl.toFixed(1)}
+              </span>,
+            ],
+            typeof alert.behavioral === 'boolean' && [T.al_decision_behavioral, alert.behavioral ? T.yes : T.no],
             [T.al_decision_class, <span className="mono">{alert.attack_type || T.empty_dash}</span>],
             [T.col_severity, <SeverityBadge severity={alert.severity} />],
           ]}

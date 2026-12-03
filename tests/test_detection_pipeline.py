@@ -500,6 +500,11 @@ def test_sqli_request_alerts_as_webattack_via_l7():
     assert "L7-SQLI-001" in alert["signature_matched"]
     # HIGH without ML/behaviour corroboration: alert, not block (decision rules).
     assert alert["action_taken"] == "ALERTED"
+    # Evidence persisted with the alert for the drawer storyline.
+    assert alert["signature_score"] > 0
+    assert alert["behavioral"] is False
+    assert "ml_attack_class" in alert and "ml_confidence" in alert
+    assert alert["feature_vector"]["total_fwd_packets"] >= 1
 
 
 def test_benign_http_request_does_not_alert():
