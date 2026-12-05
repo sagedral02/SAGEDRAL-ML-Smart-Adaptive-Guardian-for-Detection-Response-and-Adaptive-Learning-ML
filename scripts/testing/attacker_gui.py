@@ -26,6 +26,17 @@ Skenario (ref peskiza.md §15/§16):
   S5b Brute Force SATU SUMBER        -> BruteForce -> BLOCK (SIG-005/006+BEH-003)
   S6  DoS Slowloris                  -> DoS_Slowloris (ML)          [socket nyata]
   S7  Web Attack (SQLi/XSS/traversal)-> WebAttack (ML)              [HTTP nyata]
+  S8  Botnet beacon C2               -> Botnet                      [HTTP nyata]
+  S9  Infiltration (recon internal)  -> Infiltration                [socket nyata]
+  S10 Exfiltration (upload+DNS)      -> Exfiltration                [HTTP/UDP nyata]
+  S11 HTTP Flood / S12 Connect Scan / S13 Brute Force login -> DDoS / PortScan /
+      BruteForce TANPA scapy (IP asli).
+
+TAB "Kampanye Training": trafik NORMAL realistis (diam 30 dtk -> request normal
+-> diam ...) diselingi serangan semua kelas selama durasi pilihan (menit..bulan).
+Tiap serangan dilaporkan ke Linux sebagai jendela label (POST /api/v1/campaign/
+windows, header X-Campaign-Token) -> flow terekam berlabel benar untuk training
+adaptif otomatis (sagedral_ml/data/campaign.py). Token: `sudo sagedral-ml campaign token`.
 
 CATATAN KEAMANAN: skrip spoofed memakai IP sumber PALSU acak (host asli tak
 pernah jadi sumber -> tak ikut terblokir). Skenario socket/HTTP nyata (S1/S6/S7)
@@ -230,9 +241,93 @@ SCENARIOS = {
                    "requests": ("Jumlah request", "300"),
                    "interval": ("Jeda antar-request (detik)", "0.05")},
     },
+    "S8": {
+        "name": "S8 · Botnet beacon C2 (HTTP nyata)",
+        "needs_scapy": False,
+        "expect": "Botnet. Bot 'menelepon' C2 secara berkala (interval tetap + jitter kecil): "
+                  "GET /gate.php?id=..&cmd=poll lalu POST hasil kecil. Pola periodik, payload "
+                  "kecil, banyak flow pendek berulang ke satu tujuan.",
+        "params": {"port": ("Port C2 (victim)", "80"),
+                   "duration": ("Durasi (detik)", "120"),
+                   "interval": ("Interval beacon (detik)", "5"),
+                   "jitter": ("Jitter (detik)", "1")},
+    },
+    "S9": {
+        "name": "S9 · Infiltration (recon internal, socket nyata)",
+        "needs_scapy": False,
+        "expect": "Infiltration. Host 'terkompromi' menjelajah jaringan internal: unduh payload "
+                  "dari victim, lalu probe TCP pelan ke port lateral (445/139/135/3389/22/5985) "
+                  "di subnet victim. Low-and-slow, banyak tujuan.",
+        "params": {"subnet": ("Subnet internal (CIDR)", "192.168.20.0/24"),
+                   "duration": ("Durasi (detik)", "120"),
+                   "interval": ("Jeda antar-probe (detik)", "0.2")},
+    },
+    "S10": {
+        "name": "S10 · Exfiltration (upload besar + DNS tunnel)",
+        "needs_scapy": False,
+        "expect": "Exfiltration. Data keluar dalam jumlah besar: HTTP POST potongan 60 KB "
+                  "berulang ke /upload + query UDP:53 ber-subdomain base32 panjang (DNS tunnel). "
+                  "Rasio byte keluar >> masuk.",
+        "params": {"port": ("Port HTTP (victim)", "80"),
+                   "duration": ("Durasi (detik)", "120"),
+                   "chunk_kb": ("Ukuran potongan (KB)", "60"),
+                   "interval": ("Jeda antar-upload (detik)", "0.5")},
+    },
+    "S11": {
+        "name": "S11 · HTTP Flood (socket nyata, tanpa scapy)",
+        "needs_scapy": False,
+        "expect": "DDoS (volume). Banyak koneksi HTTP singkat paralel ke victim dari IP asli. "
+                  "Varian DDoS yang tidak butuh Npcap.",
+        "params": {"port": ("Port web victim", "80"),
+                   "duration": ("Durasi (detik)", "60"),
+                   "threads": ("Thread paralel", "20")},
+    },
+    "S12": {
+        "name": "S12 · Connect Scan (socket nyata, tanpa scapy)",
+        "needs_scapy": False,
+        "expect": "PortScan. TCP connect() ke banyak port dari IP asli (3-way handshake penuh "
+                  "atau RST). Varian PortScan yang tidak butuh Npcap.",
+        "params": {"ports": ("Ports (top100 / 1-1024)", "1-1024"),
+                   "interval": ("Jeda antar-port (detik)", "0.01")},
+    },
+    "S13": {
+        "name": "S13 · Brute Force login HTTP (socket nyata)",
+        "needs_scapy": False,
+        "expect": "BruteForce. POST /login berulang dengan user/password berganti dari IP asli. "
+                  "Varian BruteForce yang tidak butuh Npcap.",
+        "params": {"port": ("Port web victim", "80"),
+                   "duration": ("Durasi (detik)", "60"),
+                   "interval": ("Jeda antar-percobaan (detik)", "0.1")},
+    },
 }
 
-SCENARIO_ORDER = ["S1", "S2", "S2c", "S3", "S3i", "S4", "S5", "S5b", "S6", "S7"]
+SCENARIO_ORDER = ["S1", "S2", "S2c", "S3", "S3i", "S4", "S5", "S5b", "S6", "S7",
+                  "S8", "S9", "S10", "S11", "S12", "S13"]
+
+# Kelas training per skenario (9 kelas SAGEDRAL-ML). "spoofed": sumber acak
+# palsu -> label lewat target; "fixed_src": param IP palsu tetap.
+SCENARIO_LABEL = {
+    "S1": ("NORMAL", False, None),
+    "S2": ("PortScan", True, None), "S2c": ("PortScan", False, "src_ip"),
+    "S3": ("DDoS", True, None), "S3i": ("DDoS", False, "src_ip"), "S4": ("DDoS", True, None),
+    "S5": ("BruteForce", True, None), "S5b": ("BruteForce", False, "src_ip"),
+    "S6": ("DoS_Slowloris", False, None), "S7": ("WebAttack", False, None),
+    "S8": ("Botnet", False, None), "S9": ("Infiltration", False, None),
+    "S10": ("Exfiltration", False, None), "S11": ("DDoS", False, None),
+    "S12": ("PortScan", False, None), "S13": ("BruteForce", False, None),
+}
+# Skenario yang dipakai kampanye per kelas (varian scapy dipakai bila tersedia).
+CLASS_SCENARIOS = {
+    "DDoS": {"scapy": ["S3", "S3i", "S4", "S11"], "plain": ["S11"]},
+    "PortScan": {"scapy": ["S2c", "S2", "S12"], "plain": ["S12"]},
+    "BruteForce": {"scapy": ["S5b", "S5", "S13"], "plain": ["S13"]},
+    "DoS_Slowloris": {"scapy": ["S6"], "plain": ["S6"]},
+    "WebAttack": {"scapy": ["S7"], "plain": ["S7"]},
+    "Botnet": {"scapy": ["S8"], "plain": ["S8"]},
+    "Infiltration": {"scapy": ["S9"], "plain": ["S9"]},
+    "Exfiltration": {"scapy": ["S10"], "plain": ["S10"]},
+}
+ATTACK_CLASSES = list(CLASS_SCENARIOS)
 
 
 def _parse_ports(spec: str):
@@ -536,6 +631,241 @@ def run_webattack(ctx: RunCtx):
     ctx.log(f"[DONE] {sent} request web-attack (harapan: WebAttack).")
 
 
+def _http(ctx, method, path, port, body=None, headers=None, timeout=4, read=4096):
+    """Satu request HTTP lewat socket (stdlib); kembalikan status atau None."""
+    try:
+        sk = socket.create_connection((ctx.target, port), timeout=timeout)
+        payload = body or b""
+        head = [f"{method} {path} HTTP/1.1", f"Host: {ctx.target}", "Connection: close"]
+        for key, value in (headers or {}).items():
+            head.append(f"{key}: {value}")
+        if payload:
+            head.append(f"Content-Length: {len(payload)}")
+        sk.sendall(("\r\n".join(head) + "\r\n\r\n").encode() + payload)
+        data = sk.recv(read)
+        sk.close()
+        line = data.split(b"\r\n", 1)[0].split()
+        return int(line[1]) if len(line) > 1 and line[1].isdigit() else 0
+    except (OSError, ValueError):
+        return None
+
+
+def run_botnet(ctx: RunCtx):
+    port = int(ctx.params["port"])
+    duration = float(ctx.params["duration"])
+    interval = float(ctx.params["interval"])
+    jitter = float(ctx.params["jitter"])
+    bot = f"bot-{random.randint(1000, 9999)}"
+    ctx.log("=" * 64)
+    ctx.log(f"BOTNET BEACON -> {ctx.target}:{port} | tiap {interval}s ±{jitter} | id {bot} | {duration:.0f}s")
+    ctx.log("=" * 64)
+    end, n = time.time() + duration, 0
+    while time.time() < end:
+        ctx.check_stop()
+        _http(ctx, "GET", f"/gate.php?id={bot}&cmd=poll&v=2.{random.randint(0, 9)}", port,
+              headers={"User-Agent": "Mozilla/4.0 (compatible; MSIE 6.0; Windows NT 5.1)"})
+        if random.random() < 0.4:  # kirim "hasil perintah" kecil
+            result = os.urandom(random.randint(64, 512)).hex().encode()
+            _http(ctx, "POST", f"/gate.php?id={bot}&cmd=result", port, body=result,
+                  headers={"Content-Type": "application/octet-stream"})
+        n += 1
+        if n % 10 == 0:
+            ctx.log(f"  [+] {n} beacon")
+        ctx.sleep(max(0.2, interval + random.uniform(-jitter, jitter)))
+    ctx.log(f"[DONE] {n} beacon C2 (harapan: Botnet).")
+
+
+LATERAL_PORTS = [445, 139, 135, 3389, 22, 5985, 5986, 1433, 3306, 23, 21]
+
+
+def run_infiltration(ctx: RunCtx):
+    net = ipaddress.ip_network(ctx.params["subnet"], strict=False)
+    duration = float(ctx.params["duration"])
+    interval = float(ctx.params["interval"])
+    ctx.log("=" * 64)
+    ctx.log(f"INFILTRATION -> foothold {ctx.target}, recon {net} | {duration:.0f}s")
+    ctx.log("=" * 64)
+    status = _http(ctx, "GET", "/update/payload.bin", 80, read=65536,
+                   headers={"User-Agent": "Microsoft-CryptoAPI/10.0"})
+    ctx.log(f"  [i] unduh 'payload' dari {ctx.target}: status {status}")
+    hosts = [str(h) for h in net.hosts()][:254]
+    end, probes = time.time() + duration, 0
+    while time.time() < end:
+        random.shuffle(hosts)
+        for host in hosts:
+            for port in random.sample(LATERAL_PORTS, 3):
+                ctx.check_stop()
+                if time.time() >= end:
+                    break
+                try:
+                    sk = socket.create_connection((host, port), timeout=0.4)
+                    sk.close()
+                except OSError:
+                    pass
+                probes += 1
+                if probes % 50 == 0:
+                    ctx.log(f"  [+] {probes} probe lateral (terakhir {host}:{port})")
+                ctx.sleep(interval)
+            if time.time() >= end:
+                break
+    ctx.log(f"[DONE] {probes} probe recon internal (harapan: Infiltration).")
+
+
+def run_exfiltration(ctx: RunCtx):
+    port = int(ctx.params["port"])
+    duration = float(ctx.params["duration"])
+    chunk = max(1, int(ctx.params["chunk_kb"])) * 1024
+    interval = float(ctx.params["interval"])
+    ctx.log("=" * 64)
+    ctx.log(f"EXFILTRATION -> {ctx.target} | POST {chunk // 1024} KB + DNS tunnel | {duration:.0f}s")
+    ctx.log("=" * 64)
+    import base64
+    end, sent, uploads, queries = time.time() + duration, 0, 0, 0
+    udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        while time.time() < end:
+            ctx.check_stop()
+            data = os.urandom(min(chunk, 60 * 1024))
+            if _http(ctx, "POST", f"/upload?f=doc{uploads}.zip", port, body=data,
+                     headers={"Content-Type": "application/zip"}) is not None:
+                sent += len(data)
+            uploads += 1
+            for _ in range(5):  # DNS tunnel: subdomain base32 panjang
+                label = base64.b32encode(os.urandom(30)).decode().rstrip("=").lower()
+                qname = f"{label[:50]}.{label[50:]}.x.exfil.lab"
+                query = os.urandom(2) + b"\x01\x00\x00\x01\x00\x00\x00\x00\x00\x00" + b"".join(
+                    bytes([len(part)]) + part.encode() for part in qname.split(".")) + b"\x00\x00\x10\x00\x01"
+                try:
+                    udp.sendto(query, (ctx.target, 53))
+                    queries += 1
+                except OSError:
+                    pass
+            if uploads % 10 == 0:
+                ctx.log(f"  [+] {uploads} upload, {sent // 1024} KB terkirim, {queries} query DNS")
+            ctx.sleep(interval)
+    finally:
+        udp.close()
+    ctx.log(f"[DONE] {sent // 1024} KB + {queries} query DNS (harapan: Exfiltration).")
+
+
+def run_http_flood(ctx: RunCtx):
+    port = int(ctx.params["port"])
+    duration = float(ctx.params["duration"])
+    threads = max(1, min(200, int(ctx.params["threads"])))
+    ctx.log("=" * 64)
+    ctx.log(f"HTTP FLOOD -> {ctx.target}:{port} | {threads} thread | {duration:.0f}s (IP asli)")
+    ctx.log("=" * 64)
+    end = time.time() + duration
+    counter = {"n": 0}
+    lock = threading.Lock()
+
+    def worker():
+        while time.time() < end and not ctx._stop.is_set() and not getattr(ctx, "expired", lambda: False)():
+            _http(ctx, "GET", f"/?r={random.randint(0, 10**9)}", port, timeout=2, read=256)
+            with lock:
+                counter["n"] += 1
+
+    pool = [threading.Thread(target=worker, daemon=True) for _ in range(threads)]
+    for t in pool:
+        t.start()
+    while any(t.is_alive() for t in pool):
+        ctx.check_stop()
+        ctx.sleep(2)
+        ctx.log(f"  [+] {counter['n']} request")
+    ctx.log(f"[DONE] {counter['n']} request HTTP flood (harapan: DDoS).")
+
+
+def run_connect_scan(ctx: RunCtx):
+    ports = _parse_ports(ctx.params["ports"])
+    interval = float(ctx.params["interval"])
+    ctx.log("=" * 64)
+    ctx.log(f"CONNECT SCAN -> {ctx.target} | {len(ports)} port (IP asli, tanpa scapy)")
+    ctx.log("=" * 64)
+    opened = []
+    for i, port in enumerate(ports, 1):
+        ctx.check_stop()
+        try:
+            sk = socket.create_connection((ctx.target, port), timeout=0.3)
+            sk.close()
+            opened.append(port)
+        except OSError:
+            pass
+        if i % 100 == 0:
+            ctx.log(f"  [+] {i}/{len(ports)} port | terbuka: {opened[:10]}")
+        ctx.sleep(interval)
+    ctx.log(f"[DONE] scan selesai, port terbuka: {opened} (harapan: PortScan).")
+
+
+def run_http_bruteforce(ctx: RunCtx):
+    port = int(ctx.params["port"])
+    duration = float(ctx.params["duration"])
+    interval = float(ctx.params["interval"])
+    users = ["admin", "root", "user", "test", "administrator", "guest"]
+    words = ["123456", "password", "admin", "qwerty", "letmein", "welcome", "12345678", "abc123"]
+    ctx.log("=" * 64)
+    ctx.log(f"BRUTE FORCE LOGIN -> http://{ctx.target}:{port}/login | {duration:.0f}s (IP asli)")
+    ctx.log("[!] Victim lab statis; tidak ada akun sungguhan yang ditebak.")
+    ctx.log("=" * 64)
+    end, n = time.time() + duration, 0
+    while time.time() < end:
+        ctx.check_stop()
+        body = urllib.parse.urlencode({"username": random.choice(users),
+                                       "password": random.choice(words) + str(random.randint(0, 999))}).encode()
+        _http(ctx, "POST", "/login", port, body=body,
+              headers={"Content-Type": "application/x-www-form-urlencoded", "User-Agent": "hydra-lab"})
+        n += 1
+        if n % 50 == 0:
+            ctx.log(f"  [+] {n} percobaan login")
+        ctx.sleep(interval)
+    ctx.log(f"[DONE] {n} percobaan login (harapan: BruteForce).")
+
+
+# ---------------------------------------------------------------------------
+# Trafik NORMAL realistis untuk kampanye: diam 30 dtk -> aktivitas normal ->
+# diam ... (web victim, form POST kecil, DNS, HTTPS internet, ping).
+# ---------------------------------------------------------------------------
+NORMAL_PATHS = ["/", "/index.html", "/about", "/products", "/contact", "/search?q=laptop",
+                "/search?q=printer+driver", "/news", "/docs/manual.pdf", "/images/logo.png"]
+NORMAL_DOMAINS = ["www.google.com", "www.wikipedia.org", "www.microsoft.com", "github.com",
+                  "www.bing.com", "www.cloudflare.com", "www.python.org", "id.wikipedia.org"]
+NORMAL_UAS = ["Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0 Safari/537.36",
+              "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:121.0) Gecko/20100101 Firefox/121.0"]
+
+
+def run_normal_mix(ctx: RunCtx, active_seconds: float, port: int = 80):
+    end = time.time() + active_seconds
+    actions = 0
+    while time.time() < end:
+        ctx.check_stop()
+        choice = random.random()
+        try:
+            if choice < 0.45:
+                _http(ctx, "GET", random.choice(NORMAL_PATHS), port,
+                      headers={"User-Agent": random.choice(NORMAL_UAS), "Accept": "text/html"})
+            elif choice < 0.55:
+                body = urllib.parse.urlencode({"name": "Budi", "email": "budi@example.com",
+                                               "msg": "Halo, saya ingin bertanya."}).encode()
+                _http(ctx, "POST", "/contact", port, body=body,
+                      headers={"Content-Type": "application/x-www-form-urlencoded",
+                               "User-Agent": random.choice(NORMAL_UAS)})
+            elif choice < 0.75:
+                socket.getaddrinfo(random.choice(NORMAL_DOMAINS), 443)
+            elif choice < 0.92:
+                req = urllib.request.Request("https://" + random.choice(NORMAL_DOMAINS) + "/",
+                                             headers={"User-Agent": random.choice(NORMAL_UAS)})
+                with urllib.request.urlopen(req, timeout=6) as resp:
+                    resp.read(32768)
+            else:
+                import subprocess
+                cmd = ["ping", "-n", "2", ctx.target] if os.name == "nt" else ["ping", "-c", "2", ctx.target]
+                subprocess.run(cmd, capture_output=True, timeout=8)
+        except Exception:  # noqa: BLE001 - trafik normal boleh gagal sesekali
+            pass
+        actions += 1
+        ctx.sleep(random.uniform(0.5, 4.0))
+    return actions
+
+
 RUNNERS = {
     "S1": run_normal,
     "S2": lambda c: run_portscan(c, single_src=False),
@@ -547,7 +877,210 @@ RUNNERS = {
     "S5b": lambda c: run_brute_force(c, single_src=True),
     "S6": run_slowloris,
     "S7": run_webattack,
+    "S8": run_botnet,
+    "S9": run_infiltration,
+    "S10": run_exfiltration,
+    "S11": run_http_flood,
+    "S12": run_connect_scan,
+    "S13": run_http_bruteforce,
 }
+
+
+# ---------------------------------------------------------------------------
+# Kampanye training: klien API Linux + penjadwal (normal <-> serangan).
+# ---------------------------------------------------------------------------
+DURATION_UNITS = {"menit": 60, "jam": 3600, "hari": 86400, "minggu": 7 * 86400, "bulan": 30 * 86400}
+
+
+class CampaignAPI:
+    """Bicara ke SAGEDRAL-ML /api/v1/campaign dengan X-Campaign-Token."""
+
+    def __init__(self, base_url: str, token: str, timeout: float = 8.0):
+        self.base = base_url.rstrip("/")
+        self.token = token.strip()
+        self.timeout = timeout
+
+    def _call(self, method: str, path: str, payload=None):
+        import json
+        data = None if payload is None else json.dumps(payload).encode()
+        req = urllib.request.Request(self.base + "/api/v1/campaign" + path, data=data, method=method,
+                                     headers={"X-Campaign-Token": self.token,
+                                              "Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+                return json.loads(resp.read().decode() or "{}")
+        except urllib.error.HTTPError as exc:
+            detail = exc.read().decode(errors="replace")[:300]
+            raise RuntimeError(f"HTTP {exc.code}: {detail}") from None
+
+    def status(self):
+        return self._call("GET", "/status")
+
+    def start(self, name, duration_seconds):
+        return self._call("POST", "/start", {"name": name, "duration_seconds": duration_seconds})
+
+    def stop(self):
+        return self._call("POST", "/stop", {})
+
+    def open_window(self, label, src_ips, target, spoofed, max_seconds, scenario):
+        return self._call("POST", "/windows", {"label": label, "src_ips": src_ips, "target": target,
+                                               "spoofed": spoofed, "max_seconds": max_seconds,
+                                               "scenario": scenario})
+
+    def close_window(self, window_id):
+        return self._call("POST", f"/windows/{window_id}/close", {})
+
+
+def local_ip_for(target: str) -> str:
+    """IP lokal attacker yang dipakai menuju target (tanpa mengirim paket)."""
+    sk = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        sk.connect((target, 80))
+        return sk.getsockname()[0]
+    finally:
+        sk.close()
+
+
+class DeadlineCtx(RunCtx):
+    """RunCtx yang otomatis berhenti di batas waktu slot serangan."""
+
+    def __init__(self, target, params, log_fn, stop_event, deadline):
+        super().__init__(target, params, log_fn, stop_event)
+        self.deadline = deadline
+
+    def expired(self):
+        return time.time() >= self.deadline
+
+    def check_stop(self):
+        super().check_stop()
+        if self.expired():
+            raise StopSignal()
+
+
+def window_spec(key: str, params: dict, own_ip: str, target: str):
+    """(label, src_ips, spoofed) untuk melabeli satu skenario."""
+    label, spoofed, fixed_param = SCENARIO_LABEL[key]
+    if fixed_param:
+        return label, [params[fixed_param]], False
+    if spoofed:
+        return label, [], True
+    return label, [own_ip], False
+
+
+def scenario_params(key: str, slot_seconds: float) -> dict:
+    params = {k: v[1] for k, v in SCENARIOS[key]["params"].items()}
+    if "duration" in params:
+        params["duration"] = str(int(slot_seconds))
+    if key in ("S5", "S5b"):
+        params["attempts"] = "100000"  # dibatasi oleh slot, bukan jumlah
+    if key == "S7":
+        params["requests"] = "1000000"
+    return params
+
+
+def run_slot(key, target, slot_seconds, log_fn, stop_event):
+    """Jalankan skenario berulang sampai slot habis (StopSignal dari deadline)."""
+    deadline = time.time() + slot_seconds
+    while time.time() < deadline and not stop_event.is_set():
+        ctx = DeadlineCtx(target, scenario_params(key, deadline - time.time()), log_fn, stop_event, deadline)
+        started = time.time()
+        try:
+            RUNNERS[key](ctx)
+        except StopSignal:
+            break
+        except Exception as exc:  # noqa: BLE001
+            log_fn(f"  [!] {key} error: {type(exc).__name__}: {exc}")
+            time.sleep(min(5.0, max(0.0, deadline - time.time())))
+            continue
+        if time.time() - started < 2.0:  # skenario singkat (mis. scan kecil): jangan loop rapat
+            time.sleep(min(2.0, max(0.0, deadline - time.time())))
+
+
+class CampaignRunner(threading.Thread):
+    """Normal (diam 30 dtk -> request normal) diselingi slot serangan per kelas,
+    sampai durasi habis. Tiap serangan dilaporkan sebagai jendela label."""
+
+    def __init__(self, api, target, duration_seconds, classes, idle_seconds, normal_seconds,
+                 normal_cycles, attack_seconds, use_scapy, log_fn, stop_event, name="lab"):
+        super().__init__(daemon=True, name="campaign-runner")
+        self.api, self.target = api, target
+        self.duration = duration_seconds
+        self.classes = [c for c in classes if c in CLASS_SCENARIOS]
+        self.idle, self.normal_seconds = idle_seconds, normal_seconds
+        self.normal_cycles = max(1, normal_cycles)
+        self.attack_seconds = attack_seconds
+        self.use_scapy = use_scapy
+        self.log = log_fn
+        self.stop_event = stop_event
+        self.campaign_name = name
+        self.phase = "siap"
+
+    def _sleep(self, seconds):
+        end = time.time() + seconds
+        while time.time() < end and not self.stop_event.is_set():
+            time.sleep(0.2)
+
+    def run(self):
+        own_ip = local_ip_for(self.target)
+        self.log(f"[KAMPANYE] IP attacker {own_ip} -> target {self.target}")
+        try:
+            self.api.start(self.campaign_name, self.duration)
+        except Exception as exc:  # noqa: BLE001
+            self.log(f"[!] Gagal memulai kampanye di Linux: {exc}")
+            return
+        end = time.time() + self.duration
+        rotation = {c: 0 for c in self.classes}
+        order = list(self.classes)
+        idx = 0
+        ctx_normal = RunCtx(self.target, {}, self.log, self.stop_event)
+        try:
+            while time.time() < end and not self.stop_event.is_set():
+                for _ in range(self.normal_cycles):
+                    if time.time() >= end or self.stop_event.is_set():
+                        break
+                    self.phase = f"NORMAL · diam {self.idle:.0f}s"
+                    self._sleep(min(self.idle, end - time.time()))
+                    if time.time() >= end or self.stop_event.is_set():
+                        break
+                    self.phase = f"NORMAL · aktif {self.normal_seconds:.0f}s"
+                    try:
+                        n = run_normal_mix(ctx_normal, min(self.normal_seconds, end - time.time()))
+                        self.log(f"[NORMAL] {n} aksi normal")
+                    except StopSignal:
+                        break
+                if not order or time.time() >= end or self.stop_event.is_set():
+                    continue
+                label = order[idx % len(order)]
+                idx += 1
+                variants = CLASS_SCENARIOS[label]["scapy" if self.use_scapy else "plain"]
+                key = variants[rotation[label] % len(variants)]
+                rotation[label] += 1
+                slot = min(self.attack_seconds, max(0.0, end - time.time()))
+                if slot < 5:
+                    continue
+                params = scenario_params(key, slot)
+                lbl, src_ips, spoofed = window_spec(key, params, own_ip, self.target)
+                self.phase = f"SERANGAN · {label} ({key}) {slot:.0f}s"
+                try:
+                    window = self.api.open_window(lbl, src_ips, self.target, spoofed, slot + 30, key)
+                except Exception as exc:  # noqa: BLE001
+                    self.log(f"[!] Jendela label {label} ditolak ({exc}); serangan dilewati agar data tidak salah label.")
+                    continue
+                self.log(f"[SERANGAN] {label} via {key} selama {slot:.0f}s (jendela {window.get('id')})")
+                try:
+                    run_slot(key, self.target, slot, self.log, self.stop_event)
+                finally:
+                    try:
+                        self.api.close_window(window["id"])
+                    except Exception as exc:  # noqa: BLE001
+                        self.log(f"[!] Gagal menutup jendela (berakhir otomatis): {exc}")
+        finally:
+            self.phase = "selesai"
+            try:
+                self.api.stop()
+            except Exception:  # noqa: BLE001
+                pass
+            self.log("[KAMPANYE] selesai.")
 
 
 # ---------------------------------------------------------------------------
@@ -557,21 +1090,32 @@ class AttackerGUI(tk.Tk):
     def __init__(self):
         super().__init__()
         self.title(APP_TITLE)
-        self.geometry("1020x680")
-        self.minsize(900, 600)
+        self.geometry("1100x760")
+        self.minsize(960, 660)
 
         self._log_q: "queue.Queue[str]" = queue.Queue()
         self._stop_event = threading.Event()
         self._worker: threading.Thread | None = None
         self._param_vars: dict[str, tk.StringVar] = {}
         self._current = "S1"
+        self._camp_q: "queue.Queue[str]" = queue.Queue()
+        self._camp_stop = threading.Event()
+        self._camp_runner: CampaignRunner | None = None
 
         self._build_style()
         self._build_header()
-        self._build_body()
+        nb = ttk.Notebook(self)
+        nb.pack(fill="both", expand=True, padx=8, pady=(0, 8))
+        tab_scn = ttk.Frame(nb)
+        tab_camp = ttk.Frame(nb)
+        nb.add(tab_scn, text="  Skenario (manual)  ")
+        nb.add(tab_camp, text="  Kampanye Training (otomatis)  ")
+        self._build_body(tab_scn)
+        self._build_campaign(tab_camp)
         self._select_scenario("S1")
         self._poll_log()
         self._refresh_preflight()
+        self.after(3000, self._camp_poll_status)
 
     # ---- styling ----
     def _build_style(self):
@@ -609,9 +1153,9 @@ class AttackerGUI(tk.Tk):
         ttk.Button(bar, text="Cek Npcap/scapy", command=self._check_scapy).pack(side="left", padx=6)
 
     # ---- body: left scenarios + params, right log ----
-    def _build_body(self):
-        body = ttk.Frame(self)
-        body.pack(fill="both", expand=True, padx=14, pady=6)
+    def _build_body(self, parent):
+        body = ttk.Frame(parent)
+        body.pack(fill="both", expand=True, padx=6, pady=6)
 
         left = ttk.Frame(body, style="Card.TFrame")
         left.pack(side="left", fill="y", padx=(0, 10))
@@ -669,6 +1213,182 @@ class AttackerGUI(tk.Tk):
         self.log.pack(fill="both", expand=True, padx=8, pady=(0, 8))
         self._append("Siap. Pilih skenario, atur parameter, lalu JALANKAN.\n"
                      "Target default = victim 192.168.20.50. Jalankan sebagai Administrator.\n")
+
+    # ---- campaign tab ----
+    def _build_campaign(self, parent):
+        wrap = ttk.Frame(parent)
+        wrap.pack(fill="both", expand=True, padx=6, pady=6)
+        left = ttk.Frame(wrap, style="Card.TFrame")
+        left.pack(side="left", fill="y", padx=(0, 10))
+
+        def row(label, var, width=22):
+            r = ttk.Frame(left, style="Card.TFrame")
+            r.pack(fill="x", padx=12, pady=2)
+            ttk.Label(r, text=label, style="Card.TLabel", width=24, anchor="w").pack(side="left")
+            ttk.Entry(r, textvariable=var, width=width).pack(side="left")
+            return r
+
+        ttk.Label(left, text="Koneksi ke SAGEDRAL-ML (Linux)", style="Card.TLabel",
+                  font=("Segoe UI", 11, "bold")).pack(anchor="w", padx=12, pady=(10, 4))
+        self.camp_url = tk.StringVar(value="http://192.168.88.1:8000")
+        self.camp_token = tk.StringVar(value="")
+        row("URL API:", self.camp_url, 28)
+        row("Token kampanye:", self.camp_token, 28)
+        ttk.Label(left, text="(di Linux: sudo sagedral-ml campaign token)", style="Card.TLabel",
+                  font=("Segoe UI", 8)).pack(anchor="w", padx=12)
+
+        ttk.Separator(left).pack(fill="x", padx=10, pady=8)
+        ttk.Label(left, text="Durasi & pola", style="Card.TLabel",
+                  font=("Segoe UI", 11, "bold")).pack(anchor="w", padx=12)
+        r = ttk.Frame(left, style="Card.TFrame")
+        r.pack(fill="x", padx=12, pady=2)
+        ttk.Label(r, text="Durasi kampanye:", style="Card.TLabel", width=24, anchor="w").pack(side="left")
+        self.camp_dur = tk.StringVar(value="1")
+        ttk.Entry(r, textvariable=self.camp_dur, width=6).pack(side="left")
+        self.camp_unit = tk.StringVar(value="hari")
+        ttk.Combobox(r, textvariable=self.camp_unit, values=list(DURATION_UNITS), width=8,
+                     state="readonly").pack(side="left", padx=4)
+        self.camp_name = tk.StringVar(value="kampanye-lab")
+        self.camp_idle = tk.StringVar(value="30")
+        self.camp_normal = tk.StringVar(value="60")
+        self.camp_cycles = tk.StringVar(value="3")
+        self.camp_attack = tk.StringVar(value="90")
+        row("Nama kampanye:", self.camp_name)
+        row("Diam antar aktivitas (dtk):", self.camp_idle, 8)
+        row("Aktivitas normal (dtk):", self.camp_normal, 8)
+        row("Siklus normal per serangan:", self.camp_cycles, 8)
+        row("Durasi tiap serangan (dtk):", self.camp_attack, 8)
+
+        ttk.Separator(left).pack(fill="x", padx=10, pady=8)
+        ttk.Label(left, text="Kelas serangan (NORMAL selalu ikut)", style="Card.TLabel",
+                  font=("Segoe UI", 11, "bold")).pack(anchor="w", padx=12)
+        grid = ttk.Frame(left, style="Card.TFrame")
+        grid.pack(fill="x", padx=12, pady=4)
+        self.camp_classes = {}
+        for i, cls in enumerate(ATTACK_CLASSES):
+            var = tk.BooleanVar(value=True)
+            ttk.Checkbutton(grid, text=cls, variable=var).grid(row=i // 2, column=i % 2, sticky="w", padx=4)
+            self.camp_classes[cls] = var
+        self.camp_scapy = tk.BooleanVar(value=_load_scapy() and _is_admin())
+        ttk.Checkbutton(left, text="Pakai varian spoofed (scapy+Npcap, Administrator)",
+                        variable=self.camp_scapy).pack(anchor="w", padx=12, pady=(4, 0))
+
+        btns = ttk.Frame(left, style="Card.TFrame")
+        btns.pack(fill="x", padx=12, pady=(10, 12))
+        ttk.Button(btns, text="Tes koneksi", command=self._camp_test).pack(side="left")
+        self.camp_start_btn = ttk.Button(btns, text="▶  MULAI KAMPANYE", style="Go.TButton",
+                                         command=self._camp_start)
+        self.camp_start_btn.pack(side="left", padx=8)
+        self.camp_stop_btn = ttk.Button(btns, text="■ Stop", command=self._camp_stop_click, state="disabled")
+        self.camp_stop_btn.pack(side="left")
+
+        right = ttk.Frame(wrap)
+        right.pack(side="left", fill="both", expand=True)
+        stat = ttk.Frame(right, style="Card.TFrame")
+        stat.pack(fill="x", pady=(0, 8))
+        ttk.Label(stat, text="📊  Status kampanye (dari Linux)", style="Card.TLabel",
+                  font=("Segoe UI", 10, "bold")).pack(anchor="w", padx=12, pady=(8, 2))
+        self.camp_status = tk.Message(stat, width=600, text="belum terhubung", bg="#161c2c",
+                                      fg="#8fd19e", font=("Consolas", 9))
+        self.camp_status.pack(anchor="w", padx=12, pady=(0, 10), fill="x")
+        self.camp_log = scrolledtext.ScrolledText(
+            right, bg="#0b0f17", fg="#d6e2f0", insertbackground="#d6e2f0",
+            font=("Consolas", 9), relief="flat", wrap="word")
+        self.camp_log.pack(fill="both", expand=True)
+        self.camp_log.insert("end", "Kampanye = trafik NORMAL (diam -> request normal -> diam ...)\n"
+                             "diselingi serangan tiap kelas. Linux merekam & melabeli flow otomatis,\n"
+                             "lalu model di-retrain sendiri tiap 24 jam. IP attacker sebaiknya ada di\n"
+                             "[ips].whitelist agar tidak terblokir selama kampanye.\n")
+
+    def _camp_api(self):
+        return CampaignAPI(self.camp_url.get().strip(), self.camp_token.get().strip())
+
+    def _camp_log(self, msg):
+        self._camp_q.put(time.strftime("%H:%M:%S ") + msg + "\n")
+
+    def _camp_test(self):
+        def worker():
+            try:
+                st = self._camp_api().status()
+                model = st.get("model") or {}
+                self._camp_log(f"[OK] terhubung. Kampanye aktif: {st.get('active')} · model {model.get('version')} ({model.get('source')})")
+            except Exception as exc:  # noqa: BLE001
+                self._camp_log(f"[!] koneksi gagal: {exc}")
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _camp_start(self):
+        if self._camp_runner and self._camp_runner.is_alive():
+            return
+        try:
+            duration = float(self.camp_dur.get()) * DURATION_UNITS[self.camp_unit.get()]
+            idle, normal = float(self.camp_idle.get()), float(self.camp_normal.get())
+            cycles, attack = int(self.camp_cycles.get()), float(self.camp_attack.get())
+            ipaddress.ip_address(self.target_var.get().strip())
+        except (ValueError, KeyError) as exc:
+            messagebox.showerror("Input salah", str(exc))
+            return
+        if not self.camp_token.get().strip():
+            messagebox.showerror("Token kosong", "Isi token kampanye (sudo sagedral-ml campaign token di Linux).")
+            return
+        classes = [c for c, v in self.camp_classes.items() if v.get()]
+        use_scapy = bool(self.camp_scapy.get())
+        if use_scapy and not (_load_scapy() and _is_admin()):
+            if not messagebox.askyesno("scapy/Administrator", "Varian spoofed butuh scapy+Npcap dan Administrator.\n"
+                                       "Lanjut dengan varian socket biasa saja?"):
+                return
+            use_scapy = False
+        self._camp_stop.clear()
+        self._camp_runner = CampaignRunner(
+            self._camp_api(), self.target_var.get().strip(), duration, classes, idle, normal, cycles,
+            attack, use_scapy, self._camp_log, self._camp_stop, name=self.camp_name.get().strip())
+        self._camp_runner.start()
+        self.camp_start_btn.config(state="disabled")
+        self.camp_stop_btn.config(state="normal")
+        self._camp_log(f"[KAMPANYE] mulai {self.camp_dur.get()} {self.camp_unit.get()} · kelas: NORMAL + {', '.join(classes) or '-'}")
+
+    def _camp_stop_click(self):
+        self._camp_stop.set()
+        self._camp_log("[KAMPANYE] menghentikan (slot berjalan dihentikan, jendela ditutup)...")
+
+    def _camp_poll_status(self):
+        runner = self._camp_runner
+        if runner is not None and not runner.is_alive():
+            self.camp_start_btn.config(state="normal")
+            self.camp_stop_btn.config(state="disabled")
+        try:
+            while True:
+                self.camp_log.insert("end", self._camp_q.get_nowait())
+                self.camp_log.see("end")
+        except queue.Empty:
+            pass
+        if self.camp_token.get().strip():
+            def worker(phase=(runner.phase if runner and runner.is_alive() else "-")):
+                try:
+                    st = self._camp_api().status()
+                except Exception as exc:  # noqa: BLE001
+                    text = f"Linux tidak terjangkau: {exc}"
+                else:
+                    camp = st.get("campaign") or {}
+                    counts = camp.get("counts") or {}
+                    rem = float(camp.get("remaining_seconds") or 0)
+                    drift = st.get("drift") or {}
+                    model = st.get("model") or {}
+                    retrain = st.get("retrain") or {}
+                    last = retrain.get("last_result") or {}
+                    lines = [
+                        f"Fase GUI      : {phase}",
+                        f"Kampanye      : {'AKTIF' if st.get('active') else 'tidak aktif'} {camp.get('name', '')}"
+                        f"  sisa {int(rem // 86400)}h {int(rem % 86400 // 3600)}j {int(rem % 3600 // 60)}m",
+                        "Flow terlabel : " + "  ".join(f"{k}={v}" for k, v in counts.items()),
+                        f"Dilewati      : {camp.get('skipped', {})}",
+                        f"Model         : {model.get('version')} ({model.get('source')})",
+                        f"Drift PSI     : {drift.get('psi', 0):.3f} (ambang {drift.get('threshold', 0.25)})",
+                        f"Retrain akhir : {last.get('version') or last.get('reason') or '-'}",
+                    ]
+                    text = "\n".join(lines)
+                self.after(0, lambda: self.camp_status.config(text=text))
+            threading.Thread(target=worker, daemon=True).start()
+        self.after(10000, self._camp_poll_status)
 
     # ---- scenario selection ----
     def _select_scenario(self, key):

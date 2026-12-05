@@ -25,7 +25,7 @@ from sagedral_ml.config import get_config
 from sagedral_ml.database.connection import init_db
 from sagedral_ml.database import crud
 from sagedral_ml.api.websocket import ws_manager
-from sagedral_ml.api.routers import alerts, blocked_ips, traffic, config as config_router, model as model_router, rules, auth as auth_router, enterprise, stats as stats_router
+from sagedral_ml.api.routers import alerts, blocked_ips, traffic, config as config_router, model as model_router, rules, auth as auth_router, enterprise, stats as stats_router, campaign as campaign_router
 from sagedral_ml.auth.security import (
     seed_default_admin,
     decode_access_token,
@@ -256,6 +256,29 @@ async def adaptive_learning_background_task():
             logger.error("Adaptive learning task error: %s", exc)
 
 
+async def campaign_retrain_background_task():
+    """Training campaign (data/campaign.py): retrain on public datasets + the
+    lab's own labelled traffic every campaign.retrain_interval_hours (24 h by
+    default) once campaign.retrain_min_new_rows new rows exist. The candidate
+    must pass the quality gate; the previous version stays for rollback."""
+    await asyncio.sleep(120)
+    while True:
+        try:
+            cfg = get_config()
+            from sagedral_ml.data.campaign import get_campaign_manager, retrain_due
+
+            manager = get_campaign_manager(cfg)
+            if retrain_due(cfg, manager):
+                from sagedral_ml.api.routers.campaign import retrain_in_background
+
+                retrain_in_background(force=False)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            logger.error("Campaign retrain scheduler error: %s", exc)
+        await asyncio.sleep(600)
+
+
 async def ha_sync_background_task():
     while True:
         try:
@@ -293,6 +316,7 @@ async def lifespan(app: FastAPI):
     drift_task = asyncio.create_task(drift_monitor_background_task())
     adaptive_task = asyncio.create_task(adaptive_learning_background_task())
     ha_task = asyncio.create_task(ha_sync_background_task())
+    campaign_task = asyncio.create_task(campaign_retrain_background_task())
     yield
     tasks = [
         unblock_task,
@@ -301,6 +325,7 @@ async def lifespan(app: FastAPI):
         drift_task,
         adaptive_task,
         ha_task,
+        campaign_task,
     ]
     for task in tasks:
         task.cancel()
@@ -443,6 +468,7 @@ def create_app() -> FastAPI:
     app.include_router(traffic.router)
     app.include_router(config_router.router)
     app.include_router(model_router.router)
+    app.include_router(campaign_router.router)
     app.include_router(rules.router)
     app.include_router(enterprise.router)
     app.include_router(stats_router.router)

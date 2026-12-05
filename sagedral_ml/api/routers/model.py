@@ -257,10 +257,11 @@ async def delete_dataset(name: str, _user=Depends(require_roles(ROLE_ADMIN))):
 class TrainRequest(BaseModel):
     datasets: List[str] = Field(default_factory=list, max_length=20)
     include_base: bool = True
+    include_lab: bool = True  # own-network campaign data (data/campaign.py)
     max_rows_per_class: int = Field(default=100000, ge=1000, le=1000000)
 
 
-def _train_job(paths: List[str], names: List[str], max_rows: int, loop, broadcast) -> None:
+def _train_job(paths: List[str], names: List[str], max_rows: int, loop, broadcast, lab_paths: Optional[List[str]] = None) -> None:
     started = time.time()
     try:
         from sagedral_ml.scripts.train_model import train_models
@@ -270,6 +271,7 @@ def _train_job(paths: List[str], names: List[str], max_rows: int, loop, broadcas
             dataset_path=paths[0] if len(paths) == 1 else paths,
             output_dir=model_dir,
             max_rows_per_class=max_rows,
+            priority_paths=lab_paths or None,
         )
         engine = global_container.ml_engine
         loaded = bool(engine.load_models()) if engine is not None else False
@@ -301,7 +303,14 @@ async def train_from_datasets(body: TrainRequest, _user=Depends(require_roles(RO
         base = str(get_config().get("ml", "base_dataset_dir", "/var/lib/sagedral-ml/datasets/MachineLearningCVE"))
         if os.path.isdir(base):
             paths.insert(0, base)
-    if not paths:
+    lab_paths: List[str] = []
+    if body.include_lab:
+        try:
+            from sagedral_ml.data.campaign import get_campaign_manager
+            lab_paths = get_campaign_manager().dataset_files()
+        except Exception:  # noqa: BLE001
+            lab_paths = []
+    if not paths and not lab_paths:
         raise HTTPException(status_code=400, detail="No dataset selected and no base dataset available")
     if not _train_lock.acquire(blocking=False):
         raise HTTPException(status_code=409, detail="A training job is already running")
@@ -312,7 +321,8 @@ async def train_from_datasets(body: TrainRequest, _user=Depends(require_roles(RO
         broadcast = ws_manager.broadcast
     except Exception:  # noqa: BLE001
         broadcast = None
-    threading.Thread(target=_train_job, args=(paths, names, body.max_rows_per_class, asyncio.get_running_loop(), broadcast),
+    _train_state.update(lab_files=len(lab_paths))
+    threading.Thread(target=_train_job, args=(paths, names, body.max_rows_per_class, asyncio.get_running_loop(), broadcast, lab_paths),
                      name="sagedral-train", daemon=True).start()
     return {"accepted": True, **_train_state}
 

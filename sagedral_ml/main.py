@@ -494,6 +494,19 @@ def run_app(enable_capture: bool = True):
         except Exception:
             pass
 
+    # Training campaign recorder (data/campaign.py): copies every finished
+    # flow off a dedicated tap and labels it only while a campaign runs.
+    if bool(config.get("campaign", "enabled", True)):
+        try:
+            from sagedral_ml.data.campaign import CampaignRecorder, get_campaign_manager
+
+            flow_aggregator.campaign_tap_queue = queue.Queue(maxsize=20000)
+            CampaignRecorder(get_campaign_manager(config), flow_aggregator.campaign_tap_queue, stop_event).start()
+            logger.info("Training campaign recorder ready (campaign data: %s)", get_campaign_manager(config).root)
+        except Exception as exc:  # noqa: BLE001 - never block detection startup
+            flow_aggregator.campaign_tap_queue = None
+            logger.error("Training campaign recorder disabled: %s", exc)
+
     # Worker Thread
     worker_thread = threading.Thread(
         target=processing_worker,

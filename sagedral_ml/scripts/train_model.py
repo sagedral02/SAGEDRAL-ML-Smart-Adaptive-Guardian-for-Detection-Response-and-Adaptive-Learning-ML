@@ -21,6 +21,9 @@ from sagedral_ml.detection.ml_engine import FEATURE_NAMES
 
 logger = logging.getLogger("sagedral_ml.scripts.train")
 MIN_FEATURE_COVERAGE = 20
+# Lab NORMAL rows (own network, see data/campaign.py) needed before the drift
+# profile is built from them instead of from the public dataset's NORMAL rows.
+DRIFT_MIN_LAB_NORMAL = 500
 TIME_FEATURES = ("duration", "fwd_iat_mean", "fwd_iat_std", "bwd_iat_mean", "bwd_iat_std")
 
 
@@ -187,8 +190,15 @@ def _dataset_family(columns):
     return None
 
 
-def ingest_dataset(dataset_path, max_rows_per_class=100000, chunksize=100000, files=None, require_normal=True):
-    """Read CICIDS files one chunk at a time, retaining deterministic class samples."""
+def ingest_dataset(dataset_path, max_rows_per_class=100000, chunksize=100000, files=None, require_normal=True, priority_files=None):
+    """Read CICIDS files one chunk at a time, retaining deterministic class samples.
+
+    ``priority_files`` (own-network lab data) are sampled with their OWN
+    per-class cap instead of competing with millions of public-dataset rows
+    for the same cap — otherwise a few thousand lab flows would be sampled
+    out almost entirely. Priority rows are placed after the base rows;
+    ``report["priority_start"]`` is the first priority row index.
+    """
     if int(max_rows_per_class) < 0:
         raise ValueError("max_rows_per_class must be zero or greater")
     if int(chunksize) <= 0:
@@ -201,9 +211,11 @@ def ingest_dataset(dataset_path, max_rows_per_class=100000, chunksize=100000, fi
         if not isinstance(dataset_path, (list, tuple)) and Path(dataset_path).is_dir()
         else None
     )
-    # In capped mode this is the only corpus-sized state: at most cap rows/class.
-    retained = {}
-    frames = []  # Full-corpus mode is explicit and intentionally memory hungry.
+    priority = {str(Path(p).resolve()) for p in (priority_files or [])}
+    # In capped mode this is the only corpus-sized state: at most cap rows/class
+    # per group (group False = base datasets, True = priority lab data).
+    retained_groups = {False: {}, True: {}}
+    frames_groups = {False: [], True: []}  # Full-corpus mode is explicit and intentionally memory hungry.
     source_formats = set()
     dataset_families = set()
     union_missing = set()
@@ -215,6 +227,9 @@ def ingest_dataset(dataset_path, max_rows_per_class=100000, chunksize=100000, fi
     per_class_seen = {}
     file_metadata = []
     for file_path in files:
+        is_priority = str(Path(file_path).resolve()) in priority
+        retained = retained_groups[is_priority]
+        frames = frames_groups[is_priority]
         header = pd.read_csv(file_path, encoding="utf-8-sig", nrows=0)
         mapping = _resolve_columns(header.columns)
         if "__label__" not in mapping:
@@ -237,7 +252,7 @@ def ingest_dataset(dataset_path, max_rows_per_class=100000, chunksize=100000, fi
             display_name = str(file_path.relative_to(root)) if root else file_path.name
         except ValueError:
             display_name = file_path.name
-        file_metadata.append({"name": display_name, "feature_coverage": coverage, "missing_features": sorted(missing), "time_converted_features": converted, "dataset_family": family})
+        file_metadata.append({"name": display_name, "feature_coverage": coverage, "missing_features": sorted(missing), "time_converted_features": converted, "dataset_family": family, "priority": is_priority})
         file_rows = 0
         # Header was read above, so only required source columns are decoded here.
         for raw in pd.read_csv(file_path, encoding="utf-8-sig", usecols=selected, chunksize=int(chunksize)):
@@ -274,16 +289,29 @@ def ingest_dataset(dataset_path, max_rows_per_class=100000, chunksize=100000, fi
                 retained[label] = candidates.nsmallest(int(max_rows_per_class), "__priority__", keep="first").reset_index(drop=True)
         file_metadata[-1]["source_rows"] = file_rows
     sampled = bool(int(max_rows_per_class))
-    if sampled:
-        data = pd.concat([retained[name] for name in sorted(retained)], ignore_index=True) if retained else pd.DataFrame()
-        if not data.empty:
-            data = data.drop(columns=["__priority__"])
-    else:
-        logger.warning("max_rows_per_class=0: accumulating the full corpus in memory")
-        data = pd.concat(frames, ignore_index=True)
-        before_dedup = len(data)
-        data = data.drop_duplicates(subset=FEATURE_NAMES + ["label"]).reset_index(drop=True)
-        deduplicated_rows = before_dedup - len(data)
+    parts = []
+    for group in (False, True):
+        if sampled:
+            retained = retained_groups[group]
+            part = pd.concat([retained[name] for name in sorted(retained)], ignore_index=True) if retained else pd.DataFrame()
+            if not part.empty:
+                part = part.drop(columns=["__priority__"])
+        else:
+            frames = frames_groups[group]
+            if not frames:
+                part = pd.DataFrame()
+            else:
+                if not group:
+                    logger.warning("max_rows_per_class=0: accumulating the full corpus in memory")
+                part = pd.concat(frames, ignore_index=True)
+                before_dedup = len(part)
+                part = part.drop_duplicates(subset=FEATURE_NAMES + ["label"]).reset_index(drop=True)
+                deduplicated_rows += before_dedup - len(part)
+        parts.append(part)
+    priority_start = len(parts[0])
+    priority_rows = len(parts[1])
+    nonempty = [part for part in parts if not part.empty]
+    data = pd.concat(nonempty, ignore_index=True) if nonempty else pd.DataFrame()
     if union_missing:
         logger.warning("Unavailable features filled with zero: %s", ", ".join(sorted(union_missing)))
     if unknown_labels:
@@ -295,7 +323,7 @@ def ingest_dataset(dataset_path, max_rows_per_class=100000, chunksize=100000, fi
     if require_normal and (data["label"].nunique() < 2 or "NORMAL" not in set(data["label"])):
         raise ValueError("Need usable rows with at least two classes including NORMAL")
     retained_counts = {name: int(count) for name, count in data["label"].value_counts().items()}
-    report = {"files": [item["name"] for item in file_metadata], "file_count": len(files), "file_details": file_metadata, "source_rows": source_rows, "rows_seen": source_rows, "valid_pre_sample_rows": valid_rows, "retained_rows": len(data), "sample_counts": retained_counts, "per_class_seen": per_class_seen, "per_class_retained": retained_counts, "dropped_rows": source_rows - len(data), "deduplicated_rows": None if sampled else deduplicated_rows, "reservoir_duplicate_rows": deduplicated_rows if sampled else 0, "not_retained_rows": valid_rows - len(data) if sampled else 0, "unknown_label_rows": unknown_labels, "dropped_unknown_labels": unknown_labels, "invalid_numeric_values": invalid_numeric, "feature_coverage": len(FEATURE_NAMES) - len(union_missing), "missing_features": sorted(union_missing), "source_format": "+".join(sorted(source_formats)), "dataset_families": sorted(dataset_families), "time_unit_normalization": "CICFlowMeter duration/IAT aliases divide microseconds by 1e6; canonical columns unchanged", "chunksize": int(chunksize), "max_rows_per_class": int(max_rows_per_class), "sampling_applied": sampled}
+    report = {"files": [item["name"] for item in file_metadata], "file_count": len(files), "file_details": file_metadata, "source_rows": source_rows, "rows_seen": source_rows, "valid_pre_sample_rows": valid_rows, "retained_rows": len(data), "sample_counts": retained_counts, "per_class_seen": per_class_seen, "per_class_retained": retained_counts, "dropped_rows": source_rows - len(data), "deduplicated_rows": None if sampled else deduplicated_rows, "reservoir_duplicate_rows": deduplicated_rows if sampled else 0, "not_retained_rows": valid_rows - len(data) if sampled else 0, "unknown_label_rows": unknown_labels, "dropped_unknown_labels": unknown_labels, "invalid_numeric_values": invalid_numeric, "feature_coverage": len(FEATURE_NAMES) - len(union_missing), "missing_features": sorted(union_missing), "source_format": "+".join(sorted(source_formats)), "dataset_families": sorted(dataset_families), "time_unit_normalization": "CICFlowMeter duration/IAT aliases divide microseconds by 1e6; canonical columns unchanged", "chunksize": int(chunksize), "max_rows_per_class": int(max_rows_per_class), "sampling_applied": sampled, "priority_start": int(priority_start), "priority_rows": int(priority_rows), "priority_class_counts": {name: int(count) for name, count in (parts[1]["label"].value_counts().items() if priority_rows else [])}}
     return data[FEATURE_NAMES], data["label"], report
 
 
@@ -371,16 +399,17 @@ def _publish_artifact_set(staging_dir, output_dir, version):
     return final_dir
 
 
-SOURCE_LABELS = ("cicids2017", "cicids2018", "cicids2017+cicids2018", "baseline", "synthetic", "feedback", "dataset")
+SOURCE_LABELS = ("cicids2017", "cicids2018", "cicids2017+cicids2018", "cicids2017+cicids2018+lab", "lab", "baseline", "synthetic", "feedback", "dataset")
 
 
 def _infer_source(report):
-    families = [f for f in report.get("dataset_families") or [] if str(f).startswith("cicids")]
-    if families:
-        return "+".join(sorted(set(families)))
-    if "CICFlowMeter" in str(report.get("source_format", "")):
-        return "cicids2017"
-    return "dataset"
+    families = sorted({f for f in report.get("dataset_families") or [] if str(f).startswith("cicids")})
+    parts = list(families)
+    if not parts and "CICFlowMeter" in str(report.get("source_format", "")):
+        parts = ["cicids2017"]
+    if int(report.get("priority_rows") or 0) > 0:
+        parts.append("lab")
+    return "+".join(parts) if parts else "dataset"
 
 
 def _binary_f1(truth, predicted):
@@ -390,7 +419,7 @@ def _binary_f1(truth, predicted):
         return f1_score(truth, predicted)
 
 
-def train_models(dataset_path, output_dir, validation_split=0.2, max_rows_per_class=100000, chunksize=100000, version=None, holdout_day=None, source=None, quality_gate=None):
+def train_models(dataset_path, output_dir, validation_split=0.2, max_rows_per_class=100000, chunksize=100000, version=None, holdout_day=None, source=None, quality_gate=None, priority_paths=None):
     """Train both stages and publish an immutable, pointer-activated version.
 
     ``dataset_path`` may be one path or a list of CSV files/directories (for
@@ -398,10 +427,17 @@ def train_models(dataset_path, output_dir, validation_split=0.2, max_rows_per_cl
     whose name contains that token (e.g. ``Friday``) are kept out of training
     and used as a cross-day test set. ``quality_gate`` is an optional dict with
     ``anomaly_accuracy``/``anomaly_f1``/``classifier_accuracy`` minimums that
-    must hold before anything is published.
+    must hold before anything is published. ``priority_paths`` are own-network
+    lab datasets (data/campaign.py): added to the training set with their own
+    per-class cap, and — once they hold enough NORMAL rows — used as the drift
+    reference so PSI measures change against THIS network, not CICIDS.
     """
     if not 0.05 <= float(validation_split) <= 0.5:
         raise ValueError("validation_split must be between 0.05 and 0.5")
+    priority_files = _dataset_files(list(priority_paths)) if priority_paths else []
+    if priority_files:
+        base = list(dataset_path) if isinstance(dataset_path, (list, tuple)) else ([dataset_path] if dataset_path else [])
+        dataset_path = base + [str(p) for p in priority_files]
     files = _dataset_files(dataset_path)
     if not files:
         raise ValueError("No CSV files found in --dataset path")
@@ -409,7 +445,7 @@ def train_models(dataset_path, output_dir, validation_split=0.2, max_rows_per_cl
     if holdout_day and (not train_files or not holdout_files):
         raise ValueError("--holdout-day %r must match some, but not all, dataset files" % holdout_day)
 
-    X, y, report = ingest_dataset(dataset_path, max_rows_per_class=max_rows_per_class, chunksize=chunksize, files=train_files)
+    X, y, report = ingest_dataset(dataset_path, max_rows_per_class=max_rows_per_class, chunksize=chunksize, files=train_files, priority_files=priority_files)
     counts = y.value_counts()
     if (counts < 2).any():
         raise ValueError("Each retained class needs at least 2 rows for stratification: %s" % counts.to_dict())
@@ -475,8 +511,17 @@ def train_models(dataset_path, output_dir, validation_split=0.2, max_rows_per_cl
         with open(str(staging / "feature_names.json"), "w", encoding="utf-8") as handle:
             json.dump(FEATURE_NAMES, handle, indent=2)
         normal = X_train[y_train == "NORMAL"]
+        drift_skip = sorted(report.get("missing_features") or ())
+        drift_reference = "training"
+        lab_normal = normal[normal.index >= int(report.get("priority_start", len(X)))] if int(report.get("priority_rows") or 0) else normal.iloc[0:0]
+        if len(lab_normal) >= DRIFT_MIN_LAB_NORMAL:
+            # Own-network NORMAL traffic is the honest reference for "has live
+            # traffic changed?"; lab rows come from SAGEDRAL's own extractor so
+            # every feature (incl. protocol) is real -> nothing to skip.
+            normal, drift_skip, drift_reference = lab_normal, [], "lab"
+        report["drift_reference"] = drift_reference
         with open(str(staging / "model_profile.json"), "w", encoding="utf-8") as handle:
-            json.dump({"feature_mean": {name: float(normal[name].mean()) for name in FEATURE_NAMES}, "feature_std": {name: float(normal[name].std(ddof=0) or 0.0) for name in FEATURE_NAMES}, "feature_bins": _drift_profile(normal, skip=report.get("missing_features") or ()), "drift_excluded_features": sorted(report.get("missing_features") or ()), "normal_sample_count": int(len(normal)), "generated_at": time.time()}, handle, indent=2)
+            json.dump({"feature_mean": {name: float(normal[name].mean()) for name in FEATURE_NAMES}, "feature_std": {name: float(normal[name].std(ddof=0) or 0.0) for name in FEATURE_NAMES}, "feature_bins": _drift_profile(normal, skip=drift_skip), "drift_excluded_features": drift_skip, "drift_reference": drift_reference, "normal_sample_count": int(len(normal)), "generated_at": time.time()}, handle, indent=2)
         if not version:
             version = "1.0.%d" % int(time.time())
         else:

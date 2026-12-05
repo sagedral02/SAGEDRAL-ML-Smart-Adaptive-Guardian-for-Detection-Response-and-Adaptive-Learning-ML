@@ -66,6 +66,10 @@ class FlowAggregator:
         # default — wiring it is opt-in (set by main.py only when adaptive
         # drift-retrain is enabled) so there is zero overhead otherwise.
         self.sample_tap_queue: Optional["queue.Queue"] = None
+        # Training campaign recorder (data/campaign.py): second independent
+        # copy of every emitted flow so labelling never competes with the
+        # drift sampler or with detection. None = not wired.
+        self.campaign_tap_queue: Optional["queue.Queue"] = None
 
     def _emit(self, flow: FlowRecord) -> None:
         """Push a completed/expired flow to flow_queue and, if wired, tap it
@@ -81,6 +85,11 @@ class FlowAggregator:
             except queue.Full:
                 # The tap is best-effort sampling; drop silently rather
                 # than ever blocking or affecting detection.
+                pass
+        if self.campaign_tap_queue is not None:
+            try:
+                self.campaign_tap_queue.put_nowait(flow)
+            except queue.Full:
                 pass
 
     def _extract_packet_info(self, packet) -> Optional[Dict]:

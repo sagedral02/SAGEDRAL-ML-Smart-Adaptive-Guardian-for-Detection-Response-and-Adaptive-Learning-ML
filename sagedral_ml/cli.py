@@ -970,6 +970,45 @@ def model_info():
         _cli_error(f"Model info failed: {e}")
 
 
+@main.group()
+def campaign():
+    """Training campaign: label own lab traffic for adaptive retraining."""
+
+
+@campaign.command("token")
+def campaign_token():
+    """Print the X-Campaign-Token for the attacker console (run with sudo)."""
+    from sagedral_ml.data.campaign import get_campaign_manager
+
+    manager = get_campaign_manager(get_config())
+    existed = manager.token_path.exists()
+    try:
+        value = manager.token()
+    except PermissionError as exc:
+        _cli_error(f"Cannot read campaign token (run with sudo): {exc}")
+        return
+    if not existed and manager.token_path.exists():
+        # Created by root here: hand it to the service account that owns the data dir.
+        try:
+            st = manager.root.stat()
+            os.chown(manager.token_path, st.st_uid, st.st_gid)
+        except OSError:
+            pass
+    click.echo(value)
+
+
+@campaign.command("status")
+def campaign_status():
+    """Show the persisted campaign state (counts per class, windows, retrain)."""
+    import json as _json
+    from sagedral_ml.data.campaign import get_campaign_manager
+
+    try:
+        click.echo(_json.dumps(get_campaign_manager(get_config()).status(), indent=2, default=str))
+    except PermissionError as exc:
+        _cli_error(f"Cannot read campaign state (run with sudo): {exc}")
+
+
 @model.command("baseline-collect")
 @click.option("--output", "output_path", required=True, type=click.Path(dir_okay=False), help="CSV to write (canonical feature names + label)")
 @click.option("--pcap", "pcap_path", default=None, type=click.Path(exists=True, dir_okay=False), help="Read packets from a pcap instead of capturing live")

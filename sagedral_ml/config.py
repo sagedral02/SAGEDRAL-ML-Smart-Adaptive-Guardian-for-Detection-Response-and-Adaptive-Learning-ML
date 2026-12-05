@@ -137,6 +137,18 @@ DEFAULT_CONFIG_DICT: Dict[str, Any] = {
         # in progress / have just ended without a full alert threshold hit).
         "poisoning_guard_quiet_seconds": 300,
     },
+    # Training campaign (data/campaign.py): label the lab's own traffic from
+    # the attacker console's schedule and retrain automatically.
+    "campaign": {
+        "enabled": True,
+        "normal_networks": ["192.168.88.0/24", "192.168.20.0/24"],  # lab-originated = NORMAL outside attack windows
+        "max_rows_per_class_per_day": 50000,
+        "token": "",  # empty = auto-generated <data_dir>/campaign/token
+        "auto_retrain": True,
+        "retrain_interval_hours": 24,
+        "retrain_min_new_rows": 1000,
+        "retrain_max_rows_per_class": 100000,
+    },
     "decision": {
         "alert_threshold": 0.5,
         "block_threshold": 0.7,
