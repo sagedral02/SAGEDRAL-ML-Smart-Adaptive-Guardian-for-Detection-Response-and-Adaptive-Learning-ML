@@ -47,6 +47,18 @@ class Setup:
         self.ros = ros
         self.dry = dry
         self.changes = 0
+        self._ifmap: dict[str, str] | None = None
+
+    def ifn(self, default_name: str) -> str:
+        """Nama interface sebenarnya untuk default-name (mis. 'ether2' ->
+        'ether2-master-local' pada RB951 pabrik). Tanpa ini semua langkah yang
+        menyebut 'ether2' diam-diam tak berefek di router yang port-nya di-rename."""
+        if self._ifmap is None:
+            self._ifmap = {}
+            for a in self._re(self.ros.talk(["/interface/print"])):
+                if a.get("default-name") and a.get("name"):
+                    self._ifmap[a["default-name"]] = a["name"]
+        return self._ifmap.get(default_name, default_name)
 
     def _re(self, replies):
         return [a for k, a in replies if k == "!re"]
@@ -103,7 +115,7 @@ class Setup:
             print(f"  [=] vlan {name} sudah ada")
             return
         self.add("/interface/vlan", f"vlan {name} id {vid}",
-                 name=name, vlan_id=vid, interface="ether1")
+                 name=name, vlan_id=vid, interface=self.ifn("ether1"))
 
     def ensure_bridge(self, name, comment):
         if self.find("/interface/bridge", name=name):
@@ -161,11 +173,11 @@ def run(hosts, user, password, admin_pass, dry, skip_wifi=False):
     # DHCP-client bawaan di ether1 (config pabrik RB951) menabrak IP mgmt statis
     # 10.10.10.2 -> hapus. Fetch-all + filter (hindari ketidakpastian query API).
     for c in s._re(s.ros.talk(["/ip/dhcp-client/print"])):
-        if c.get("interface") == "ether1" and ".id" in c:
+        if c.get("interface") == s.ifn("ether1") and ".id" in c:
             s.remove("/ip/dhcp-client", c[".id"], "dhcp-client bawaan ether1 (konflik mgmt statis)")
 
     print("\n== 1. Mgmt trunk ether1 (untagged) + default route ==")
-    s.ensure_addr("10.10.10.2/24", "ether1", "WAN/mgmt trunk ke SAGEDRAL-ML")
+    s.ensure_addr("10.10.10.2/24", s.ifn("ether1"), "WAN/mgmt trunk ke SAGEDRAL-ML")
     s.ensure_route_default("10.10.10.1")
 
     print("\n== 2. VLAN interface di atas ether1 ==")
@@ -201,9 +213,9 @@ def run(hosts, user, password, admin_pass, dry, skip_wifi=False):
               gateway="192.168.99.1", dns_server="8.8.8.8,1.1.1.1")
 
     print("\n== 5. NAT internet + forward dashboard :8000 -> Linux ==")
-    if not s.find("/ip/firewall/nat", chain="srcnat", out_interface="ether1", action="masquerade"):
+    if not s.find("/ip/firewall/nat", chain="srcnat", out_interface=s.ifn("ether1"), action="masquerade"):
         s.add("/ip/firewall/nat", "masquerade WAN", chain="srcnat",
-              out_interface="ether1", action="masquerade", comment="NAT WAN")
+              out_interface=s.ifn("ether1"), action="masquerade", comment="NAT WAN")
     if not s.find("/ip/firewall/nat", chain="dstnat", dst_port="8000"):
         s.add("/ip/firewall/nat", "dst-nat dashboard", chain="dstnat", protocol="tcp",
               dst_port="8000", action="dst-nat", to_addresses="10.10.10.1", to_ports="8000",
@@ -217,11 +229,11 @@ def run(hosts, user, password, admin_pass, dry, skip_wifi=False):
     print("    (sesi API bisa putus di sini — itu NORMAL)")
     try:
         # RB951: lepas switch-group dulu, kalau tidak ether 'already added as bridge port'.
-        s.detach_switch("ether2")
-        s.detach_switch("ether3")
-        s.ensure_bridge_port("br-v88", "ether2")
+        s.detach_switch(s.ifn("ether2"))
+        s.detach_switch(s.ifn("ether3"))
+        s.ensure_bridge_port("br-v88", s.ifn("ether2"))
         s.ensure_bridge_port("br-v88", "vlan88")
-        s.ensure_bridge_port("br-v20", "ether3")
+        s.ensure_bridge_port("br-v20", s.ifn("ether3"))
         s.ensure_bridge_port("br-v20", "vlan20")
         # Hapus IP lama 192.168.88.1 (bridge-local) bila masih ada -> MikroTik tak L3 di VLAN88.
         for aid in s.find("/ip/address", address="192.168.88.1/24"):

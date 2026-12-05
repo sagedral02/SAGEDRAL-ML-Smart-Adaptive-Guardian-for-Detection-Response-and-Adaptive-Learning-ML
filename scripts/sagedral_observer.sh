@@ -282,10 +282,15 @@ run_cycle() {
     if is_root && have nft; then
         if nft list table inet sagedral >/dev/null 2>&1; then
             local nblock
-            nblock="$(nft list set inet sagedral blocklist 2>/dev/null | grep -oE 'elements = \{[^}]*\}' | grep -oE '[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+' | wc -l)"
+            nblock="$(nft list set inet sagedral blocklist 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+' | sort -u | wc -l)"
             check SAGEDRAL "nft-blocklist" OK "tabel inet sagedral ada; blocklist=${nblock} IP"
-            if nft list set inet sagedral blocklist 2>/dev/null | grep -qE "(${ROUTER_IP//./\\.}|${GW88//./\\.}|${GW20//./\\.}|${MGMT_IP//./\\.})"; then
-                check SAGEDRAL "infra-not-blocked" FAIL "IP infrastruktur ADA di blocklist" \
+            # Cocokkan IP PERSIS (dulu regex prefiks: 192.168.20.1 ikut cocok 192.168.20.170 -> false FAIL).
+            local infra_hit
+            infra_hit="$(nft list set inet sagedral blocklist 2>/dev/null \
+                | grep -oE '[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+' \
+                | grep -xF -e "${ROUTER_IP}" -e "${GW88}" -e "${GW20}" -e "${MGMT_IP}" | sort -u | tr '\n' ' ')"
+            if [[ -n "${infra_hit}" ]]; then
+                check SAGEDRAL "infra-not-blocked" FAIL "IP infrastruktur ADA di blocklist: ${infra_hit}" \
                       "whitelist ${ROUTER_IP}/${GW88}/${GW20}/${MGMT_IP} di [ips].whitelist (F-003/F-008), lalu restart"
             else
                 check SAGEDRAL "infra-not-blocked" OK "IP infrastruktur aman (tak terblok)"
