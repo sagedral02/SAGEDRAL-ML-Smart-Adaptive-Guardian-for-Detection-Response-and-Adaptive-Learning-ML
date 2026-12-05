@@ -131,7 +131,9 @@ if [[ "${ACTION}" == "up" ]]; then
 # Dibuat oleh lab_prepare.sh — DHCP HANYA di VLAN attacker & victim (bukan WAN).
 # IP tetap via reservasi; pool dinamis DIGESER agar tak menabrak IP reservasi.
 port=0
-bind-interfaces
+# bind-dynamic (bukan bind-interfaces): ikat vlan88/vlan20 begitu interface muncul,
+# walau dibuat async oleh nmcli -> attacker vlan88 pasti dapat DHCP (bukan hanya victim).
+bind-dynamic
 except-interface=lo
 except-interface=${WAN}
 interface=${VIF88}
