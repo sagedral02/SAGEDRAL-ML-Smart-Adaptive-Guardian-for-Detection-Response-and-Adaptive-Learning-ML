@@ -37,7 +37,14 @@ def _auth(admin: bool):
         db: AsyncSession = Depends(get_db),
     ) -> Any:
         if x_campaign_token is not None:
-            if get_campaign_manager().check_token(x_campaign_token):
+            try:
+                valid = get_campaign_manager().check_token(x_campaign_token)
+            except PermissionError as exc:
+                logger.error("Campaign token unreadable by the service: %s", exc)
+                raise HTTPException(status_code=503, detail=(
+                    "Campaign files are not readable by the service account; on the sensor run: "
+                    "sudo chown -R sagedral:sagedral /var/lib/sagedral-ml/campaign"))
+            if valid:
                 return "campaign-token"
             raise HTTPException(status_code=401, detail="Invalid campaign token")
         user = await get_current_user(token=bearer, db=db)

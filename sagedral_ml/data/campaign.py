@@ -72,6 +72,18 @@ def _networks(values: Iterable[str]) -> List[ipaddress._BaseNetwork]:
     return nets
 
 
+def _match_owner(path: Path, reference: Path) -> None:
+    """When run as root (``sudo sagedral-ml campaign token``), hand files to the
+    service account that owns the data dir — otherwise the service (User=
+    sagedral) gets PermissionError on its own campaign files."""
+    try:
+        if hasattr(os, "geteuid") and os.geteuid() == 0:
+            st = reference.stat()
+            os.chown(str(path), st.st_uid, st.st_gid)
+    except OSError:
+        pass
+
+
 def _in_networks(ip: str, nets) -> bool:
     try:
         addr = ipaddress.ip_address(ip)
@@ -103,6 +115,13 @@ class CampaignManager:
         self._load()
 
     # ------------------------------------------------------------ persistence
+    def _ensure_dir(self, path: Path) -> None:
+        if not path.exists():
+            path.mkdir(parents=True, exist_ok=True)
+        for item in (self.root, path):
+            if item.exists():
+                _match_owner(item, self.root.parent)
+
     @property
     def state_path(self) -> Path:
         return self.root / "state.json"
@@ -123,9 +142,10 @@ class CampaignManager:
         with self._lock:
             if not (self._dirty or force):
                 return
-            self.root.mkdir(parents=True, exist_ok=True)
+            self._ensure_dir(self.root)
             tmp = self.state_path.with_suffix(".tmp")
             tmp.write_text(json.dumps(self._state, indent=2), encoding="utf-8")
+            _match_owner(tmp, self.root.parent)
             os.replace(tmp, self.state_path)
             self._dirty = False
 
@@ -145,11 +165,12 @@ class CampaignManager:
                     return value
             except FileNotFoundError:
                 pass
-            self.root.mkdir(parents=True, exist_ok=True)
+            self._ensure_dir(self.root)
             value = secrets.token_urlsafe(24)
             fd = os.open(str(self.token_path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
             with os.fdopen(fd, "w", encoding="utf-8") as handle:
                 handle.write(value + "\n")
+            _match_owner(self.token_path, self.root.parent)
             return value
 
     def check_token(self, presented: Optional[str]) -> bool:
@@ -197,7 +218,7 @@ class CampaignManager:
                 "counts": {label: 0 for label in ATTACK_CLASSES},
                 "skipped": {"ambiguous": 0, "not_lab": 0, "capped": 0},
             }
-            (self.root / cid).mkdir(parents=True, exist_ok=True)
+            self._ensure_dir(self.root / cid)
             self._day_counts = {}
             self._dirty = True
             self.save()
@@ -361,7 +382,7 @@ class CampaignManager:
                 self._dirty = True
             written = 0
             for path, rows in by_file.items():
-                path.parent.mkdir(parents=True, exist_ok=True)
+                self._ensure_dir(path.parent)
                 new = not path.exists()
                 with open(path, "a", newline="", encoding="utf-8") as handle:
                     writer = csv.DictWriter(handle, fieldnames=CSV_COLUMNS, extrasaction="ignore")

@@ -200,3 +200,16 @@ def test_all_nine_classes_are_campaign_labels(mgr):
     for label in ATTACK_CLASSES[1:]:
         assert mgr.open_window(label, [ATTACKER], VICTIM)["label"] == label
     assert len(ATTACK_CLASSES) == 9
+
+
+def test_root_created_files_are_handed_to_data_dir_owner(tmp_path, monkeypatch):
+    """sudo sagedral-ml campaign token must not leave root-owned files the service can't read."""
+    calls = []
+    monkeypatch.setattr(campaign_mod.os, "geteuid", lambda: 0)
+    monkeypatch.setattr(campaign_mod.os, "chown", lambda path, uid, gid: calls.append(path))
+    mgr = CampaignManager(str(tmp_path / "data" / "campaign"))
+    (tmp_path / "data").mkdir(exist_ok=True)
+    mgr.token()
+    mgr.start("own", 600)
+    names = {campaign_mod.Path(p).name for p in calls}
+    assert {"campaign", "token", mgr.status()["campaign"]["id"]} <= names

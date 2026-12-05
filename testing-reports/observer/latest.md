@@ -1,9 +1,9 @@
 # SAGEDRAL Observer — snapshot
 
-- **Waktu:** 2026-12-05T13:59:02Z · host `gaio-Aspire-A515-56` · cycle 411
-- **Verdict:** DEGRADED  (ok=16 fail=2 skip=0)
+- **Waktu:** 2026-12-05T14:26:56Z · host `gaio-Aspire-A515-56` · cycle 70
+- **Verdict:** HEALTHY  (ok=18 fail=0 skip=0)
 - **Topologi:** LAN=`enxc817f57cadc8` trunk · VIF88=`vlan88` · VIF20=`vlan20` · victim=`192.168.20.50` · router=`10.10.10.2`
-- **Layer-fault:** `VICTIM:victim-ping VICTIM:victim-http `
+- **Layer-fault:** _tidak ada — semua jalur sehat_ ✅
 
 | Status | Lapisan | Cek | Detail |
 |---|---|---|---|
@@ -15,13 +15,13 @@
 | ✅ OK | LINUX | nat-wan-masq | MASQUERADE -o enp1s0 ada |
 | ✅ OK | LINUX | no-intervlan-nat | tidak ada NAT antar-VLAN (IP asli terjaga) |
 | ✅ OK | ROUTER | mikrotik-link | ping 10.10.10.2 reply (trunk enxc817f57cadc8<->ether1 hidup) |
-| ❌ **FAIL** | VICTIM | victim-ping | ping 192.168.20.50 tak membalas — _victim nyala & colok ether3? firewall ICMP victim? route vlan20 OK? (bisa VICTIM atau ROUTER ether3)_ |
-| ❌ **FAIL** | VICTIM | victim-http | http 192.168.20.50:80 -> 000 — _jalankan victim_gui.py / victim_server.py, buka firewall TCP 80 di victim_ |
+| ✅ OK | VICTIM | victim-ping | ping 192.168.20.50 reply |
+| ✅ OK | VICTIM | victim-http | http 192.168.20.50:80 -> 200 |
 | ✅ OK | SAGEDRAL | service | sagedral-ml active |
 | ✅ OK | SAGEDRAL | api-status | http://127.0.0.1:8000/api/v1/status -> 200 |
 | ✅ OK | SAGEDRAL | capture-iface | config capture='enxc817f57cadc8' (ada di host) |
-| ✅ OK | SAGEDRAL | nft-blocklist | tabel inet sagedral ada; blocklist=3 IP |
+| ✅ OK | SAGEDRAL | nft-blocklist | tabel inet sagedral ada; blocklist=1 IP |
 | ✅ OK | SAGEDRAL | infra-not-blocked | IP infrastruktur aman (tak terblok) |
-| ✅ OK | SAGEDRAL | database | db ok; alerts=367 active_blocked=3 |
+| ✅ OK | SAGEDRAL | database | db ok; alerts=13 active_blocked=1 |
 | ✅ OK | SAGEDRAL | model | direktori model ada (2 berkas) |
 | ✅ OK | ATTACKER | attacker-gw | 192.168.88.1 (gateway attacker) hidup di Linux |
