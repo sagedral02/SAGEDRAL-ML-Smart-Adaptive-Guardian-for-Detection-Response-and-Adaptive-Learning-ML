@@ -1,9 +1,9 @@
 {
-  "finished": "2026-12-05T18:59:23",
-  "duration_s": 142,
+  "finished": "2026-12-05T19:46:39",
+  "duration_s": 150,
   "host": "HILUX-PC",
   "os": "Linux 6.18.58.1-microsoft-standard-WSL2",
-  "commit": "07a7256",
+  "commit": "eb90166",
   "branch": "main",
   "dirty": false,
   "stages": [
@@ -11,7 +11,7 @@
       "name": "env",
       "status": "PASS",
       "detail": "python=/home/hp/SAGEDRAL-ML-Smart-Adaptive-Guardian-for-Detection-Response-and-Adaptive-Learning-ML/venv/bin/python (3.12.16) all core deps importable",
-      "seconds": 8.1
+      "seconds": 16.6
     },
     {
       "name": "compile",
@@ -22,14 +22,14 @@
     {
       "name": "pytest",
       "status": "PASS",
-      "detail": " | -- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html | 299 passed, 10 warnings in 129.92s (0:02:09)",
-      "seconds": 132.9
+      "detail": " | -- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html | 299 passed, 9 warnings in 129.92s (0:02:09)",
+      "seconds": 133.1
     },
     {
       "name": "checklist",
       "status": "PASS",
       "detail": "20/20 item terpenuhi; 0 belum",
-      "seconds": 0.2
+      "seconds": 0.1
     },
     {
       "name": "offline-eval",
@@ -47,7 +47,7 @@
       "name": "system",
       "status": "PASS",
       "detail": "healthz 200: {\"ok\":true,\"unhealthy_modules\":[]}; systemd sagedral-ml=active",
-      "seconds": 0.0
+      "seconds": 0.1
     }
   ],
   "gaps": [],
