@@ -109,13 +109,23 @@ class Setup:
             return
         self.add("/interface/bridge", f"bridge {name}", name=name, comment=comment)
 
+    def detach_switch(self, eth):
+        """RB951: lepaskan port dari switch-group (master-port) agar bisa pindah bridge.
+        Tanpa ini, chip switch memasukkan ether kembali -> 'already added as bridge port'."""
+        for pid in self.find("/interface/ethernet", name=eth):
+            self.set_id("/interface/ethernet", pid, f"{eth} master-port=none", master_port="none")
+
     def ensure_bridge_port(self, bridge, interface):
-        if self.find("/interface/bridge/port", bridge=bridge, interface=interface):
+        # fetch-all lalu filter di Python (hindari ketidakpastian query API).
+        ports = self._re(self.ros.talk(["/interface/bridge/port/print"]))
+        existing = [p for p in ports if p.get("interface") == interface]
+        if any(p.get("bridge") == bridge for p in existing):
             print(f"  [=] port {interface} sudah di {bridge}")
             return
-        # pindahkan port dari bridge lain bila perlu: remove entri lama dulu
-        for pid in self.find("/interface/bridge/port", interface=interface):
-            self.remove("/interface/bridge/port", pid, f"port {interface} (bridge lama)")
+        for p in existing:
+            if ".id" in p:
+                self.remove("/interface/bridge/port", p[".id"],
+                            f"port {interface} dari bridge {p.get('bridge', '?')}")
         self.add("/interface/bridge/port", f"port {interface} -> {bridge}",
                  bridge=bridge, interface=interface)
 
@@ -191,6 +201,9 @@ def run(hosts, user, password, admin_pass, dry):
     print("\n== 6. [DISRUPTIF] Pindahkan ether2/ether3 ke bridge VLAN + bersihkan IP lama ==")
     print("    (sesi API bisa putus di sini — itu NORMAL)")
     try:
+        # RB951: lepas switch-group dulu, kalau tidak ether 'already added as bridge port'.
+        s.detach_switch("ether2")
+        s.detach_switch("ether3")
         s.ensure_bridge_port("br-v88", "ether2")
         s.ensure_bridge_port("br-v88", "vlan88")
         s.ensure_bridge_port("br-v20", "ether3")
