@@ -412,6 +412,42 @@ def _infer_source(report):
     return "+".join(parts) if parts else "dataset"
 
 
+def priority_sample_weights(labels, is_priority, target_fraction, max_weight=100.0):
+    """Per-row weights so own-network (priority) rows of each class carry at
+    least ``target_fraction`` of that class's total weight.
+
+    A few thousand lab flows next to 400k CICIDS rows would otherwise be ~0.3%
+    of NORMAL and barely move the model. Weight per class c:
+        w = f * base_c / ((1 - f) * lab_c), clamped to [1, max_weight]
+    (the clamp avoids memorising a tiny lab sample). Returns (weights, info).
+    """
+    labels = pd.Series(labels).reset_index(drop=True)
+    is_priority = pd.Series(is_priority, dtype=bool).reset_index(drop=True)
+    weights = np.ones(len(labels), dtype=np.float64)
+    info = {}
+    f = float(target_fraction or 0)
+    if not 0 < f < 1:
+        return weights, info
+    for cls in labels[is_priority].unique():
+        lab_mask = (labels == cls) & is_priority
+        lab_n = int(lab_mask.sum())
+        base_n = int(((labels == cls) & ~is_priority).sum())
+        if not lab_n:
+            continue
+        w = 1.0 if base_n == 0 else min(max(f * base_n / ((1.0 - f) * lab_n), 1.0), float(max_weight))
+        weights[lab_mask.to_numpy()] = w
+        share = (w * lab_n) / (w * lab_n + base_n) if (w * lab_n + base_n) else 0.0
+        info[str(cls)] = {"lab_rows": lab_n, "base_rows": base_n, "weight": round(w, 3), "effective_share": round(share, 4)}
+    return weights, info
+
+
+def _fit(model, X, y, weights):
+    """fit() with sample weights only when they matter (keeps simple estimators working)."""
+    if weights is not None and not np.allclose(weights, 1.0):
+        return model.fit(X, y, sample_weight=weights)
+    return model.fit(X, y)
+
+
 def _binary_f1(truth, predicted):
     try:
         return f1_score(truth, predicted, zero_division=0)
@@ -419,7 +455,7 @@ def _binary_f1(truth, predicted):
         return f1_score(truth, predicted)
 
 
-def train_models(dataset_path, output_dir, validation_split=0.2, max_rows_per_class=100000, chunksize=100000, version=None, holdout_day=None, source=None, quality_gate=None, priority_paths=None):
+def train_models(dataset_path, output_dir, validation_split=0.2, max_rows_per_class=100000, chunksize=100000, version=None, holdout_day=None, source=None, quality_gate=None, priority_paths=None, priority_weight_fraction=None, priority_max_weight=100.0):
     """Train both stages and publish an immutable, pointer-activated version.
 
     ``dataset_path`` may be one path or a list of CSV files/directories (for
@@ -468,16 +504,27 @@ def train_models(dataset_path, output_dir, validation_split=0.2, max_rows_per_cl
     binary_val = y_val != "NORMAL"
     logger.info("Training rows: %d; class distribution: %s", len(y_train), y_train.value_counts().to_dict())
     logger.info("Validation rows: %d (%s)", len(X_val), split_strategy)
-    anomaly = LGBMClassifier(n_estimators=100, learning_rate=0.05, num_leaves=31, random_state=42, verbosity=-1).fit(X_train, binary_train)
+    priority_start = int(report.get("priority_start", len(X)))
+    train_is_lab = pd.Series(X_train.index >= priority_start, index=X_train.index) if int(report.get("priority_rows") or 0) else pd.Series(False, index=X_train.index)
+    sample_weights, weight_info = priority_sample_weights(y_train.to_numpy(), train_is_lab.to_numpy(), priority_weight_fraction, priority_max_weight)
+    if weight_info:
+        logger.info("Lab (priority) sample weights per class: %s", weight_info)
+    anomaly = _fit(LGBMClassifier(n_estimators=100, learning_rate=0.05, num_leaves=31, random_state=42, verbosity=-1), X_train, binary_train, sample_weights)
     # F-015: rare classes (Botnet ~2k, Infiltration 36 rows vs ~100k NORMAL)
     # were swamped; balanced weights make each class count equally. The
     # binary anomaly stage stays unweighted so NORMAL false positives do not rise.
-    classifier = LGBMClassifier(n_estimators=100, learning_rate=0.05, num_leaves=31, random_state=42, verbosity=-1, class_weight="balanced").fit(X_train, y_train)
+    classifier = _fit(LGBMClassifier(n_estimators=100, learning_rate=0.05, num_leaves=31, random_state=42, verbosity=-1, class_weight="balanced"), X_train, y_train, sample_weights)
     anomaly_pred = anomaly.predict(X_val)
     anomaly_accuracy = float(accuracy_score(binary_val, anomaly_pred))
     anomaly_f1 = float(_binary_f1(binary_val, anomaly_pred))
     normal_val = ~binary_val
     false_positive_rate = float(np.mean(anomaly_pred[normal_val.to_numpy()])) if normal_val.any() else None
+    # FPR on THIS network's normal traffic (lab validation rows) — the number
+    # the campaign is meant to drive down; reported, not gated (small sample).
+    lab_normal_val = (normal_val & pd.Series(X_val.index >= priority_start, index=X_val.index)).to_numpy() if not holdout_files else np.zeros(len(X_val), dtype=bool)
+    lab_false_positive_rate = float(np.mean(anomaly_pred[lab_normal_val])) if lab_normal_val.any() else None
+    if lab_false_positive_rate is not None:
+        logger.info("Lab NORMAL validation FPR: %.4f (%d rows)", lab_false_positive_rate, int(lab_normal_val.sum()))
     seen = y_val.isin(set(y_train.unique()))
     unseen_classes = sorted(set(y_val.unique()) - set(y_train.unique()))
     classifier_accuracy = float(accuracy_score(y_val[seen], classifier.predict(X_val[seen]))) if seen.any() else 0.0
@@ -543,6 +590,8 @@ def train_models(dataset_path, output_dir, validation_split=0.2, max_rows_per_cl
             "anomaly_accuracy": anomaly_accuracy,
             "anomaly_f1": anomaly_f1,
             "anomaly_false_positive_rate": false_positive_rate,
+            "lab_false_positive_rate": lab_false_positive_rate,
+            "priority_sample_weights": weight_info,
             "classifier_accuracy": classifier_accuracy,
             "version": version,
             "trained_at": time.time(),
@@ -562,7 +611,7 @@ def train_models(dataset_path, output_dir, validation_split=0.2, max_rows_per_cl
             shutil.rmtree(str(staging), ignore_errors=True)
         raise
     logger.info("Models successfully saved to %s", output_dir)
-    return {"version": version, "source": source, "split_strategy": split_strategy, "anomaly_accuracy": anomaly_accuracy, "anomaly_f1": anomaly_f1, "anomaly_false_positive_rate": false_positive_rate, "classifier_accuracy": classifier_accuracy, "holdout_unseen_classes": unseen_classes}
+    return {"version": version, "source": source, "split_strategy": split_strategy, "anomaly_accuracy": anomaly_accuracy, "anomaly_f1": anomaly_f1, "anomaly_false_positive_rate": false_positive_rate, "lab_false_positive_rate": lab_false_positive_rate, "classifier_accuracy": classifier_accuracy, "holdout_unseen_classes": unseen_classes, "priority_sample_weights": weight_info}
 
 
 def main():

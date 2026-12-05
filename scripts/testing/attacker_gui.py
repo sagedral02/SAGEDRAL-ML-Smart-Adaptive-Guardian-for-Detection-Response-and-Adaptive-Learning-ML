@@ -899,8 +899,13 @@ def describe_retrain(last: dict) -> str:
         return "belum pernah (tiap 24 jam, min. 1000 flow baru)"
     if last.get("trained"):
         m = last.get("metrics") or {}
-        fpr = m.get("anomaly_false_positive_rate")
-        return f"OK -> model {last.get('version')} (FPR {fpr:.1%})" if isinstance(fpr, (int, float)) else f"OK -> model {last.get('version')}"
+        parts = []
+        fpr, lab_fpr = m.get("anomaly_false_positive_rate"), m.get("lab_false_positive_rate")
+        if isinstance(fpr, (int, float)):
+            parts.append(f"FPR {fpr:.1%}")
+        if isinstance(lab_fpr, (int, float)):
+            parts.append(f"FPR lab {lab_fpr:.1%}")
+        return f"OK -> model {last.get('version')}" + (f" ({', '.join(parts)})" if parts else "")
     reason = last.get("reason")
     if reason == "not_enough_new_rows":
         return f"menunggu data ({last.get('new_rows', 0)}/{last.get('required', 1000)} flow baru)"

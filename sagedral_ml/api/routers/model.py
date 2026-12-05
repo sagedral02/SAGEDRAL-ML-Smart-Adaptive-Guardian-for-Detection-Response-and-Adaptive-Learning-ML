@@ -261,6 +261,12 @@ class TrainRequest(BaseModel):
     max_rows_per_class: int = Field(default=100000, ge=1000, le=1000000)
 
 
+def _lab_weight_fraction() -> float:
+    from sagedral_ml.data.campaign import lab_weight_fraction
+
+    return lab_weight_fraction(get_config())
+
+
 def _train_job(paths: List[str], names: List[str], max_rows: int, loop, broadcast, lab_paths: Optional[List[str]] = None) -> None:
     started = time.time()
     try:
@@ -272,6 +278,7 @@ def _train_job(paths: List[str], names: List[str], max_rows: int, loop, broadcas
             output_dir=model_dir,
             max_rows_per_class=max_rows,
             priority_paths=lab_paths or None,
+            priority_weight_fraction=_lab_weight_fraction() if lab_paths else None,
         )
         engine = global_container.ml_engine
         loaded = bool(engine.load_models()) if engine is not None else False

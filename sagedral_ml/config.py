@@ -141,7 +141,9 @@ DEFAULT_CONFIG_DICT: Dict[str, Any] = {
     # the attacker console's schedule and retrain automatically.
     "campaign": {
         "enabled": True,
-        "normal_networks": ["192.168.88.0/24", "192.168.20.0/24"],  # lab-originated = NORMAL outside attack windows
+        # lab-originated = NORMAL outside attack windows; 10.10.10.0/24 = management
+        # (admin Wi-Fi is NAT-ed by the MikroTik to 10.10.10.2)
+        "normal_networks": ["192.168.88.0/24", "192.168.20.0/24", "10.10.10.0/24"],
         "max_rows_per_class_per_day": 50000,
         "token": "",  # empty = auto-generated <data_dir>/campaign/token
         # Training mode: while a campaign runs, lab hosts (normal_networks) are
@@ -155,6 +157,10 @@ DEFAULT_CONFIG_DICT: Dict[str, Any] = {
         "retrain_interval_hours": 24,
         "retrain_min_new_rows": 1000,
         "retrain_max_rows_per_class": 0,  # 0 = same cap as the active (gate-passing) model
+        # Lab rows of each class get at least this share of the class's training
+        # weight (a few thousand lab flows vs 400k CICIDS rows would be ~0.3%).
+        "lab_weight_fraction": 0.3,
+        "lab_max_sample_weight": 100,  # cap per-row weight so a tiny lab sample is not memorised
     },
     "decision": {
         "alert_threshold": 0.5,

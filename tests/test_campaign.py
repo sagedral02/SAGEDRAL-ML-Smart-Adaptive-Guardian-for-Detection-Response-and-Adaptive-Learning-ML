@@ -42,7 +42,7 @@ def test_labels_normal_attack_spoofed_and_ambiguous(mgr):
     assert mgr.label_for(ATTACKER, VICTIM, t0) is None  # no campaign yet
     mgr.start("lab", 3600)
     assert mgr.label_for(ATTACKER, VICTIM, t0 + 1) == "NORMAL"
-    assert mgr.label_for("10.10.10.2", "8.8.8.8", t0 + 1) is None  # not lab-originated
+    assert mgr.label_for("8.8.4.4", "192.168.88.10", t0 + 1) is None  # not lab-originated
     clock.t = t0 + 100
     w = mgr.open_window("WebAttack", [ATTACKER], VICTIM, max_seconds=60)
     assert mgr.label_for(ATTACKER, VICTIM, t0 + 110) == "WebAttack"
@@ -132,8 +132,9 @@ class FakeClassifier:
     def __init__(self, **kwargs):
         pass
 
-    def fit(self, x, y):
+    def fit(self, x, y, sample_weight=None):
         self.value = list(y)[0]
+        self.sample_weight = sample_weight
         return self
 
     def predict(self, x):
@@ -273,3 +274,25 @@ def test_retrain_cap_follows_active_model(tmp_path):
     cfg[("campaign", "retrain_max_rows_per_class")] = 250000
     assert campaign_mod.retrain_rows_per_class(cfg) == 250000
     assert campaign_mod.retrain_rows_per_class(Cfg({("ml", "model_dir"): str(tmp_path / "none")})) == campaign_mod.DEFAULT_RETRAIN_ROWS_PER_CLASS
+
+
+
+def test_priority_sample_weights_reach_target_share_and_clamp():
+    labels = ["NORMAL"] * 1000 + ["NORMAL"] * 100 + ["DDoS"] * 50
+    lab = [False] * 1000 + [True] * 100 + [False] * 50
+    weights, info = trainer.priority_sample_weights(labels, lab, 0.3, max_weight=100)
+    # w = 0.3*1000/(0.7*100) = 4.2857 -> lab share exactly 30%
+    assert info["NORMAL"]["weight"] == pytest.approx(4.286, abs=1e-3)
+    assert info["NORMAL"]["effective_share"] == pytest.approx(0.3, abs=1e-3)
+    assert weights[:1000].max() == 1.0 and weights[1000:1100].min() > 4
+    assert "DDoS" not in info  # no lab rows of that class
+    tiny, info2 = trainer.priority_sample_weights(["NORMAL"] * 100000 + ["NORMAL"] * 10, [False] * 100000 + [True] * 10, 0.3, max_weight=50)
+    assert info2["NORMAL"]["weight"] == 50  # clamped: never memorise 10 rows
+    none, info3 = trainer.priority_sample_weights(labels, lab, None)
+    assert info3 == {} and none.max() == 1.0
+
+
+def test_management_network_is_normal_by_default(tmp_path):
+    mgr = CampaignManager(str(tmp_path / "c"), clock=Clock())
+    mgr.start("mgmt", 600)
+    assert mgr.label_for("10.10.10.2", "10.10.10.1", mgr._clock.t + 1) == "NORMAL"

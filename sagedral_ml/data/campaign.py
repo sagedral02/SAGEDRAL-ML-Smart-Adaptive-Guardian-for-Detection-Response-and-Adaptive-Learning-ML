@@ -53,7 +53,10 @@ MAX_CAMPAIGN_SECONDS = 400 * 86400          # ~13 months
 MAX_WINDOW_SECONDS = 6 * 3600               # one attack slot can never label > 6 h
 WINDOW_GRACE_BEFORE = 2.0                   # clock skew between attacker PC and sensor
 WINDOW_GRACE_AFTER = 75.0                   # flows finish (idle/active timeout) after the attack stops
-DEFAULT_NORMAL_NETWORKS = ("192.168.88.0/24", "192.168.20.0/24")
+# Lab-originated traffic outside attack windows = NORMAL. 10.10.10.0/24 is the
+# management segment: the admin Wi-Fi on the MikroTik is NAT-ed to 10.10.10.2,
+# so dashboard use over Wi-Fi arrives from there and was flagged DDoS.
+DEFAULT_NORMAL_NETWORKS = ("192.168.88.0/24", "192.168.20.0/24", "10.10.10.0/24")
 DEFAULT_MAX_ROWS_PER_CLASS_PER_DAY = 50000
 CSV_COLUMNS = list(FEATURE_NAMES) + ["label"]
 
@@ -571,6 +574,16 @@ def base_dataset_paths(config) -> List[str]:
 DEFAULT_RETRAIN_ROWS_PER_CLASS = 100000
 
 
+def lab_weight_fraction(config) -> float:
+    """Minimum share of each class's training weight given to lab rows."""
+    value = config.get("campaign", "lab_weight_fraction", 0.3)
+    try:
+        value = float(value)
+    except (TypeError, ValueError):
+        return 0.3
+    return min(max(value, 0.0), 0.9)
+
+
 def retrain_rows_per_class(config) -> int:
     """Per-class cap for adaptive retrains.
 
@@ -633,9 +646,12 @@ def run_adaptive_retrain(config, manager: Optional[CampaignManager] = None, forc
             version="1.0.%d-adaptive" % int(started),
             quality_gate=gate,
             priority_paths=lab_files,
+            priority_weight_fraction=lab_weight_fraction(config),
+            priority_max_weight=float(config.get("campaign", "lab_max_sample_weight", 100) or 100),
         )
         outcome = {"trained": True, "version": result.get("version"), "source": result.get("source"),
-                   "metrics": {k: result.get(k) for k in ("anomaly_accuracy", "anomaly_f1", "anomaly_false_positive_rate", "classifier_accuracy")},
+                   "metrics": {k: result.get(k) for k in ("anomaly_accuracy", "anomaly_f1", "anomaly_false_positive_rate", "lab_false_positive_rate", "classifier_accuracy")},
+                   "lab_weights": result.get("priority_sample_weights"),
                    "lab_rows": rows, "new_rows": new_rows, "base_datasets": [os.path.basename(p) for p in base],
                    "max_rows_per_class": rows_per_class,
                    "duration_s": round(time.time() - started, 1)}
