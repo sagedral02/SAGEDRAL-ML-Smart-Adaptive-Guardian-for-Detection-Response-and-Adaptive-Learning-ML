@@ -59,12 +59,20 @@ $eth = Get-NetAdapter -Physical | Where-Object {
 if ($eth) {
     Info "Adapter lab: $($eth.Name) [$($eth.InterfaceDescription)]"
     try {
-        Set-NetIPInterface -InterfaceIndex $eth.ifIndex -Dhcp Enabled -ErrorAction SilentlyContinue
-        ipconfig /renew "$($eth.Name)" | Out-Null
+        # Self-heal: buang IP STATIS basi (mis. fallback .88.10 dari run sebelumnya)
+        # + route lab persisten, lalu kembalikan ke DHCP murni supaya tak bentrok.
+        route delete 192.168.20.0 2>$null | Out-Null
+        route delete 10.10.10.0   2>$null | Out-Null
+        Get-NetIPAddress -InterfaceIndex $eth.ifIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue |
+            Where-Object { $_.PrefixOrigin -eq 'Manual' } | Remove-NetIPAddress -Confirm:$false -ErrorAction SilentlyContinue
+        netsh interface ip set address name="$($eth.Name)" source=dhcp | Out-Null
+        netsh interface ip set dnsservers name="$($eth.Name)" source=dhcp | Out-Null
+        ipconfig /release "$($eth.Name)" | Out-Null
+        ipconfig /renew   "$($eth.Name)" | Out-Null
     } catch { Warn "renew DHCP gagal: $_" }
-    Start-Sleep -Milliseconds 800
+    Start-Sleep -Milliseconds 1200
     $ip = (Get-NetIPAddress -InterfaceIndex $eth.ifIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue |
-           Where-Object { $_.IPAddress -like "192.168.88.*" } | Select-Object -First 1)
+           Where-Object { $_.IPAddress -like "192.168.88.*" -and $_.PrefixOrigin -eq 'Dhcp' } | Select-Object -First 1)
     if ($ip) { Info "IP lab: $($ip.IPAddress) (VLAN88, DHCP)" }
     else {
         Warn "DHCP tak memberi 192.168.88.x -> pakai IP STATIS fallback $StaticIp."
