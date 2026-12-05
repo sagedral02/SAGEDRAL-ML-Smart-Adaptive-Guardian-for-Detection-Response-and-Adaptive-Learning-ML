@@ -18,6 +18,16 @@ from sagedral_ml.detection.payload_inspector import PayloadInspector, merge_payl
 from sagedral_ml.ips.models import AlertEvent
 from sagedral_ml.ips.response import ConnectionRateLimiter, calculate_escalated_duration
 
+
+def _campaign_training_mode(ip: str) -> bool:
+    """True while a training campaign protects this lab host from auto-block."""
+    try:
+        from sagedral_ml.data.campaign import get_campaign_manager
+
+        return get_campaign_manager().protects(ip)
+    except Exception:  # noqa: BLE001 - never let campaign state break detection
+        return False
+
 logger = logging.getLogger("sagedral_ml.core.pipeline")
 
 PROTOCOL_NAMES = {6: "TCP", 17: "UDP", 1: "ICMP", 58: "ICMPv6"}
@@ -179,7 +189,9 @@ class DetectionPipeline:
             flow_duration=vector["duration"],
             total_bytes=flow.total_fwd_bytes + flow.total_bwd_bytes,
         )
-        if decision.action == "BLOCK":
+        if decision.action == "BLOCK" and _campaign_training_mode(flow.src_ip):
+            event.action_taken = "ALERTED"  # training campaign: lab host alerted, not blocked
+        elif decision.action == "BLOCK":
             if self.ips_module is not None and self.ips_module.block_ip(flow.src_ip):
                 event.action_taken = "BLOCKED"
                 self.decision_engine._blocked_ips_cache.add(flow.src_ip)

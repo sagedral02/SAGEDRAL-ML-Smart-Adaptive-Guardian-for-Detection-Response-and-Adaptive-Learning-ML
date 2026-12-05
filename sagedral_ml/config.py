@@ -144,6 +144,10 @@ DEFAULT_CONFIG_DICT: Dict[str, Any] = {
         "normal_networks": ["192.168.88.0/24", "192.168.20.0/24"],  # lab-originated = NORMAL outside attack windows
         "max_rows_per_class_per_day": 50000,
         "token": "",  # empty = auto-generated <data_dir>/campaign/token
+        # Training mode: while a campaign runs, lab hosts (normal_networks) are
+        # alerted on but never auto-blocked, and existing lab blocks are lifted
+        # at campaign start (spoofed/public sources are still blocked).
+        "suspend_lab_blocking": True,
         "auto_retrain": True,
         "retrain_interval_hours": 24,
         "retrain_min_new_rows": 1000,

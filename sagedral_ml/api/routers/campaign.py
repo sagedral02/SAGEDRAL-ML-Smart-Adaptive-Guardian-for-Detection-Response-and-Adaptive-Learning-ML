@@ -88,15 +88,43 @@ async def campaign_status(_auth_ok=Depends(_auth(admin=False))):
     return _status()
 
 
+async def release_lab_blocks(db: AsyncSession) -> List[str]:
+    """Lift active auto-blocks on lab hosts (firewall + DB) so the campaign's
+    attacker/victim can reach the sensor; returns the released IPs."""
+    manager = get_campaign_manager()
+    if not manager.suspend_lab_blocking:
+        return []
+    from sagedral_ml.database import crud
+
+    released: List[str] = []
+    module = global_container.ips_module
+    for row in await crud.get_active_blocked_ips(db):
+        ip = str(row.ip)
+        if "/" in ip or not manager.is_lab_host(ip):
+            continue
+        if module is not None:
+            module.unblock_ip(ip)
+        await crud.unblock_ip_db(db, ip)
+        released.append(ip)
+    if released:
+        pipeline = global_container.pipeline
+        if pipeline is not None and hasattr(pipeline, "refresh_blocked_cache"):
+            pipeline.refresh_blocked_cache()
+        logger.info("Training campaign: released auto-blocks on lab hosts %s", released)
+    return released
+
+
 @router.post("/start")
-async def campaign_start(body: StartRequest, _auth_ok=Depends(_auth(admin=True))):
+async def campaign_start(body: StartRequest, _auth_ok=Depends(_auth(admin=True)), db: AsyncSession = Depends(get_db)):
     try:
         get_campaign_manager().start(body.name, body.duration_seconds)
     except RuntimeError as exc:
         raise HTTPException(status_code=409, detail=str(exc))
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
-    return _status()
+    status = _status()
+    status["released_blocks"] = await release_lab_blocks(db)
+    return status
 
 
 @router.post("/stop")

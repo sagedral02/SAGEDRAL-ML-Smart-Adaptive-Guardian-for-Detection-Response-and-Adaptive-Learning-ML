@@ -56,6 +56,7 @@ import socket
 import sys
 import threading
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 
@@ -912,6 +913,12 @@ class CampaignAPI:
         except urllib.error.HTTPError as exc:
             detail = exc.read().decode(errors="replace")[:300]
             raise RuntimeError(f"HTTP {exc.code}: {detail}") from None
+        except (urllib.error.URLError, socket.timeout, TimeoutError, ConnectionError) as exc:
+            raise RuntimeError(
+                f"{exc} — Linux tidak menjawab. Paling sering: IP attacker ada di blocklist IPS "
+                "(semua paket ke Linux dibuang). Di Linux: dashboard -> Blocked IPs -> Unblock IP "
+                "attacker, atau `sudo sagedral-ml unblock <IP>`; lalu Mulai lagi (selama kampanye "
+                "host lab tidak diblokir otomatis).") from None
 
     def status(self):
         return self._call("GET", "/status")

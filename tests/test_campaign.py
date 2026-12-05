@@ -213,3 +213,29 @@ def test_root_created_files_are_handed_to_data_dir_owner(tmp_path, monkeypatch):
     mgr.start("own", 600)
     names = {campaign_mod.Path(p).name for p in calls}
     assert {"campaign", "token", mgr.status()["campaign"]["id"]} <= names
+
+
+def test_training_mode_protects_lab_hosts_only_while_active(tmp_path):
+    clock = Clock()
+    mgr = CampaignManager(str(tmp_path / "c"), clock=clock)
+    assert not mgr.protects(ATTACKER)  # no campaign
+    mgr.start("tm", 120)
+    assert mgr.protects(ATTACKER) and mgr.protects(VICTIM)
+    assert not mgr.protects("203.0.113.77")  # spoofed/public source still blockable
+    clock.t += 121
+    assert not mgr.protects(ATTACKER)  # campaign over -> normal IPS behaviour
+    off = CampaignManager(str(tmp_path / "d"), clock=Clock(), suspend_lab_blocking=False)
+    off.start("x", 600)
+    assert not off.protects(ATTACKER)
+
+
+def test_pipeline_does_not_block_lab_host_in_training_mode(monkeypatch):
+    from sagedral_ml.core import pipeline as pipeline_mod
+
+    class Mgr:
+        def protects(self, ip):
+            return ip == ATTACKER
+
+    monkeypatch.setattr(campaign_mod, "get_campaign_manager", lambda config=None: Mgr())
+    assert pipeline_mod._campaign_training_mode(ATTACKER) is True
+    assert pipeline_mod._campaign_training_mode("203.0.113.77") is False

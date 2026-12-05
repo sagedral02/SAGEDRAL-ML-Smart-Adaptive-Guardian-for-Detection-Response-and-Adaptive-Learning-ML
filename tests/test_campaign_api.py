@@ -62,3 +62,18 @@ async def test_admin_jwt_can_read_status(client):
     headers = {"Authorization": "Bearer " + login.json()["access_token"]}
     r = await client.get("/api/v1/campaign/status", headers=headers)
     assert r.status_code == 200 and r.json()["active"] is False
+
+
+@pytest.mark.asyncio
+async def test_start_releases_lab_blocks_but_keeps_public(client):
+    from sagedral_ml.database import crud
+
+    async with db_connection.AsyncSessionLocal() as db:
+        await crud.block_ip_db(db, "192.168.88.220", reason="FP")
+        await crud.block_ip_db(db, "203.0.113.77", reason="spoofed scan")
+    r = await client.post("/api/v1/campaign/start", json={"duration_seconds": 600}, headers=TOKEN)
+    assert r.status_code == 200
+    assert r.json()["released_blocks"] == ["192.168.88.220"]
+    async with db_connection.AsyncSessionLocal() as db:
+        active = {row.ip for row in await crud.get_active_blocked_ips(db)}
+    assert "192.168.88.220" not in active and "203.0.113.77" in active

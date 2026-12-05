@@ -102,11 +102,13 @@ class CampaignManager:
         max_rows_per_class_per_day: int = DEFAULT_MAX_ROWS_PER_CLASS_PER_DAY,
         token: str = "",
         clock=_now,
+        suspend_lab_blocking: bool = True,
     ) -> None:
         self.root = Path(root)
         self.normal_networks = _networks(normal_networks)
         self.max_rows_per_class_per_day = max(1, int(max_rows_per_class_per_day))
         self._configured_token = str(token or "").strip()
+        self.suspend_lab_blocking = bool(suspend_lab_blocking)
         self._clock = clock
         self._lock = threading.RLock()
         self._state: Dict[str, Any] = {}
@@ -436,6 +438,16 @@ class CampaignManager:
             self._dirty = True
             self.save()
 
+    # ------------------------------------------------------------ training mode
+    def is_lab_host(self, ip: str) -> bool:
+        return _in_networks(ip, self.normal_networks)
+
+    def protects(self, ip: str) -> bool:
+        """Training mode: while a campaign runs, lab hosts are alerted on but
+        never auto-blocked — a false-positive block of the attacker/victim would
+        cut the campaign API and the very NORMAL traffic meant to fix that FP."""
+        return self.suspend_lab_blocking and self.is_lab_host(ip) and self.is_active()
+
     # ------------------------------------------------------------ status
     def status(self) -> Dict[str, Any]:
         with self._lock:
@@ -507,6 +519,7 @@ def get_campaign_manager(config=None) -> CampaignManager:
                 normal_networks=config.get("campaign", "normal_networks", list(DEFAULT_NORMAL_NETWORKS)) or DEFAULT_NORMAL_NETWORKS,
                 max_rows_per_class_per_day=int(config.get("campaign", "max_rows_per_class_per_day", DEFAULT_MAX_ROWS_PER_CLASS_PER_DAY) or DEFAULT_MAX_ROWS_PER_CLASS_PER_DAY),
                 token=str(config.get("campaign", "token", "") or ""),
+                suspend_lab_blocking=bool(config.get("campaign", "suspend_lab_blocking", True)),
             )
         return _manager
 

@@ -912,6 +912,8 @@ bash scripts/testing/report_finding.sh --role LNX --scenario "SYN Flood" --statu
 
 - `[2026-12-05] [LNX]` **Fix: GUI kampanye "error, contact administrator"** — `sudo sagedral-ml campaign token` membuat `/var/lib/sagedral-ml/campaign/` + `token` milik **root** (0600) → service (User=sagedral) `PermissionError` → API kampanye HTTP 500. Kini `CampaignManager` meng-`chown` folder/token/state/CSV ke pemilik data dir bila dijalankan sebagai root; API memberi 503 berpesan jelas bila file tak terbaca. **Perbaikan segera (sekali):** `sudo chown -R sagedral:sagedral /var/lib/sagedral-ml/campaign` (token tetap sama), lalu `sudo bash scripts/update.sh`.
 
+- `[2026-12-05] [LNX]` **Fix: "gagal memulai kampanye — urlopen timed out"** — IP attacker `192.168.88.220` diblokir otomatis IPS ±10× sejak 21:10 (dipicu bahkan oleh trafik Windows biasa: SSDP/NetBIOS/DNS = false positive), victim `192.168.20.50` juga di blocklist → nft men-drop SEMUA paket attacker ke Linux termasuk API :8000. **Mode training** (baru, `campaign.suspend_lab_blocking=true`): selama kampanye aktif host lab (88/20) hanya di-ALERT, tidak di-BLOCK (`core/pipeline.py`); saat `POST /campaign/start` blokir lama host lab dilepas (firewall + DB, `released_blocks` di respons); sumber palsu/publik tetap diblokir. GUI kini memberi petunjuk bila timeout. **Sekali saja sebelum mulai:** dashboard → Blocked IPs → Unblock `192.168.88.220` (dan `192.168.20.50`), `sudo bash scripts/update.sh`, lalu MULAI KAMPANYE. Suite 319 passed.
+
 ### 13.6 Temuan Testing
 
 > Diisi oleh `scripts/testing/report_finding.sh` (atau manual dengan format sama). Satu blok per temuan, nomor `F-xxx` naik terus; jangan hapus temuan lama — ubah status tindak lanjutnya saja.
