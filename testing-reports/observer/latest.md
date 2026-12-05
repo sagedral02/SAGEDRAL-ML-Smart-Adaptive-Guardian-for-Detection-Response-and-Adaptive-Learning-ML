@@ -1,6 +1,6 @@
 # SAGEDRAL Observer — snapshot
 
-- **Waktu:** 2026-12-05T09:24:13Z · host `gaio-Aspire-A515-56` · cycle 73
+- **Waktu:** 2026-12-05T11:20:27Z · host `gaio-Aspire-A515-56` · cycle 13
 - **Verdict:** DEGRADED  (ok=16 fail=2 skip=0)
 - **Topologi:** LAN=`enxc817f57cadc8` trunk · VIF88=`vlan88` · VIF20=`vlan20` · victim=`192.168.20.50` · router=`10.10.10.2`
 - **Layer-fault:** `VICTIM:victim-ping VICTIM:victim-http `
@@ -22,6 +22,6 @@
 | ✅ OK | SAGEDRAL | capture-iface | config capture='enxc817f57cadc8' (ada di host) |
 | ✅ OK | SAGEDRAL | nft-blocklist | tabel inet sagedral ada; blocklist=0 IP |
 | ✅ OK | SAGEDRAL | infra-not-blocked | IP infrastruktur aman (tak terblok) |
-| ✅ OK | SAGEDRAL | database | db ok; alerts=208 active_blocked=0 |
+| ✅ OK | SAGEDRAL | database | db ok; alerts=264 active_blocked=1 |
 | ✅ OK | SAGEDRAL | model | direktori model ada (2 berkas) |
 | ✅ OK | ATTACKER | attacker-gw | 192.168.88.1 (gateway attacker) hidup di Linux |
