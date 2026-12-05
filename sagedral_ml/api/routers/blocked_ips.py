@@ -70,6 +70,35 @@ async def get_blocked_ips(
     return BlockedIPListResponse(total=len(items), data=items)
 
 
+async def _release_blocks_covered_by(db, entry: str, ips_module) -> List[str]:
+    import ipaddress
+
+    try:
+        net = ipaddress.ip_network(entry, strict=False)
+    except ValueError:
+        return []
+    released: List[str] = []
+    for row in await crud.get_active_blocked_ips(db):
+        ip = str(row.ip)
+        try:
+            covered = ipaddress.ip_network(ip, strict=False).subnet_of(net) if "/" in ip else ipaddress.ip_address(ip) in net
+        except (ValueError, TypeError):
+            continue
+        if not covered:
+            continue
+        if ips_module is not None:
+            (ips_module.unblock_network if "/" in ip else ips_module.unblock_ip)(ip)
+        await crud.unblock_ip_db(db, ip)
+        released.append(ip)
+    if released:
+        from sagedral_ml.core.container import global_container
+
+        pipeline = global_container.pipeline
+        if pipeline is not None and hasattr(pipeline, "refresh_blocked_cache"):
+            pipeline.refresh_blocked_cache()
+    return released
+
+
 def _persist_whitelist_config(config) -> None:
     if not config.save():
         raise HTTPException(
@@ -385,6 +414,9 @@ async def add_whitelist(
     ips_module = _get_ips_module()
     if ips_module:
         ips_module.add_to_whitelist(clean_entry)
+    # A whitelisted address must not stay blocked: lift any active block on it
+    # (or inside the whitelisted network) in the firewall and the DB.
+    released = await _release_blocks_covered_by(db, clean_entry, ips_module)
     await crud.create_audit_log(
         db,
         "ADD_WHITELIST",
@@ -394,7 +426,10 @@ async def add_whitelist(
         ip_address=request.client.host if request.client else None,
         detail={"note": item.note},
     )
-    return ActionResponse(success=True, message=f"Entry {clean_entry} added to whitelist.")
+    message = f"Entry {clean_entry} added to whitelist."
+    if released:
+        message += f" Unblocked: {', '.join(released)}."
+    return ActionResponse(success=True, message=message)
 
 
 @router.delete("/whitelist/{ip:path}", response_model=ActionResponse, dependencies=[Depends(require_roles(ROLE_ADMIN))])

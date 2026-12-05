@@ -762,14 +762,23 @@ class Config:
             return False
 
         backup_created = False
+        backup_bytes: Optional[bytes] = None
         if target.exists():
             try:
                 shutil.copy2(target, backup_path)
                 backup_created = True
                 logger.debug(f"Created config backup at {backup_path}")
             except Exception as e:
-                logger.error(f"Failed to create config backup: {e}")
-                return False
+                # Typical install: /etc/sagedral is root:sagedral 0755 and
+                # config.toml is 0660 -> the service may rewrite the file but
+                # not create a sibling .bak. Keep the backup in memory instead
+                # of refusing to save (whitelist/config edits from the UI).
+                try:
+                    backup_bytes = target.read_bytes()
+                    logger.debug(f"Config backup kept in memory ({e})")
+                except Exception as read_err:
+                    logger.error(f"Failed to create config backup: {e}; cannot read config either: {read_err}")
+                    return False
 
         try:
             with open(target, "wb") as f:
@@ -788,6 +797,12 @@ class Config:
                 try:
                     shutil.copy2(backup_path, target)
                     logger.info(f"Rolled back config from backup {backup_path}")
+                except Exception as rollback_err:
+                    logger.error(f"Rollback failed: {rollback_err}")
+            elif backup_bytes is not None:
+                try:
+                    target.write_bytes(backup_bytes)
+                    logger.info("Rolled back config from in-memory backup")
                 except Exception as rollback_err:
                     logger.error(f"Rollback failed: {rollback_err}")
             return False

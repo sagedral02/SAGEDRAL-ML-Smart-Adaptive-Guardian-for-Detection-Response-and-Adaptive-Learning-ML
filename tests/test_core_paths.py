@@ -377,3 +377,29 @@ def test_nftables_setup_and_ipv6_paths(monkeypatch):
     assert any(c[0] == "ip6tables" for c in calls)
     ips.backend = "mock"
     assert ips.setup_nftables_table() is False
+
+
+def test_config_save_works_when_dir_not_writable_but_file_is(tmp_path):
+    """/etc/sagedral is root:sagedral 0755 + config.toml 0660: no sibling .bak possible."""
+    import os
+    import stat
+    from sagedral_ml.config import Config, DEFAULT_CONFIG_DICT
+    import tomli_w
+
+    cfg_dir = tmp_path / "etc"
+    cfg_dir.mkdir()
+    path = cfg_dir / "config.toml"
+    path.write_bytes(tomli_w.dumps(DEFAULT_CONFIG_DICT).encode())
+    os.chmod(path, 0o666)
+    os.chmod(cfg_dir, stat.S_IRUSR | stat.S_IXUSR)  # 0500: cannot create files
+    try:
+        if os.access(cfg_dir, os.W_OK):  # running as root: permission bits not enforced
+            return
+        import copy
+        config = Config(copy.deepcopy(DEFAULT_CONFIG_DICT))
+        config._data.setdefault("ips", {})["whitelist"] = ["192.168.88.220"]
+        assert config.save(str(path)) is True
+        assert "192.168.88.220" in path.read_text()
+        assert not (cfg_dir / "config.toml.bak").exists()
+    finally:
+        os.chmod(cfg_dir, 0o755)

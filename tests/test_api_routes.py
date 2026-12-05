@@ -370,3 +370,17 @@ async def test_maintenance_tasks_run_once(monkeypatch):
     monkeypatch.setattr(ha_sync_manager, "sync_once", synced)
     _single_iteration_sleep(monkeypatch)
     await api_main.ha_sync_background_task()
+
+
+@pytest.mark.asyncio
+async def test_whitelist_add_releases_existing_block(client, admin, mock_ips):
+    ip = "192.168.%d.220" % (int(time.time()) % 50 + 150)
+    async with db_connection.AsyncSessionLocal() as db:
+        await crud.block_ip_db(db, ip, reason="false positive")
+    _reset_limits()
+    added = await client.post("/api/v1/whitelist", json={"ip": ip, "note": "attacker lab"}, headers=admin)
+    assert added.status_code == 200, added.text
+    assert "Unblocked: " + ip in added.json()["message"]
+    async with db_connection.AsyncSessionLocal() as db:
+        assert ip not in {row.ip for row in await crud.get_active_blocked_ips(db)}
+    await client.delete(f"/api/v1/whitelist/{ip}", headers=admin)
