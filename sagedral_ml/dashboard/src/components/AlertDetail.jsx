@@ -10,6 +10,7 @@ import { ActionBadge, SeverityBadge } from './SeverityBadge';
 import { Badge, Button, ConfirmDialog, Drawer } from './ui';
 import { Storyline } from './alerts/Storyline';
 import { useDecisionConfig } from './alerts/useDecisionConfig';
+import { markAlertsRead } from '../lib/notifRead';
 
 /** Block record for this alert: the one it created, else the latest for its source IP. */
 function findBlockRecord(rows, alert) {
@@ -41,6 +42,12 @@ export function AlertDetail({ alert, onClose, onChanged }) {
   const returnFocus = useRef(null);
   const alertId = alert?.alert_id;
   const srcIp = alert?.src_ip;
+
+  // Opening an alert counts as seeing it (clears it from the header bell).
+  useEffect(() => {
+    if (alert?.alert_id) markAlertsRead([alert]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [alertId]);
 
   // Per-alert local state resets when another alert is opened.
   useEffect(() => {

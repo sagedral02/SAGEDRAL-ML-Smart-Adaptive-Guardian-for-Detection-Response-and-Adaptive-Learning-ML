@@ -5,16 +5,10 @@ import { getAlerts } from '../api/client';
 import { useRealtime, useRealtimeEvent } from '../realtime/RealtimeContext';
 import { useTranslation } from '../i18n/hook';
 import { formatDateTime, formatRelative } from '../lib/format';
+import { getLastSeen, getReadIds, markAllReadUpTo, subscribeRead } from '../lib/notifRead';
 import { ActionBadge, SeverityBadge } from './SeverityBadge';
 
 const MAX_ITEMS = 30;
-const SEEN_KEY = 'sagedral.notif.lastSeen';
-
-function readLastSeen() {
-  const stored = Number(window.localStorage.getItem(SEEN_KEY));
-  // First use: only the last 24h count as unread.
-  return Number.isFinite(stored) && stored > 0 ? stored : Date.now() / 1000 - 86400;
-}
 
 function merge(current, incoming) {
   const byId = new Map(current.map((a) => [a.alert_id, a]));
@@ -24,16 +18,22 @@ function merge(current, incoming) {
 
 /**
  * Persistent alert notification center (peskiza.md sec17.A).
- * Unlike the transient toast, alerts stay listed until marked read, and alerts
- * raised while the tab was closed are picked up from the REST API on load and
- * after every WebSocket reconnect.
+ * Unlike the transient toast, alerts stay listed until seen, and alerts raised
+ * while the tab was closed are picked up from the REST API on load and after
+ * every WebSocket reconnect. "Seen" is shared (lib/notifRead): opening this
+ * panel, opening an alert's drawer or viewing it on the Alerts page clears it
+ * from the badge.
  */
 export function NotificationBell() {
   const { t, T } = useTranslation();
   const navigate = useNavigate();
   const { connected } = useRealtime();
   const [items, setItems] = useState([]);
-  const [lastSeen, setLastSeen] = useState(readLastSeen);
+  const [lastSeen, setLastSeen] = useState(getLastSeen);
+  const [readIds, setReadIds] = useState(getReadIds);
+  // Unread state as it was when the panel opened, so the dots still show
+  // which alerts were new even though opening already marked them seen.
+  const [openSnapshot, setOpenSnapshot] = useState(null);
   const [open, setOpen] = useState(false);
   const ref = useRef(null);
 
@@ -49,7 +49,19 @@ export function NotificationBell() {
 
   useRealtimeEvent('new_alert', (alert) => setItems((cur) => merge(cur, [alert])));
 
-  const unread = useMemo(() => items.filter((a) => a.timestamp > lastSeen).length, [items, lastSeen]);
+  useEffect(
+    () => subscribeRead(() => {
+      setLastSeen(getLastSeen());
+      setReadIds(getReadIds());
+    }),
+    []
+  );
+
+  const isUnread = useCallback(
+    (a) => a.timestamp > lastSeen && !readIds.has(a.alert_id),
+    [lastSeen, readIds]
+  );
+  const unread = useMemo(() => items.filter(isUnread).length, [items, isUnread]);
 
   useEffect(() => {
     const base = document.title.replace(/^\(\d+\+?\)\s*/, '');
@@ -68,12 +80,24 @@ export function NotificationBell() {
     };
   }, [open]);
 
-  const markRead = () => {
+  const markRead = useCallback(() => {
     // Use the newest alert time (server clock), not the browser clock.
     const newest = items.reduce((max, a) => Math.max(max, a.timestamp || 0), lastSeen);
-    window.localStorage.setItem(SEEN_KEY, String(newest));
-    setLastSeen(newest);
+    markAllReadUpTo(newest);
+  }, [items, lastSeen]);
+
+  const toggle = () => {
+    if (!open) {
+      setOpenSnapshot(new Set(items.filter(isUnread).map((a) => a.alert_id)));
+      markRead();
+    }
+    setOpen(!open);
   };
+
+  // Alerts arriving while the panel is open are seen immediately too.
+  useEffect(() => {
+    if (open && unread > 0) markRead();
+  }, [open, unread, markRead]);
 
   const go = (path) => {
     setOpen(false);
@@ -84,7 +108,7 @@ export function NotificationBell() {
     <div className="relative" ref={ref}>
       <button
         type="button"
-        onClick={() => setOpen((v) => !v)}
+        onClick={toggle}
         aria-expanded={open}
         aria-haspopup="dialog"
         aria-label={unread ? `${T.notif_bell}: ${t('notif_unread', { count: unread })}` : T.notif_bell}
@@ -102,18 +126,13 @@ export function NotificationBell() {
           <div className="flex items-center justify-between px-3 h-11 border-b border-line">
             <div>
               <p className="text-sm font-medium">{T.notif_title}</p>
-              {unread > 0 && <p className="text-xs text-muted">{t('notif_unread', { count: unread })}</p>}
+              {openSnapshot?.size > 0 && <p className="text-xs text-muted">{t('notif_unread', { count: openSnapshot.size })}</p>}
             </div>
-            {unread > 0 && (
-              <button type="button" className="text-xs text-accent-ink hover:underline" onClick={markRead}>
-                {T.notif_mark_read}
-              </button>
-            )}
           </div>
           <ul className="max-h-[60vh] overflow-y-auto divide-y divide-line">
             {items.length === 0 && <li className="px-3 py-6 text-sm text-muted text-center">{T.notif_empty}</li>}
             {items.map((a) => {
-              const isUnread = a.timestamp > lastSeen;
+              const isNew = openSnapshot?.has(a.alert_id);
               return (
                 <li key={a.alert_id}>
                   <button
@@ -121,10 +140,10 @@ export function NotificationBell() {
                     onClick={() => go(`/alerts?src_ip=${encodeURIComponent(a.src_ip)}`)}
                     className="w-full text-left px-3 py-2.5 hover:bg-raised flex gap-2.5"
                   >
-                    <span className={`mt-1.5 w-2 h-2 rounded-full shrink-0 ${isUnread ? 'bg-accent' : 'bg-transparent'}`} aria-hidden />
+                    <span className={`mt-1.5 w-2 h-2 rounded-full shrink-0 ${isNew ? 'bg-accent' : 'bg-transparent'}`} aria-hidden />
                     <span className="min-w-0 flex-1">
                       <span className="flex items-center justify-between gap-2">
-                        <span className={`text-sm truncate ${isUnread ? 'font-medium' : ''}`}>{a.attack_type || 'Anomaly'}</span>
+                        <span className={`text-sm truncate ${isNew ? 'font-medium' : ''}`}>{a.attack_type || 'Anomaly'}</span>
                         <span className="text-xs text-muted whitespace-nowrap" title={formatDateTime(a.timestamp)}>{formatRelative(a.timestamp)}</span>
                       </span>
                       <span className="block mono text-xs text-muted truncate">{a.src_ip} → {a.dst_ip}{a.dst_port ? `:${a.dst_port}` : ''}</span>

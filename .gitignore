@@ -16,6 +16,9 @@ eggs/
 .eggs/
 lib/
 lib64/
+# ...but NOT the dashboard's JS helpers (format/errors/chartTheme/notifRead):
+# the Python 'lib/' rule hid them, so the dashboard could not be rebuilt from git.
+!sagedral_ml/dashboard/src/lib/
 parts/
 !sagedral_ml/dashboard/src/i18n/parts/
 sdist/
