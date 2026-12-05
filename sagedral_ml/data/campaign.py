@@ -103,12 +103,16 @@ class CampaignManager:
         token: str = "",
         clock=_now,
         suspend_lab_blocking: bool = True,
+        orphan_timeout_seconds: float = 1800,
     ) -> None:
         self.root = Path(root)
         self.normal_networks = _networks(normal_networks)
         self.max_rows_per_class_per_day = max(1, int(max_rows_per_class_per_day))
         self._configured_token = str(token or "").strip()
         self.suspend_lab_blocking = bool(suspend_lab_blocking)
+        # Auto-stop a campaign no attacker console has contacted for this long
+        # (laptop shut down, GUI crashed, start reply lost). 0 disables.
+        self.orphan_timeout_seconds = max(0.0, float(orphan_timeout_seconds or 0))
         self._clock = clock
         self._lock = threading.RLock()
         self._state: Dict[str, Any] = {}
@@ -187,10 +191,21 @@ class CampaignManager:
     # ------------------------------------------------------------ lifecycle
     def _campaign(self) -> Optional[Dict[str, Any]]:
         camp = self._state.get("campaign")
-        if camp and camp.get("active") and self._clock() >= float(camp["ends_at"]):
-            self._finish(camp, "duration_reached")
-            return self._state.get("campaign")
+        if camp and camp.get("active"):
+            now = self._clock()
+            if now >= float(camp["ends_at"]):
+                self._finish(camp, "duration_reached")
+            elif self.orphan_timeout_seconds and now - float(camp.get("client_seen_at") or camp["started_at"]) > self.orphan_timeout_seconds:
+                self._finish(camp, "no_client")
         return camp
+
+    def touch_client(self) -> None:
+        """Attacker console heartbeat (every token-authenticated API call)."""
+        with self._lock:
+            camp = self._state.get("campaign")
+            if camp and camp.get("active"):
+                camp["client_seen_at"] = self._clock()
+                self._dirty = True
 
     def is_active(self) -> bool:
         with self._lock:
@@ -219,6 +234,7 @@ class CampaignManager:
                 "windows": [],
                 "counts": {label: 0 for label in ATTACK_CLASSES},
                 "skipped": {"ambiguous": 0, "not_lab": 0, "capped": 0},
+                "client_seen_at": now,
             }
             self._ensure_dir(self.root / cid)
             self._day_counts = {}
@@ -520,6 +536,7 @@ def get_campaign_manager(config=None) -> CampaignManager:
                 max_rows_per_class_per_day=int(config.get("campaign", "max_rows_per_class_per_day", DEFAULT_MAX_ROWS_PER_CLASS_PER_DAY) or DEFAULT_MAX_ROWS_PER_CLASS_PER_DAY),
                 token=str(config.get("campaign", "token", "") or ""),
                 suspend_lab_blocking=bool(config.get("campaign", "suspend_lab_blocking", True)),
+                orphan_timeout_seconds=float(config.get("campaign", "orphan_timeout_seconds", 1800) or 0),
             )
         return _manager
 

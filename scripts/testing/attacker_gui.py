@@ -1008,7 +1008,7 @@ class CampaignRunner(threading.Thread):
     sampai durasi habis. Tiap serangan dilaporkan sebagai jendela label."""
 
     def __init__(self, api, target, duration_seconds, classes, idle_seconds, normal_seconds,
-                 normal_cycles, attack_seconds, use_scapy, log_fn, stop_event, name="lab"):
+                 normal_cycles, attack_seconds, use_scapy, log_fn, stop_event, name="lab", attach=False):
         super().__init__(daemon=True, name="campaign-runner")
         self.api, self.target = api, target
         self.duration = duration_seconds
@@ -1020,6 +1020,7 @@ class CampaignRunner(threading.Thread):
         self.log = log_fn
         self.stop_event = stop_event
         self.campaign_name = name
+        self.attach = attach  # lanjutkan kampanye yang sudah aktif di Linux (tanpa start baru)
         self.phase = "siap"
 
     def _sleep(self, seconds):
@@ -1030,11 +1031,35 @@ class CampaignRunner(threading.Thread):
     def run(self):
         own_ip = local_ip_for(self.target)
         self.log(f"[KAMPANYE] IP attacker {own_ip} -> target {self.target}")
-        try:
-            self.api.start(self.campaign_name, self.duration)
-        except Exception as exc:  # noqa: BLE001
-            self.log(f"[!] Gagal memulai kampanye di Linux: {exc}")
-            return
+        if self.attach:
+            try:
+                remaining = float((self.api.status().get("campaign") or {}).get("remaining_seconds") or 0)
+            except Exception as exc:  # noqa: BLE001
+                self.log(f"[!] Tidak bisa membaca kampanye aktif: {exc}")
+                return
+            if remaining <= 0:
+                self.log("[!] Tidak ada kampanye aktif untuk dilanjutkan.")
+                return
+            self.duration = remaining
+            self.log(f"[KAMPANYE] melanjutkan kampanye yang sudah berjalan (sisa {remaining / 3600:.1f} jam)")
+        else:
+            try:
+                self.api.start(self.campaign_name, self.duration)
+            except Exception as exc:  # noqa: BLE001
+                # Timeout bukan berarti gagal: permintaan bisa sampai ke Linux tapi
+                # jawabannya hilang. Cek ulang supaya tidak meninggalkan kampanye yatim.
+                try:
+                    camp = self.api.status().get("campaign") or {}
+                except Exception:  # noqa: BLE001
+                    camp = {}
+                if camp.get("active") and camp.get("name") == self.campaign_name \
+                        and time.time() - float(camp.get("started_at") or 0) < 120:
+                    self.log(f"[i] Jawaban start hilang ({exc}), tapi kampanye '{self.campaign_name}' "
+                             "sudah aktif di Linux — dilanjutkan.")
+                    self.duration = float(camp.get("remaining_seconds") or self.duration)
+                else:
+                    self.log(f"[!] Gagal memulai kampanye di Linux: {exc}")
+                    return
         end = time.time() + self.duration
         rotation = {c: 0 for c in self.classes}
         order = list(self.classes)
@@ -1108,6 +1133,7 @@ class AttackerGUI(tk.Tk):
         self._camp_q: "queue.Queue[str]" = queue.Queue()
         self._camp_stop = threading.Event()
         self._camp_runner: CampaignRunner | None = None
+        self._camp_server_active = False
 
         self._build_style()
         self._build_header()
@@ -1344,24 +1370,66 @@ class AttackerGUI(tk.Tk):
                                        "Lanjut dengan varian socket biasa saja?"):
                 return
             use_scapy = False
+        attach = False
+        try:
+            st = self._camp_api().status()
+        except Exception as exc:  # noqa: BLE001
+            messagebox.showerror("Linux tidak terjangkau", str(exc))
+            return
+        if st.get("active"):
+            camp = st.get("campaign") or {}
+            rem = float(camp.get("remaining_seconds") or 0)
+            ans = messagebox.askyesnocancel(
+                "Kampanye sudah berjalan",
+                f"Di Linux sudah ada kampanye aktif '{camp.get('name')}' (sisa {rem / 3600:.1f} jam),\n"
+                "kemungkinan sisa dari percobaan sebelumnya.\n\n"
+                "YA     = lanjutkan kampanye itu dari GUI ini\n"
+                "TIDAK  = hentikan kampanye itu lalu mulai kampanye baru\n"
+                "BATAL  = jangan lakukan apa-apa")
+            if ans is None:
+                return
+            if ans:
+                attach = True
+            else:
+                try:
+                    self._camp_api().stop()
+                    self._camp_log("[KAMPANYE] kampanye lama dihentikan.")
+                except Exception as exc:  # noqa: BLE001
+                    messagebox.showerror("Gagal menghentikan", str(exc))
+                    return
         self._camp_stop.clear()
         self._camp_runner = CampaignRunner(
             self._camp_api(), self.target_var.get().strip(), duration, classes, idle, normal, cycles,
-            attack, use_scapy, self._camp_log, self._camp_stop, name=self.camp_name.get().strip())
+            attack, use_scapy, self._camp_log, self._camp_stop, name=self.camp_name.get().strip(),
+            attach=attach)
         self._camp_runner.start()
         self.camp_start_btn.config(state="disabled")
         self.camp_stop_btn.config(state="normal")
         self._camp_log(f"[KAMPANYE] mulai {self.camp_dur.get()} {self.camp_unit.get()} · kelas: NORMAL + {', '.join(classes) or '-'}")
 
     def _camp_stop_click(self):
-        self._camp_stop.set()
-        self._camp_log("[KAMPANYE] menghentikan (slot berjalan dihentikan, jendela ditutup)...")
+        runner = self._camp_runner
+        if runner is not None and runner.is_alive():
+            self._camp_stop.set()
+            self._camp_log("[KAMPANYE] menghentikan (slot berjalan dihentikan, jendela ditutup)...")
+            return
+        # Tidak ada penjadwal di GUI ini: kampanye di Linux "yatim" -> hentikan langsung.
+        def worker():
+            try:
+                self._camp_api().stop()
+                self._camp_log("[KAMPANYE] kampanye di Linux dihentikan.")
+            except Exception as exc:  # noqa: BLE001
+                self._camp_log(f"[!] Gagal menghentikan kampanye: {exc}")
+        threading.Thread(target=worker, daemon=True).start()
 
     def _camp_poll_status(self):
         runner = self._camp_runner
-        if runner is not None and not runner.is_alive():
+        local_running = runner is not None and runner.is_alive()
+        if not local_running:
             self.camp_start_btn.config(state="normal")
-            self.camp_stop_btn.config(state="disabled")
+            # Stop aktif juga bila Linux masih punya kampanye aktif (mis. sisa
+            # percobaan yang jawabannya timeout) — lihat _camp_server_active.
+            self.camp_stop_btn.config(state="normal" if self._camp_server_active else "disabled")
         try:
             while True:
                 self.camp_log.insert("end", self._camp_q.get_nowait())
@@ -1375,6 +1443,9 @@ class AttackerGUI(tk.Tk):
                 except Exception as exc:  # noqa: BLE001
                     text = f"Linux tidak terjangkau: {exc}"
                 else:
+                    self._camp_server_active = bool(st.get("active"))
+                    if self._camp_server_active and phase == "-":
+                        phase = "TIDAK ADA penjadwal di GUI ini (kampanye yatim) — klik Stop atau MULAI untuk melanjutkan"
                     camp = st.get("campaign") or {}
                     counts = camp.get("counts") or {}
                     rem = float(camp.get("remaining_seconds") or 0)

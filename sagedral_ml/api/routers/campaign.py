@@ -45,6 +45,7 @@ def _auth(admin: bool):
                     "Campaign files are not readable by the service account; on the sensor run: "
                     "sudo chown -R sagedral:sagedral /var/lib/sagedral-ml/campaign"))
             if valid:
+                get_campaign_manager().touch_client()
                 return "campaign-token"
             raise HTTPException(status_code=401, detail="Invalid campaign token")
         user = await get_current_user(token=bearer, db=db)

@@ -239,3 +239,20 @@ def test_pipeline_does_not_block_lab_host_in_training_mode(monkeypatch):
     monkeypatch.setattr(campaign_mod, "get_campaign_manager", lambda config=None: Mgr())
     assert pipeline_mod._campaign_training_mode(ATTACKER) is True
     assert pipeline_mod._campaign_training_mode("203.0.113.77") is False
+
+
+def test_orphan_campaign_auto_stops_without_client_heartbeat(tmp_path):
+    clock = Clock()
+    mgr = CampaignManager(str(tmp_path / "c"), clock=clock, orphan_timeout_seconds=600)
+    mgr.start("orphan", 7 * 86400)
+    clock.t += 500
+    mgr.touch_client()          # GUI still polling
+    clock.t += 500
+    assert mgr.is_active()      # 500 s since last heartbeat < 600
+    clock.t += 601
+    assert not mgr.is_active()
+    assert mgr.status()["campaign"]["stop_reason"] == "no_client"
+    never = CampaignManager(str(tmp_path / "d"), clock=clock, orphan_timeout_seconds=0)
+    never.start("x", 7 * 86400)
+    clock.t += 86400
+    assert never.is_active()

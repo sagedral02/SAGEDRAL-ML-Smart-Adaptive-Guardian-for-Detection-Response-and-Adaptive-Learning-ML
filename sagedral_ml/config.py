@@ -148,6 +148,9 @@ DEFAULT_CONFIG_DICT: Dict[str, Any] = {
         # alerted on but never auto-blocked, and existing lab blocks are lifted
         # at campaign start (spoofed/public sources are still blocked).
         "suspend_lab_blocking": True,
+        # Auto-stop a campaign no attacker console has contacted for this long
+        # (GUI polls every 10 s). 0 = never.
+        "orphan_timeout_seconds": 1800,
         "auto_retrain": True,
         "retrain_interval_hours": 24,
         "retrain_min_new_rows": 1000,
