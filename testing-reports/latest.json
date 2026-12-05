@@ -1,9 +1,9 @@
 {
-  "finished": "2026-12-05T17:53:13",
-  "duration_s": 125,
+  "finished": "2026-12-05T18:17:59",
+  "duration_s": 139,
   "host": "HILUX-PC",
   "os": "Linux 6.18.58.1-microsoft-standard-WSL2",
-  "commit": "fe967ac",
+  "commit": "834f233",
   "branch": "main",
   "dirty": false,
   "stages": [
@@ -11,7 +11,7 @@
       "name": "env",
       "status": "PASS",
       "detail": "python=/home/hp/SAGEDRAL-ML-Smart-Adaptive-Guardian-for-Detection-Response-and-Adaptive-Learning-ML/venv/bin/python (3.12.16) all core deps importable",
-      "seconds": 4.3
+      "seconds": 9.5
     },
     {
       "name": "compile",
@@ -22,8 +22,8 @@
     {
       "name": "pytest",
       "status": "PASS",
-      "detail": " | -- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html | 299 passed, 9 warnings in 118.05s (0:01:58)",
-      "seconds": 120.6
+      "detail": " | -- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html | 299 passed, 10 warnings in 125.99s (0:02:05)",
+      "seconds": 129.4
     },
     {
       "name": "checklist",
