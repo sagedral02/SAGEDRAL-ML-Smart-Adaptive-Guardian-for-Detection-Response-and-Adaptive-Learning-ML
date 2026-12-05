@@ -568,6 +568,34 @@ def base_dataset_paths(config) -> List[str]:
     return paths
 
 
+DEFAULT_RETRAIN_ROWS_PER_CLASS = 100000
+
+
+def retrain_rows_per_class(config) -> int:
+    """Per-class cap for adaptive retrains.
+
+    ``campaign.retrain_max_rows_per_class`` > 0 wins; otherwise (default 0)
+    reuse the cap of the ACTIVE model, i.e. the settings that already passed
+    the quality gate. A fixed small cap shrinks NORMAL to the size of each
+    attack class (NORMAL ~1/9 of the data) and the anomaly stage then flags
+    ~30% of normal traffic (2026-12-06: FPR 0.314 at 100k vs 0.040 at 400k).
+    """
+    configured = int(config.get("campaign", "retrain_max_rows_per_class", 0) or 0)
+    if configured > 0:
+        return configured
+    try:
+        from sagedral_ml.detection.ml_engine import resolve_model_artifact_dir
+
+        model_dir = str(config.get("ml", "model_dir", "/var/lib/sagedral-ml/models"))
+        meta_path = Path(resolve_model_artifact_dir(model_dir)) / "model_metadata.json"
+        value = int(json.loads(meta_path.read_text(encoding="utf-8")).get("max_rows_per_class") or 0)
+        if value > 0:
+            return value
+    except (OSError, ValueError, TypeError):
+        pass
+    return DEFAULT_RETRAIN_ROWS_PER_CLASS
+
+
 def run_adaptive_retrain(config, manager: Optional[CampaignManager] = None, force: bool = False) -> Dict[str, Any]:
     """Blocking: retrain on public datasets + campaign data if due. Run in a thread."""
     manager = manager or get_campaign_manager(config)
@@ -595,12 +623,13 @@ def run_adaptive_retrain(config, manager: Optional[CampaignManager] = None, forc
         "anomaly_false_positive_rate": _num("adaptive_max_false_positive_rate", 0.05),
     }
     base = base_dataset_paths(config)
+    rows_per_class = retrain_rows_per_class(config)
     started = time.time()
     try:
         result = train_models(
             base,
             model_dir,
-            max_rows_per_class=int(config.get("campaign", "retrain_max_rows_per_class", 100000) or 100000),
+            max_rows_per_class=rows_per_class,
             version="1.0.%d-adaptive" % int(started),
             quality_gate=gate,
             priority_paths=lab_files,
@@ -608,11 +637,13 @@ def run_adaptive_retrain(config, manager: Optional[CampaignManager] = None, forc
         outcome = {"trained": True, "version": result.get("version"), "source": result.get("source"),
                    "metrics": {k: result.get(k) for k in ("anomaly_accuracy", "anomaly_f1", "anomaly_false_positive_rate", "classifier_accuracy")},
                    "lab_rows": rows, "new_rows": new_rows, "base_datasets": [os.path.basename(p) for p in base],
+                   "max_rows_per_class": rows_per_class,
                    "duration_s": round(time.time() - started, 1)}
     except Exception as exc:  # noqa: BLE001 - reported to UI / events
         logger.exception("Adaptive campaign retrain failed")
         outcome = {"trained": False, "reason": "training_failed", "error": str(exc)[:500],
-                   "lab_rows": rows, "new_rows": new_rows}
+                   "quality_gate_rejected": "quality gate failed" in str(exc),
+                   "lab_rows": rows, "new_rows": new_rows, "max_rows_per_class": rows_per_class}
     manager.mark_retrained(outcome, rows)
     return outcome
 

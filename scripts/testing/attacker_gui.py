@@ -893,6 +893,26 @@ RUNNERS = {
 DURATION_UNITS = {"menit": 60, "jam": 3600, "hari": 86400, "minggu": 7 * 86400, "bulan": 30 * 86400}
 
 
+def describe_retrain(last: dict) -> str:
+    """Teks ramah-manusia untuk hasil retrain otomatis terakhir."""
+    if not last:
+        return "belum pernah (tiap 24 jam, min. 1000 flow baru)"
+    if last.get("trained"):
+        m = last.get("metrics") or {}
+        fpr = m.get("anomaly_false_positive_rate")
+        return f"OK -> model {last.get('version')} (FPR {fpr:.1%})" if isinstance(fpr, (int, float)) else f"OK -> model {last.get('version')}"
+    reason = last.get("reason")
+    if reason == "not_enough_new_rows":
+        return f"menunggu data ({last.get('new_rows', 0)}/{last.get('required', 1000)} flow baru)"
+    if reason == "no_campaign_data":
+        return "belum ada data kampanye"
+    err = str(last.get("error") or "")
+    if "quality gate failed" in err:
+        detail = err.split("quality gate failed:", 1)[-1].strip()
+        return f"DITOLAK quality gate ({detail}) — model lama tetap dipakai"
+    return f"gagal: {err[:120] or reason}"
+
+
 class CampaignAPI:
     """Bicara ke SAGEDRAL-ML /api/v1/campaign dengan X-Campaign-Token."""
 
@@ -936,6 +956,9 @@ class CampaignAPI:
 
     def close_window(self, window_id):
         return self._call("POST", f"/windows/{window_id}/close", {})
+
+    def retrain(self):
+        return self._call("POST", "/retrain", {})
 
 
 def local_ip_for(target: str) -> str:
@@ -1314,6 +1337,8 @@ class AttackerGUI(tk.Tk):
         self.camp_start_btn.pack(side="left", padx=8)
         self.camp_stop_btn = ttk.Button(btns, text="■ Stop", command=self._camp_stop_click, state="disabled")
         self.camp_stop_btn.pack(side="left")
+        ttk.Button(left, text="⟳ Retrain sekarang (data kampanye + dataset)",
+                   command=self._camp_retrain).pack(anchor="w", padx=12, pady=(0, 12))
 
         right = ttk.Frame(wrap)
         right.pack(side="left", fill="both", expand=True)
@@ -1407,6 +1432,15 @@ class AttackerGUI(tk.Tk):
         self.camp_stop_btn.config(state="normal")
         self._camp_log(f"[KAMPANYE] mulai {self.camp_dur.get()} {self.camp_unit.get()} · kelas: NORMAL + {', '.join(classes) or '-'}")
 
+    def _camp_retrain(self):
+        def worker():
+            try:
+                self._camp_api().retrain()
+                self._camp_log("[RETRAIN] dimulai di Linux (bisa beberapa menit). Hasil tampil di 'Retrain akhir'.")
+            except Exception as exc:  # noqa: BLE001
+                self._camp_log(f"[!] Retrain ditolak: {exc}")
+        threading.Thread(target=worker, daemon=True).start()
+
     def _camp_stop_click(self):
         runner = self._camp_runner
         if runner is not None and runner.is_alive():
@@ -1461,7 +1495,7 @@ class AttackerGUI(tk.Tk):
                         f"Dilewati      : {camp.get('skipped', {})}",
                         f"Model         : {model.get('version')} ({model.get('source')})",
                         f"Drift PSI     : {drift.get('psi', 0):.3f} (ambang {drift.get('threshold', 0.25)})",
-                        f"Retrain akhir : {last.get('version') or last.get('reason') or '-'}",
+                        f"Retrain akhir : {describe_retrain(last)}",
                     ]
                     text = "\n".join(lines)
                 self.after(0, lambda: self.camp_status.config(text=text))

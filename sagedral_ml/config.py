@@ -154,7 +154,7 @@ DEFAULT_CONFIG_DICT: Dict[str, Any] = {
         "auto_retrain": True,
         "retrain_interval_hours": 24,
         "retrain_min_new_rows": 1000,
-        "retrain_max_rows_per_class": 100000,
+        "retrain_max_rows_per_class": 0,  # 0 = same cap as the active (gate-passing) model
     },
     "decision": {
         "alert_threshold": 0.5,

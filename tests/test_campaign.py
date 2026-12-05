@@ -256,3 +256,20 @@ def test_orphan_campaign_auto_stops_without_client_heartbeat(tmp_path):
     never.start("x", 7 * 86400)
     clock.t += 86400
     assert never.is_active()
+
+
+def test_retrain_cap_follows_active_model(tmp_path):
+    class Cfg(dict):
+        def get(self, section, key=None, default=None):
+            return dict.get(self, (section, key), default)
+
+    models = tmp_path / "models"
+    version = models / "versions" / "v1"
+    version.mkdir(parents=True)
+    (version / "model_metadata.json").write_text(json.dumps({"max_rows_per_class": 400000}))
+    (models / "active_model.json").write_text(json.dumps({"version": "v1", "artifact_dir": "versions/v1"}))
+    cfg = Cfg({("ml", "model_dir"): str(models)})
+    assert campaign_mod.retrain_rows_per_class(cfg) == 400000
+    cfg[("campaign", "retrain_max_rows_per_class")] = 250000
+    assert campaign_mod.retrain_rows_per_class(cfg) == 250000
+    assert campaign_mod.retrain_rows_per_class(Cfg({("ml", "model_dir"): str(tmp_path / "none")})) == campaign_mod.DEFAULT_RETRAIN_ROWS_PER_CLASS
