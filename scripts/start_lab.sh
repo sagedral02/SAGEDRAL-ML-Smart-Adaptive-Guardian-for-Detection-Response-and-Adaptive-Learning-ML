@@ -10,8 +10,9 @@
 #   * naik ke root via sudo (Anda hanya memasukkan password sekali, tak mengetik 'sudo').
 #   * konfigurasi Linux VLAN + NAT + forwarding + DHCP reservasi IP TETAP
 #     (attacker 192.168.88.10, victim 192.168.20.50).
-#   * konfigurasi MikroTik VLAN via API (user admin, password KOSONG) -> wlan1
-#     TIDAK diubah (skip-wifi) agar koneksi Wi-Fi admin Anda tidak terputus.
+#   * konfigurasi MikroTik VLAN via API lewat trunk mgmt 10.10.10.2 (Linux TIDAK
+#     pakai Wi-Fi; user admin, password KOSONG). wlan1 TIDAK diubah (skip-wifi)
+#     agar PERANGKAT ADMIN yang terhubung ke Wi-Fi SAGEDRAL-ADMIN tak terputus.
 #   * restart service sagedral-ml + observer, lalu cek kesiapan.
 #
 # Opsional (tak wajib): beri MAC bila ingin pin reservasi sekali jalan:

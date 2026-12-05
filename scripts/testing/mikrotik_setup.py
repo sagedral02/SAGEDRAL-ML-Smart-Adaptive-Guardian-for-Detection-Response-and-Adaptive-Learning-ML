@@ -178,8 +178,10 @@ def run(hosts, user, password, admin_pass, dry, skip_wifi=False):
 
     print("\n== 4. Wi-Fi Admin wlan1 (SAGEDRAL-ADMIN 192.168.99.1/24) ==")
     if skip_wifi:
-        # Jangan sentuh SSID/PSK/mode wlan1 (mis. Anda sedang terhubung lewatnya).
-        print("  [=] --skip-wifi: SSID/PSK/mode wlan1 TIDAK diubah (jaga koneksi admin).")
+        # Jangan sentuh SSID/PSK/mode wlan1 agar PERANGKAT ADMIN yang terhubung ke
+        # Wi-Fi SAGEDRAL-ADMIN tidak terputus. (Linux sendiri mengelola via trunk
+        # 10.10.10.2, bukan via wlan1.)
+        print("  [=] --skip-wifi: SSID/PSK/mode wlan1 TIDAK diubah (jaga perangkat admin di wlan1).")
     else:
         for sid in s.find("/interface/wireless/security-profiles", name="default"):
             s.set_id("/interface/wireless/security-profiles", sid, "security default (wpa2)",
@@ -260,7 +262,7 @@ def main():
     ap.add_argument("--prompt", action="store_true",
                     help="minta password interaktif (default: pakai env MIKROTIK_PASSWORD atau KOSONG)")
     ap.add_argument("--skip-wifi", action="store_true",
-                    help="jangan ubah SSID/PSK/mode wlan1 (jaga koneksi admin yang sedang dipakai)")
+                    help="jangan ubah SSID/PSK/mode wlan1 (jaga perangkat admin yang terhubung di wlan1)")
     a = ap.parse_args()
 
     # Tanpa PSK eksplisit -> otomatis skip-wifi (agar tak mereset admin Wi-Fi aktif).
