@@ -161,6 +161,9 @@ def test_ips_cidr_ipv6_rate_limit_and_escalation():
         )
     assert module.is_whitelisted("10.10.1.2") is True
     assert module.is_entry_whitelisted("10.10.0.0/16") is True
+    assert module.backend == "none"
+    assert module.block_network("198.51.100.0/24") is False  # no firewall -> honest failure
+    module.backend = "mock"  # explicit test double
     assert module.block_network("198.51.100.0/24") is True
 
 

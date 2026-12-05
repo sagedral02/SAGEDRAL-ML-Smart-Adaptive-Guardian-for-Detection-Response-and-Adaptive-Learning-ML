@@ -120,6 +120,9 @@ DEFAULT_CONFIG_DICT: Dict[str, Any] = {
         "adaptive_min_classifier_accuracy": 0.65,
         # F-005: reject candidates whose NORMAL validation rows are flagged above this rate.
         "adaptive_max_false_positive_rate": 0.05,
+        # Production: never fall back to a model trained on synthetic data (ML
+        # stage is OFF until a real dataset is trained). Test/dev only.
+        "allow_synthetic_models": False,
     },
     # sec14.5: drift-triggered self-adaptation, separate from the
     # feedback-driven AdaptiveLearningManager above (ml.adaptive_* /

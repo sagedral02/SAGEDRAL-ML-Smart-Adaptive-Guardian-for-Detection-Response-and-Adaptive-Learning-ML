@@ -356,7 +356,7 @@ def test_ips_whitelist_mutation_and_backend_selection(monkeypatch):
     monkeypatch.setattr(response.shutil, "which", lambda name: "/usr/sbin/" + name if name == "iptables" else None)
     assert response.IPSModule(enabled=False, preferred_backend="nftables").backend == "iptables"
     monkeypatch.setattr(response.shutil, "which", lambda name: None)
-    assert response.IPSModule(enabled=False).backend == "mock"
+    assert response.IPSModule(enabled=False).backend == "none"  # never a silent fake
 
 
 def test_nftables_setup_and_ipv6_paths(monkeypatch):
@@ -403,3 +403,43 @@ def test_config_save_works_when_dir_not_writable_but_file_is(tmp_path):
         assert not (cfg_dir / "config.toml.bak").exists()
     finally:
         os.chmod(cfg_dir, 0o755)
+
+
+def test_production_never_uses_synthetic_model(tmp_path, monkeypatch):
+    """ml.allow_synthetic_models=false (production default): no model -> ML off, nothing invented."""
+    from sagedral_ml.detection import ml_engine
+    from sagedral_ml.detection.ml_engine import FEATURE_NAMES, MLEngine
+
+    monkeypatch.setattr(ml_engine, "synthetic_models_allowed", lambda: False)
+    engine = MLEngine(model_dir=str(tmp_path / "empty"), enabled=True)
+    assert engine.model_loaded is False and engine.version == "none"
+    assert not (tmp_path / "empty" / "active_model.json").exists()  # nothing persisted
+    assert engine.predict({n: 0.0 for n in FEATURE_NAMES}).model_version == "none"
+    bad = tmp_path / "bad"
+    bad.mkdir()
+    (bad / "anomaly_detector.pkl").write_bytes(b"not a pickle")
+    assert MLEngine(model_dir=str(bad), enabled=True).model_loaded is False
+
+
+def test_ips_without_firewall_reports_failure_not_success(monkeypatch):
+    from sagedral_ml.ips import response
+
+    monkeypatch.setattr(response.shutil, "which", lambda name: None)
+    ips = response.IPSModule(enabled=True)
+    assert ips.backend == "none"
+    assert ips.block_ip("198.51.100.7") is False
+    assert ips.block_network("198.51.100.0/24") is False
+
+
+def test_feedback_retrain_never_uses_synthetic_base(tmp_path, monkeypatch):
+    from sagedral_ml.adaptive import AdaptiveLearningManager
+
+    class Cfg(dict):
+        def get(self, section, key=None, default=None):
+            return dict.get(self, (section, key), default)
+
+    cfg = Cfg({("general", "data_dir"): str(tmp_path / "data"), ("ml", "dataset_upload_dir"): str(tmp_path / "data" / "uploads"),
+               ("ml", "base_dataset_dir"): str(tmp_path / "none")})
+    assert AdaptiveLearningManager(cfg)._base_dataset() == []
+    (tmp_path / "data" / "uploads" / "cicids2018").mkdir(parents=True)
+    assert AdaptiveLearningManager(cfg)._base_dataset() == [str(tmp_path / "data" / "uploads" / "cicids2018")]

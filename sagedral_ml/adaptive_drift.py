@@ -279,6 +279,13 @@ async def run_drift_triggered_retrain(config=None) -> Dict[str, Any]:
         state.last_result = result
         return result
 
+    from sagedral_ml.adaptive import adaptive_learning_manager as _alm
+
+    if not _alm._base_dataset():
+        result = {"trained": False, "reason": "no_real_base_dataset"}
+        state.last_result = result
+        return result
+
     rows = await collect_safe_normal_sample(cfg, duration, max_rows)
     if not rows:
         result = {"trained": False, "reason": "no_safe_sample_collected"}

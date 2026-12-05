@@ -67,11 +67,12 @@ async def get_model_info(_user=Depends(get_current_user)):
         marker in model_version.lower()
         for marker in ("fallback", "rulebased", "synthetic", "none", "unattached")
     )
-    note = (
-        "Synthetic or fallback model active. Train with CICIDS2017 and a lab baseline before relying on ML accuracy."
-        if is_fallback
-        else None
-    )
+    if source == "none" or model_version == "none":
+        note = "No trained model: ML detection is OFF (signature + behaviour detection active). Train on CICIDS2017/2018 and campaign data to enable it."
+    elif is_fallback:
+        note = "Synthetic or fallback model active. Train with CICIDS2017 and a lab baseline before relying on ML accuracy."
+    else:
+        note = None
 
     return {
         "enabled": ml_enabled,

@@ -41,14 +41,14 @@ class AdaptiveLearningManager:
         paths = [str(p) for p in paths if p and os.path.exists(str(p))]
         if paths:
             return paths
-        from sagedral_ml.data.production_dataset import ensure_production_dataset
+        # Real data only: the datasets uploaded for training (CICIDS2017/2018,
+        # baselines) + ml.base_dataset_dir — never the synthetic bootstrap set.
+        from sagedral_ml.data.campaign import base_dataset_paths
 
-        data_dir = self.config.get("general", "data_dir", "/var/lib/sagedral-ml")
-        logger.warning(
-            "ml.base_dataset_path not set; adaptive retraining uses the synthetic "
-            "bootstrap dataset as its base."
-        )
-        return [ensure_production_dataset(os.path.join(str(data_dir), "dataset"))]
+        paths = base_dataset_paths(self.config)
+        if not paths:
+            logger.warning("No real base dataset uploaded; adaptive retraining is skipped until one is.")
+        return paths
 
     async def _training_rows(self, db) -> List[Dict[str, Any]]:
         statement = (
@@ -124,6 +124,8 @@ class AdaptiveLearningManager:
                     "pending": len(rows),
                     "minimum": minimum,
                 }
+            if not self._base_dataset():
+                return {"trained": False, "reason": "no_real_base_dataset"}
             model_dir = Path(
                 self.config.get("ml", "model_dir", "/var/lib/sagedral-ml/models")
             )

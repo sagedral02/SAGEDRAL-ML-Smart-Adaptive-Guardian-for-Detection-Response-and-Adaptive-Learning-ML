@@ -246,8 +246,8 @@ class IPSModule:
         elif shutil.which("nft"):
             return "nftables"
         else:
-            logger.warning("Neither nftables nor iptables found in PATH. IPS actions will be logged only.")
-            return "mock"
+            logger.error("Neither nftables nor iptables found in PATH: the IPS CANNOT block anything (install nftables).")
+            return "none"
 
     def is_whitelisted(self, ip: str) -> bool:
         try:
@@ -467,9 +467,12 @@ class IPSModule:
                 logger.error(f"Failed to execute iptables command: {e}")
             return False
 
-        else:
+        elif self.backend == "mock":  # test double, set explicitly by the test-suite only
             logger.info(f"[MOCK IPS] Blocked IP {clean_ip}")
             return True
+        else:
+            logger.error(f"[IPS] No firewall backend: IP {clean_ip} was NOT blocked")
+            return False
 
     def unblock_ip(self, ip: str) -> bool:
         """Unblock specified IP address in firewall."""
@@ -505,9 +508,12 @@ class IPSModule:
                 logger.error(f"Failed to execute iptables unblock: {e}")
             return False
 
-        else:
+        elif self.backend == "mock":
             logger.info(f"[MOCK IPS] Unblocked IP {clean_ip}")
             return True
+        else:
+            logger.error(f"[IPS] No firewall backend: nothing to unblock for {clean_ip}")
+            return False
 
     def block_network(self, network: str) -> bool:
         """Block an IPv4/IPv6 CIDR after overlap checks against whitelist."""
@@ -543,9 +549,12 @@ class IPSModule:
             except Exception as exc:
                 logger.error("Network block failed: %s", exc)
                 return False
-        else:
+        elif self.backend == "mock":
             logger.info("[MOCK IPS] Blocked network %s", clean_network)
             return True
+        else:
+            logger.error("[IPS] No firewall backend: network %s was NOT blocked", clean_network)
+            return False
         try:
             result = subprocess.run(
                 command, capture_output=True, text=True, timeout=5

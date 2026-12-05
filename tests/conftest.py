@@ -45,6 +45,9 @@ def _install_test_config():
     # Always SQLite, even on a host whose real config uses PostgreSQL.
     test_cfg["database"]["backend"] = "sqlite"
     test_cfg["database"]["connection_string"] = ""
+    # Unit tests exercise the synthetic/rule-based bootstrap paths explicitly;
+    # production keeps the default (False = no synthetic models, ever).
+    test_cfg["ml"]["allow_synthetic_models"] = True
     try:
         os.remove(_TEST_CFG_PATH)
     except OSError:

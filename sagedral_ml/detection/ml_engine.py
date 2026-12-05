@@ -39,6 +39,21 @@ ACTIVE_MODEL_MANIFEST = "active_model.json"
 SYNTHETIC_SOURCES = ("synthetic", "synthetic-fallback", "rulebased-fallback", "unknown")
 
 
+def synthetic_models_allowed() -> bool:
+    """Production default: never invent a model from synthetic data.
+
+    Without a trained model the ML stage is OFF (signature + behaviour
+    detection stay active) until a real dataset is trained. Only test/dev
+    setups may opt in with ``ml.allow_synthetic_models = true``.
+    """
+    try:
+        from sagedral_ml.config import get_config
+
+        return bool(get_config().get("ml", "allow_synthetic_models", False))
+    except Exception:  # noqa: BLE001 - no config -> safest choice
+        return False
+
+
 def resolve_model_artifact_dir(model_dir):
     """Return pointer-selected artifacts, or the legacy root on absent/bad pointers."""
     root = os.path.realpath(os.path.abspath(os.path.expanduser(model_dir)))
@@ -503,7 +518,9 @@ class MLEngine:
         metadata_path = os.path.join(artifact_dir, "model_metadata.json")
 
         if not os.path.exists(anomaly_path):
-            logger.info(f"ML anomaly model not found at {anomaly_path}. Initializing production models...")
+            if not synthetic_models_allowed():
+                return self._no_trained_model(f"no trained model at {anomaly_path}")
+            logger.info(f"ML anomaly model not found at {anomaly_path}. Initializing synthetic bootstrap models (ml.allow_synthetic_models=true)...")
             if self.initialize_production_models():
                 return True
             logger.warning(f"Production initialization unavailable, generating fallback models...")
@@ -533,8 +550,25 @@ class MLEngine:
             logger.info("Successfully loaded ML detection models.")
             return True
         except Exception as e:
+            if not synthetic_models_allowed():
+                logger.error(f"Failed to load ML models from {artifact_dir}: {e}")
+                return self._no_trained_model(f"model files unreadable ({e})")
             logger.error(f"Failed to load ML models from {artifact_dir}: {e}. Attempting fallback models...")
             return self._create_fallback_models()
+
+    def _no_trained_model(self, reason: str) -> bool:
+        """ML stage off: no synthetic stand-in in production."""
+        self.anomaly_model = None
+        self.classifier_model = None
+        self.model_profile = {}
+        self.model_metadata = {"source": "none"}
+        self.version = "none"
+        self.model_loaded = False
+        logger.warning(
+            "ML stage DISABLED: %s. No synthetic model is used in production; signature + "
+            "behaviour detection stay active. Train on real data (dashboard: Training data -> "
+            "Train, or `sagedral-ml train --dataset ...`) to enable ML.", reason)
+        return False
 
     def _track_drift_row(self, row: List[float]) -> None:
         self._drift_window.append(np.asarray(row, dtype=np.float64))
