@@ -28,7 +28,8 @@ VLAN88_ID=88; VLAN20_ID=20
 LAN_IP=10.10.10.1/24; MIKROTIK_IP=10.10.10.2
 ATK_GW=192.168.88.1; ATK_NET=192.168.88.0/24
 VIC_GW=192.168.20.1; VIC_NET=192.168.20.0/24
-VICTIM_IP=192.168.20.50; VICTIM_MAC_FILE=/etc/sagedral/lab-victim.mac
+VICTIM_IP=192.168.20.50;   VICTIM_MAC_FILE=/etc/sagedral/lab-victim.mac
+ATTACKER_IP=192.168.88.10; ATTACKER_MAC_FILE=/etc/sagedral/lab-attacker.mac
 CHAIN=SAGEDRAL-LAB
 PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 
@@ -103,30 +104,45 @@ if [[ "${ACTION}" == "up" ]]; then
         setup_vlan "${VIF20}" "${VLAN20_ID}" "${VIC_GW}/24"
     fi
 
-    step "DHCP dua VLAN (dnsmasq)"
-    # Config lama yang DHCP di WAN = berbahaya; buang.
+    step "DHCP dua VLAN + reservasi IP TETAP (attacker ${ATTACKER_IP}, victim ${VICTIM_IP})"
+    install -d /etc/sagedral
     for f in /etc/dnsmasq.d/sagedral-lab.conf.disabled; do [[ -f "$f" ]] && rm -f "$f"; done
-    [[ -n "${VICTIM_MAC:-}" ]] && { install -d /etc/sagedral; printf '%s\n' "${VICTIM_MAC,,}" > "${VICTIM_MAC_FILE}"; }
-    RES_LINE=""
-    if [[ -s "${VICTIM_MAC_FILE}" ]]; then
-        RES_LINE="dhcp-host=$(head -1 "${VICTIM_MAC_FILE}"),${VICTIM_IP},victim,infinite"
-        sed -i "/$(head -1 "${VICTIM_MAC_FILE}")/d" /var/lib/misc/dnsmasq.leases 2>/dev/null || true
-    fi
+    LEASES=/var/lib/misc/dnsmasq.leases
+    # Resolusi MAC per-peran: env -> file -> auto-deteksi dari lease aktif di subnet.
+    resolve_mac() {   # <file> <env_val> <subnet_prefix>
+        local file="$1" envval="$2" prefix="$3" mac=""
+        if   [[ -n "$envval" ]]; then mac="${envval,,}"
+        elif [[ -s "$file"   ]]; then mac="$(head -1 "$file")"
+        else mac="$(awk -v p="$prefix" '$3 ~ ("^" p) {m=$2} END{print m}' "$LEASES" 2>/dev/null)"; fi
+        echo "${mac,,}"
+    }
+    ATK_MAC="$(resolve_mac "${ATTACKER_MAC_FILE}" "${ATTACKER_MAC:-}" "192.168.88.")"
+    VIC_MAC="$(resolve_mac "${VICTIM_MAC_FILE}"   "${VICTIM_MAC:-}"   "192.168.20.")"
+    RES=""
+    if [[ -n "$ATK_MAC" ]]; then printf '%s\n' "$ATK_MAC" > "${ATTACKER_MAC_FILE}"
+        RES+="dhcp-host=${ATK_MAC},${ATTACKER_IP},attacker,infinite"$'\n'; ok "reservasi attacker ${ATK_MAC} -> ${ATTACKER_IP}"
+    else warn "MAC attacker belum diketahui -> set env ATTACKER_MAC=.. atau jalankan attacker_launch.ps1 (DHCP) lalu ulangi 'up'."; fi
+    if [[ -n "$VIC_MAC" ]]; then printf '%s\n' "$VIC_MAC" > "${VICTIM_MAC_FILE}"
+        RES+="dhcp-host=${VIC_MAC},${VICTIM_IP},victim,infinite"$'\n'; ok "reservasi victim ${VIC_MAC} -> ${VICTIM_IP}"
+    else warn "MAC victim belum diketahui -> set env VICTIM_MAC=.. atau jalankan victim_launch.ps1 (DHCP) lalu ulangi 'up'."; fi
+    # Buang lease lama MAC tsb agar langsung dapat IP reservasi saat renew.
+    for m in "$ATK_MAC" "$VIC_MAC"; do [[ -n "$m" ]] && sed -i "/ ${m} /Id" "$LEASES" 2>/dev/null || true; done
     cat > /etc/dnsmasq.d/sagedral-lab.conf <<EOF
 # Dibuat oleh lab_prepare.sh — DHCP HANYA di VLAN attacker & victim (bukan WAN).
+# IP tetap via reservasi; pool dinamis DIGESER agar tak menabrak IP reservasi.
 port=0
 bind-interfaces
 except-interface=lo
 except-interface=${WAN}
 interface=${VIF88}
 interface=${VIF20}
-dhcp-range=set:atk,192.168.88.10,192.168.88.254,255.255.255.0,12h
+dhcp-range=set:atk,192.168.88.100,192.168.88.254,255.255.255.0,12h
 dhcp-option=tag:atk,3,${ATK_GW}
 dhcp-option=tag:atk,6,8.8.8.8,1.1.1.1
-dhcp-range=set:vic,192.168.20.50,192.168.20.200,255.255.255.0,12h
+dhcp-range=set:vic,192.168.20.100,192.168.20.200,255.255.255.0,12h
 dhcp-option=tag:vic,3,${VIC_GW}
 dhcp-option=tag:vic,6,8.8.8.8,1.1.1.1
-${RES_LINE}
+${RES}
 EOF
     systemctl restart dnsmasq || warn "dnsmasq gagal start (journalctl -u dnsmasq)."
 
@@ -146,6 +162,20 @@ EOF
     iptables -A "${CHAIN}" -i "${VIF20}" -o "${VIF88}" -j ACCEPT   # victim  -> attacker
     iptables -C FORWARD -j "${CHAIN}" 2>/dev/null || iptables -I FORWARD 1 -j "${CHAIN}"
     iptables -C INPUT -p tcp --dport 8000 -j ACCEPT 2>/dev/null || iptables -I INPUT -p tcp --dport 8000 -j ACCEPT
+
+    step "Konfigurasi MikroTik (VLAN) dari Linux"
+    if [[ -n "${MIKROTIK_PASSWORD:-}" ]]; then
+        if MIKROTIK_PASSWORD="${MIKROTIK_PASSWORD}" python3 "${PROJECT_DIR}/scripts/testing/mikrotik_setup.py" \
+             --host "${MIKROTIK_IP}" --user "${MIKROTIK_USER:-admin}" \
+             --admin-pass "${MIKROTIK_WIFI_PSK:-GANTI_PASSWORD_ADMIN}"; then
+            ok "MikroTik dikonfigurasi VLAN via API (${MIKROTIK_IP})"
+        else
+            warn "mikrotik_setup gagal (cek API ${MIKROTIK_IP}:8728 & password). Bisa juga sudah ter-set."
+        fi
+    else
+        warn "MIKROTIK_PASSWORD tak diset -> lewati config MikroTik (anggap sudah dikonfigurasi). "
+        warn "  Untuk ikutkan: sudo MIKROTIK_PASSWORD='' MIKROTIK_WIFI_PSK='<psk>' bash $0 up"
+    fi
 
     step "Service SAGEDRAL-ML + observer"
     if systemctl is-enabled --quiet sagedral-ml 2>/dev/null; then

@@ -1589,11 +1589,14 @@ Urutan disarankan (Linux dulu, baru MikroTik, lalu attacker/victim):
 | # | Mesin | Perintah sekali-jalan | Hasil |
 |---|---|---|---|
 | 1 | **Linux** (pertama kali) | `sudo bash scripts/install.sh` | Pasang sistem + service `sagedral-ml` **dan** `sagedral-observer` otomatis (observer menulis snapshot ke `testing-reports/observer/`). |
-| 1b | **Linux** (tiap mulai lab) | `sudo bash scripts/testing/lab_prepare.sh up` | VLAN `vlan88`/`vlan20`, NAT, forwarding, DHCP dua VLAN, restart service + observer → **gateway/IPS siap**. Diakhiri cek kesiapan. |
-| 2 | **Linux** (bukan attacker!) | `sudo MIKROTIK_PASSWORD=<pw> python3 scripts/testing/mikrotik_setup.py --host 10.10.10.2 --admin-pass "<psk-wifi>"` | MikroTik dikonfigurasi VLAN + Wi-Fi admin via API. **Harus dari Linux**: manajemen MikroTik dibatasi hanya dari IP Linux (§13.3) → dari attacker API diblok firewall. Idempoten; sesi bisa putus di langkah akhir = normal. |
-| 3 | **Attacker** | `powershell -ExecutionPolicy Bypass -File scripts\testing\attacker_launch.ps1` | Self-elevate → DHCP + route victim/mgmt (internet tetap via Wi-Fi) + scapy/Npcap → buka **Attacker Console**. |
-| 4 | **Victim** | `powershell -ExecutionPolicy Bypass -File scripts\testing\victim_launch.ps1` | Self-elevate → DHCP (`192.168.20.50`) + firewall + profil Private → buka **Victim Console** (klik START VICTIM). |
+| 1b | **Linux** (satu perintah = semua) | `sudo MIKROTIK_PASSWORD='' MIKROTIK_WIFI_PSK='<psk>' bash scripts/testing/lab_prepare.sh up` | VLAN `vlan88`/`vlan20`, NAT, forwarding, **DHCP reservasi IP TETAP** (attacker `192.168.88.10`, victim `192.168.20.50`), **konfigurasi MikroTik VLAN via API** (karena `MIKROTIK_PASSWORD` diset), restart service + observer → **lab siap**. Tanpa `MIKROTIK_PASSWORD` → langkah MikroTik dilewati. |
+| 3 | **Attacker** | `powershell -ExecutionPolicy Bypass -File scripts\testing\attacker_launch.ps1` | Self-elevate → DHCP (dapat **tetap `192.168.88.10`** via reservasi) → buka **Attacker Console**. |
+| 4 | **Victim** | `powershell -ExecutionPolicy Bypass -File scripts\testing\victim_launch.ps1` | Self-elevate → DHCP (dapat **tetap `192.168.20.50`** via reservasi) + firewall → buka **Victim Console** (klik START VICTIM). |
 | 5 | **Linux** (baca hasil) | `git add testing-reports/observer/latest.* && git commit -m "obs" && git push` | Snapshot kesehatan ter-push → dibaca dari laptop lain via `git pull`. |
+
+> **IP TETAP dari Linux (reservasi DHCP).** `lab_prepare.sh up` memasang reservasi MAC→IP: attacker selalu `192.168.88.10`, victim selalu `192.168.20.50` (pool dinamis digeser ke `.100+` agar tak menabrak). MAC di-auto-deteksi dari lease aktif, atau beri eksplisit: `sudo ATTACKER_MAC=aa:.. VICTIM_MAC=bb:.. bash scripts/testing/lab_prepare.sh up`. Alur praktis: jalankan launcher attacker+victim sekali (dapat IP pool) → `lab_prepare.sh up` di Linux (auto-pin MAC) → launcher sekali lagi / `ipconfig /renew` → dapat IP tetap.
+>
+> **MikroTik dari Linux:** langkah (1b) sudah memanggil `mikrotik_setup.py` bila `MIKROTIK_PASSWORD` diset — tak perlu langkah terpisah. (Manual tetap bisa: `sudo MIKROTIK_PASSWORD=.. python3 scripts/testing/mikrotik_setup.py --host 10.10.10.2 --admin-pass '<psk>'`.)
 
 > **Auto-observer saat install/update:** `scripts/install.sh` dan `scripts/update.sh` memanggil `scripts/install_observer.sh` → service `sagedral-observer` langsung aktif dan menulis `testing-reports/observer/latest.md` + `latest.json` ke dalam repo. Config di `/etc/sagedral/observer.env`. Interval default 15s; log bergulir penuh di `observer.log`/`.jsonl` (di-gitignore), snapshot ringkas `latest.*` di-commit.
 
