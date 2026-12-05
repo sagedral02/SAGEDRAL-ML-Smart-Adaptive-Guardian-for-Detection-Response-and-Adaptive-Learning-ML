@@ -127,9 +127,21 @@ class Setup:
                  comment="Default via SAGEDRAL-ML")
 
 
-def run(host, user, password, admin_pass, dry):
-    ros = RouterOS(host)
-    ros.login(user, password)
+def connect_any(hosts, user, password):
+    """Coba beberapa host, kembalikan (ros, host) yang berhasil login."""
+    errs = []
+    for h in hosts:
+        try:
+            ros = RouterOS(h)
+            ros.login(user, password)
+            return ros, h
+        except Exception as exc:  # noqa: BLE001
+            errs.append(f"  - {h}:8728 -> {exc}")
+    raise ConnectionError("tidak bisa login ke MikroTik di host manapun:\n" + "\n".join(errs))
+
+
+def run(hosts, user, password, admin_pass, dry):
+    ros, host = connect_any(hosts, user, password)
     print(f"[+] login OK ke {host} (user {user})")
     s = Setup(ros, dry)
 
@@ -201,8 +213,10 @@ def run(host, user, password, admin_pass, dry):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--host", default=os.environ.get("MIKROTIK_HOST", "192.168.88.1"),
-                    help="IP MikroTik saat ini (default 192.168.88.1)")
+    ap.add_argument("--host", default=os.environ.get("MIKROTIK_HOST", "10.10.10.2"),
+                    help="IP MikroTik (default 10.10.10.2 = mgmt; JALANKAN DARI LINUX). "
+                         "Manajemen MikroTik lab dibatasi hanya dari IP Linux (10.10.10.1), "
+                         "jadi script ini TIDAK bisa dari attacker. Fallback dicoba: 192.168.88.1.")
     ap.add_argument("--user", default=os.environ.get("MIKROTIK_USER", "admin"))
     ap.add_argument("--admin-pass", default=os.environ.get("MIKROTIK_ADMIN_WIFI", "GANTI_PASSWORD_ADMIN"),
                     help="Password Wi-Fi SAGEDRAL-ADMIN (wlan1)")
@@ -217,24 +231,42 @@ def main():
         except Exception:
             password = ""
 
-    if a.audit:
-        from mikrotik_api import AUDIT, show
-        ros = RouterOS(a.host)
-        ros.login(a.user, password)
-        for title, words in AUDIT:
-            show(title, ros.talk(words))
-        return
+    # Urutan host yang dicoba: --host dulu, lalu fallback 192.168.88.1.
+    hosts = []
+    for h in (a.host, "192.168.88.1"):
+        if h not in hosts:
+            hosts.append(h)
 
-    if a.admin_pass == "GANTI_PASSWORD_ADMIN" and not a.dry_run:
-        print("[!] Peringatan: pakai --admin-pass untuk set password Wi-Fi admin yang kuat.")
+    def _pause_if_tty():
+        # Hindari jendela langsung tertutup saat di-double-click di Windows.
+        if os.name == "nt" and sys.stdin and sys.stdin.isatty():
+            try:
+                input("\nTekan Enter untuk menutup...")
+            except Exception:
+                pass
 
     try:
-        run(a.host, a.user, password, a.admin_pass, a.dry_run)
+        if a.audit:
+            from mikrotik_api import AUDIT, show
+            ros, host = connect_any(hosts, a.user, password)
+            print(f"[+] audit {host}")
+            for title, words in AUDIT:
+                show(title, ros.talk(words))
+            return
+        if a.admin_pass == "GANTI_PASSWORD_ADMIN" and not a.dry_run:
+            print("[!] Peringatan: pakai --admin-pass untuk set password Wi-Fi admin yang kuat.")
+        run(hosts, a.user, password, a.admin_pass, a.dry_run)
     except PermissionError as exc:
-        sys.exit(f"[FATAL] login gagal: {exc}")
+        print(f"[FATAL] login gagal: {exc}", file=sys.stderr)
+        _pause_if_tty(); sys.exit(1)
     except (ConnectionError, OSError) as exc:
-        sys.exit(f"[FATAL] koneksi ke {a.host}:8728 gagal: {exc}\n"
-                 "  Pastikan attacker terhubung ke MikroTik & API (:8728) aktif.")
+        print(f"[FATAL] tidak bisa menghubungi MikroTik: {exc}\n"
+              "  CATATAN: manajemen MikroTik lab dibatasi HANYA dari IP Linux (10.10.10.1).\n"
+              "  => JALANKAN SCRIPT INI DARI LAPTOP LINUX:\n"
+              "       MIKROTIK_PASSWORD=... python3 scripts/testing/mikrotik_setup.py --host 10.10.10.2 --admin-pass '<psk-wifi>'\n"
+              "  Dari attacker API MikroTik memang diblokir firewall (by design §13.3).",
+              file=sys.stderr)
+        _pause_if_tty(); sys.exit(2)
 
 
 if __name__ == "__main__":

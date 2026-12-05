@@ -22,6 +22,7 @@ param(
     [string]$GwLab    = "192.168.88.1",
     [string]$VictimNet = "192.168.20.0",
     [string]$MgmtNet   = "10.10.10.0",
+    [string]$StaticIp  = "192.168.88.10",
     [switch]$NoLaunch,
     [switch]$Cleanup
 )
@@ -64,8 +65,17 @@ if ($eth) {
     Start-Sleep -Milliseconds 800
     $ip = (Get-NetIPAddress -InterfaceIndex $eth.ifIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue |
            Where-Object { $_.IPAddress -like "192.168.88.*" } | Select-Object -First 1)
-    if ($ip) { Info "IP lab: $($ip.IPAddress) (VLAN88)" }
-    else { Warn "Belum dapat IP 192.168.88.x. Pastikan kabel di ether2 & Linux (lab_prepare.sh up) siap." }
+    if ($ip) { Info "IP lab: $($ip.IPAddress) (VLAN88, DHCP)" }
+    else {
+        Warn "DHCP tak memberi 192.168.88.x -> pakai IP STATIS fallback $StaticIp."
+        Warn "(Jika ini berulang: MikroTik belum ter-VLAN. Jalankan mikrotik_setup.py DARI LINUX, host 10.10.10.2.)"
+        Set-NetIPInterface -InterfaceIndex $eth.ifIndex -Dhcp Disabled -ErrorAction SilentlyContinue
+        Get-NetIPAddress -InterfaceIndex $eth.ifIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue |
+            Where-Object { $_.PrefixOrigin -ne 'Dhcp' } | Remove-NetIPAddress -Confirm:$false -ErrorAction SilentlyContinue
+        New-NetIPAddress -InterfaceIndex $eth.ifIndex -IPAddress $StaticIp -PrefixLength 24 -ErrorAction SilentlyContinue | Out-Null
+        Start-Sleep -Milliseconds 400
+        Info "IP lab (statis): $StaticIp /24 (gateway $GwLab)"
+    }
 
     # Wi-Fi tetap jadi jalur internet (metric rendah), Ethernet lab metric tinggi.
     $wifi = Get-NetAdapter | Where-Object { $_.InterfaceDescription -match "Wi-?Fi|Wireless" -and $_.Status -eq "Up" } | Select-Object -First 1

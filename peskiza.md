@@ -1590,7 +1590,7 @@ Urutan disarankan (Linux dulu, baru MikroTik, lalu attacker/victim):
 |---|---|---|---|
 | 1 | **Linux** (pertama kali) | `sudo bash scripts/install.sh` | Pasang sistem + service `sagedral-ml` **dan** `sagedral-observer` otomatis (observer menulis snapshot ke `testing-reports/observer/`). |
 | 1b | **Linux** (tiap mulai lab) | `sudo bash scripts/testing/lab_prepare.sh up` | VLAN `vlan88`/`vlan20`, NAT, forwarding, DHCP dua VLAN, restart service + observer → **gateway/IPS siap**. Diakhiri cek kesiapan. |
-| 2 | **Attacker** | `python scripts\testing\mikrotik_setup.py --host 192.168.88.1 --admin-pass "<psk>"` | MikroTik dikonfigurasi VLAN + Wi-Fi admin via API (idempoten; sesi bisa putus di langkah akhir = normal). |
+| 2 | **Linux** (bukan attacker!) | `sudo MIKROTIK_PASSWORD=<pw> python3 scripts/testing/mikrotik_setup.py --host 10.10.10.2 --admin-pass "<psk-wifi>"` | MikroTik dikonfigurasi VLAN + Wi-Fi admin via API. **Harus dari Linux**: manajemen MikroTik dibatasi hanya dari IP Linux (§13.3) → dari attacker API diblok firewall. Idempoten; sesi bisa putus di langkah akhir = normal. |
 | 3 | **Attacker** | `powershell -ExecutionPolicy Bypass -File scripts\testing\attacker_launch.ps1` | Self-elevate → DHCP + route victim/mgmt (internet tetap via Wi-Fi) + scapy/Npcap → buka **Attacker Console**. |
 | 4 | **Victim** | `powershell -ExecutionPolicy Bypass -File scripts\testing\victim_launch.ps1` | Self-elevate → DHCP (`192.168.20.50`) + firewall + profil Private → buka **Victim Console** (klik START VICTIM). |
 | 5 | **Linux** (baca hasil) | `git add testing-reports/observer/latest.* && git commit -m "obs" && git push` | Snapshot kesehatan ter-push → dibaca dari laptop lain via `git pull`. |
@@ -1601,5 +1601,5 @@ Urutan disarankan (Linux dulu, baru MikroTik, lalu attacker/victim):
 
 - **Attacker:** Python 3.8+, `scapy`, **Npcap** (WinPcap-compat) untuk skenario spoofed; Administrator. `attacker_launch.ps1` mengurus route/metrik/scapy/Npcap otomatis.
 - **Victim:** hanya stdlib Python + Administrator (bind :80 & firewall). Tanpa konfigurasi route manual (gateway dari DHCP Linux).
-- **MikroTik:** `mikrotik_setup.py` butuh password API (env `MIKROTIK_PASSWORD`, jangan commit) + `--admin-pass` untuk Wi-Fi admin. Reuse klien API `mikrotik_api.py` (legacy MD5 untuk RouterOS 6.30.4).
+- **MikroTik:** `mikrotik_setup.py` **dijalankan dari LINUX** (host `10.10.10.2`) — manajemen MikroTik lab dibatasi firewall hanya dari IP Linux (§13.3), jadi dari attacker akan gagal konek. Butuh `MIKROTIK_PASSWORD` (env, jangan commit) + `--admin-pass` untuk Wi-Fi admin. Reuse klien API `mikrotik_api.py` (legacy MD5 untuk RouterOS 6.30.4). Mencoba `10.10.10.2` lalu fallback `192.168.88.1`.
 - Password lab (Wi-Fi admin, API MikroTik) **tidak** disimpan di repo.

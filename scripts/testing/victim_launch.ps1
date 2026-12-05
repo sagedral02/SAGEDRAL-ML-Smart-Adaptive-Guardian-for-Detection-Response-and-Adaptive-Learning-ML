@@ -17,6 +17,8 @@
 #>
 param(
     [string]$Ports = "80,21,22,23,3389,5900,8080",
+    [string]$StaticIp = "192.168.20.50",
+    [string]$Gw       = "192.168.20.1",
     [switch]$NoLaunch,
     [switch]$Cleanup
 )
@@ -61,11 +63,19 @@ if ($eth) {
     $ip = (Get-NetIPAddress -InterfaceIndex $eth.ifIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue |
            Where-Object { $_.IPAddress -like "192.168.20.*" } | Select-Object -First 1)
     if ($ip) {
-        Info "IP victim: $($ip.IPAddress) (VLAN20)"
-        $gw = (Get-NetRoute -InterfaceIndex $eth.ifIndex -DestinationPrefix "0.0.0.0/0" -ErrorAction SilentlyContinue | Select-Object -First 1).NextHop
-        if ($gw) { Info "Gateway: $gw (harus 192.168.20.1 = Linux)" }
+        Info "IP victim: $($ip.IPAddress) (VLAN20, DHCP)"
+        $detectedGw = (Get-NetRoute -InterfaceIndex $eth.ifIndex -DestinationPrefix "0.0.0.0/0" -ErrorAction SilentlyContinue | Select-Object -First 1).NextHop
+        if ($detectedGw) { Info "Gateway: $detectedGw (harus 192.168.20.1 = Linux)" }
     } else {
-        Warn "Belum dapat IP 192.168.20.x. Pastikan kabel di ether3 & Linux (lab_prepare.sh up) siap."
+        Warn "DHCP tak memberi 192.168.20.x -> pakai IP STATIS fallback $StaticIp (gw $Gw)."
+        Warn "(Jika berulang: MikroTik belum ter-VLAN. Jalankan mikrotik_setup.py DARI LINUX, host 10.10.10.2.)"
+        Set-NetIPInterface -InterfaceIndex $eth.ifIndex -Dhcp Disabled -ErrorAction SilentlyContinue
+        Get-NetIPAddress -InterfaceIndex $eth.ifIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue |
+            Where-Object { $_.PrefixOrigin -ne 'Dhcp' } | Remove-NetIPAddress -Confirm:$false -ErrorAction SilentlyContinue
+        Get-NetRoute -InterfaceIndex $eth.ifIndex -DestinationPrefix "0.0.0.0/0" -ErrorAction SilentlyContinue | Remove-NetRoute -Confirm:$false -ErrorAction SilentlyContinue
+        New-NetIPAddress -InterfaceIndex $eth.ifIndex -IPAddress $StaticIp -PrefixLength 24 -DefaultGateway $Gw -ErrorAction SilentlyContinue | Out-Null
+        Start-Sleep -Milliseconds 400
+        Info "IP victim (statis): $StaticIp /24 gw $Gw"
     }
 } else {
     Warn "Adapter Ethernet lab tidak ditemukan. Colok kabel ke ether3 MikroTik."
