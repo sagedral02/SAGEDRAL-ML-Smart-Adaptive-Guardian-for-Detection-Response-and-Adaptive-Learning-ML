@@ -1,16 +1,16 @@
 # Laporan autotest
 
-- Waktu: 2026-12-05T18:17:59  (durasi 139s)
-- Host: HILUX-PC / Linux 6.18.58.1-microsoft-standard-WSL2  | Branch: main  | Commit: 834f233
+- Waktu: 2026-12-05T18:52:51  (durasi 132s)
+- Host: HILUX-PC / Linux 6.18.58.1-microsoft-standard-WSL2  | Branch: main  | Commit: 2e04067
 - Gap terbuka: **0**  | Stage gagal: **0**
 
 ## Stage
 
 | Stage | Status | Detik | Detail |
 |---|---|---|---|
-| env | PASS | 9.5 | python=/home/hp/SAGEDRAL-ML-Smart-Adaptive-Guardian-for-Detection-Response-and-Adaptive-Learning-ML/venv/bin/python (3.12.16) all core deps importable |
+| env | PASS | 10.0 | python=/home/hp/SAGEDRAL-ML-Smart-Adaptive-Guardian-for-Detection-Response-and-Adaptive-Learning-ML/venv/bin/python (3.12.16) all core deps importable |
 | compile | PASS | 0.2 | compileall OK |
-| pytest | PASS | 129.4 |  / -- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html / 299 passed, 10 warnings in 125.99s (0:02:05) |
+| pytest | PASS | 122.0 |  / -- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html / 299 passed, 9 warnings in 118.83s (0:01:58) |
 | checklist | PASS | 0.1 | 20/20 item terpenuhi; 0 belum |
 | offline-eval | SKIP | 0.0 | set --dataset atau env SAGEDRAL_DATASET (folder CSV CICIDS) untuk evaluasi 9 kelas |
 | log-scan | PASS | 0.0 | log repo dipindai (3 MB terakhir) |
