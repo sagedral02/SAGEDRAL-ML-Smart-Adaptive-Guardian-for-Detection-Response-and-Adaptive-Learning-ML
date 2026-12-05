@@ -152,7 +152,7 @@ def connect_any(hosts, user, password):
     raise ConnectionError("tidak bisa login ke MikroTik di host manapun:\n" + "\n".join(errs))
 
 
-def run(hosts, user, password, admin_pass, dry):
+def run(hosts, user, password, admin_pass, dry, skip_wifi=False):
     ros, host = connect_any(hosts, user, password)
     print(f"[+] login OK ke {host} (user {user})")
     s = Setup(ros, dry)
@@ -177,13 +177,17 @@ def run(hosts, user, password, admin_pass, dry):
     s.ensure_bridge("br-v20", "VLAN20 victim ether3")
 
     print("\n== 4. Wi-Fi Admin wlan1 (SAGEDRAL-ADMIN 192.168.99.1/24) ==")
-    for sid in s.find("/interface/wireless/security-profiles", name="default"):
-        s.set_id("/interface/wireless/security-profiles", sid, "security default (wpa2)",
-                 mode="dynamic-keys", authentication_types="wpa2-psk",
-                 wpa2_pre_shared_key=admin_pass)
-    for wid in s.find("/interface/wireless", name="wlan1"):
-        s.set_id("/interface/wireless", wid, "wlan1 AP",
-                 disabled="no", mode="ap-bridge", band="2ghz-b/g/n", ssid="SAGEDRAL-ADMIN")
+    if skip_wifi:
+        # Jangan sentuh SSID/PSK/mode wlan1 (mis. Anda sedang terhubung lewatnya).
+        print("  [=] --skip-wifi: SSID/PSK/mode wlan1 TIDAK diubah (jaga koneksi admin).")
+    else:
+        for sid in s.find("/interface/wireless/security-profiles", name="default"):
+            s.set_id("/interface/wireless/security-profiles", sid, "security default (wpa2)",
+                     mode="dynamic-keys", authentication_types="wpa2-psk",
+                     wpa2_pre_shared_key=admin_pass)
+        for wid in s.find("/interface/wireless", name="wlan1"):
+            s.set_id("/interface/wireless", wid, "wlan1 AP",
+                     disabled="no", mode="ap-bridge", band="2ghz-b/g/n", ssid="SAGEDRAL-ADMIN")
     s.ensure_addr("192.168.99.1/24", "wlan1", "Wi-Fi admin dashboard")
     if not s.find("/ip/pool", name="admin-pool"):
         s.add("/ip/pool", "pool admin", name="admin-pool", ranges="192.168.99.10-192.168.99.100")
@@ -255,7 +259,12 @@ def main():
     ap.add_argument("--dry-run", action="store_true", help="tampilkan rencana tanpa mengubah")
     ap.add_argument("--prompt", action="store_true",
                     help="minta password interaktif (default: pakai env MIKROTIK_PASSWORD atau KOSONG)")
+    ap.add_argument("--skip-wifi", action="store_true",
+                    help="jangan ubah SSID/PSK/mode wlan1 (jaga koneksi admin yang sedang dipakai)")
     a = ap.parse_args()
+
+    # Tanpa PSK eksplisit -> otomatis skip-wifi (agar tak mereset admin Wi-Fi aktif).
+    skip_wifi = a.skip_wifi or (a.admin_pass == "GANTI_PASSWORD_ADMIN")
 
     # Default kredensial lab: user 'admin', password KOSONG (tanpa prompt).
     password = os.environ.get("MIKROTIK_PASSWORD")
@@ -290,9 +299,10 @@ def main():
             for title, words in AUDIT:
                 show(title, ros.talk(words))
             return
-        if a.admin_pass == "GANTI_PASSWORD_ADMIN" and not a.dry_run:
-            print("[!] Peringatan: pakai --admin-pass untuk set password Wi-Fi admin yang kuat.")
-        run(hosts, a.user, password, a.admin_pass, a.dry_run)
+        if skip_wifi and not a.dry_run:
+            print("[i] Mode --skip-wifi (default tanpa --admin-pass): wlan1 tak diubah. "
+                  "Beri --admin-pass '<psk>' hanya jika ingin set ulang Wi-Fi admin.")
+        run(hosts, a.user, password, a.admin_pass, a.dry_run, skip_wifi)
     except PermissionError as exc:
         print(f"[FATAL] login gagal: {exc}", file=sys.stderr)
         _pause_if_tty(); sys.exit(1)
