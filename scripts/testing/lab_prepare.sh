@@ -108,13 +108,20 @@ if [[ "${ACTION}" == "up" ]]; then
     install -d /etc/sagedral
     for f in /etc/dnsmasq.d/sagedral-lab.conf.disabled; do [[ -f "$f" ]] && rm -f "$f"; done
     LEASES=/var/lib/misc/dnsmasq.leases
-    # Resolusi MAC per-peran: env -> file -> auto-deteksi dari lease aktif di subnet.
+    # Resolusi MAC per-peran: env -> file (bila MAC itu masih punya lease / tak ada
+    # lease lain) -> lease TERBARU di subnet. Jadi ganti NIC/laptop (MAC baru dapat
+    # IP pool, mis. .170) otomatis memindahkan reservasi ke MAC baru — file tak basi.
     resolve_mac() {   # <file> <env_val> <subnet_prefix>
-        local file="$1" envval="$2" prefix="$3" mac=""
+        local file="$1" envval="$2" prefix="$3" mac="" fmac="" lmac=""
+        [[ -s "$file" ]] && fmac="$(head -1 "$file")"; fmac="${fmac,,}"
+        lmac="$(awk -v p="$prefix" '$3 ~ ("^" p) && $1+0 >= best {best=$1+0; m=$2} END{print m}' "$LEASES" 2>/dev/null)"
+        lmac="${lmac,,}"
         if   [[ -n "$envval" ]]; then mac="${envval,,}"
-        elif [[ -s "$file"   ]]; then mac="$(head -1 "$file")"
-        else mac="$(awk -v p="$prefix" '$3 ~ ("^" p) {m=$2} END{print m}' "$LEASES" 2>/dev/null)"; fi
-        echo "${mac,,}"
+        elif [[ -n "$fmac" ]] && { [[ -z "$lmac" ]] || grep -qi " ${fmac} " "$LEASES" 2>/dev/null; }; then mac="$fmac"
+        else mac="$lmac"
+             [[ -n "$fmac" && "$fmac" != "$lmac" ]] && warn "MAC ${prefix}x berubah: ${fmac} -> ${lmac} (dari lease aktif)" >&2
+        fi
+        echo "$mac"
     }
     ATK_MAC="$(resolve_mac "${ATTACKER_MAC_FILE}" "${ATTACKER_MAC:-}" "192.168.88.")"
     VIC_MAC="$(resolve_mac "${VICTIM_MAC_FILE}"   "${VICTIM_MAC:-}"   "192.168.20.")"
@@ -127,6 +134,14 @@ if [[ "${ACTION}" == "up" ]]; then
     else warn "MAC victim belum diketahui -> set env VICTIM_MAC=.. atau jalankan victim_launch.ps1 (DHCP) lalu ulangi 'up'."; fi
     # Buang lease lama MAC tsb agar langsung dapat IP reservasi saat renew.
     for m in "$ATK_MAC" "$VIC_MAC"; do [[ -n "$m" ]] && sed -i "/ ${m} /Id" "$LEASES" 2>/dev/null || true; done
+    # dnsmasq menolak start bila ada bind-interfaces (mis. paket ubuntu-fan) bersama
+    # bind-dynamic kita: "cannot set --bind-interfaces and --bind-dynamic".
+    for f in /etc/dnsmasq.d/*; do
+        [[ -f "$f" && "$f" != /etc/dnsmasq.d/sagedral-lab.conf ]] || continue
+        grep -qE '^[[:space:]]*bind-interfaces' "$f" || continue
+        sed -i -E 's/^([[:space:]]*bind-interfaces)/# \1  # dinonaktifkan lab_prepare.sh (bentrok bind-dynamic)/' "$f" \
+            && ok "bind-interfaces di $(basename "$f") dinonaktifkan (bentrok bind-dynamic)"
+    done
     cat > /etc/dnsmasq.d/sagedral-lab.conf <<EOF
 # Dibuat oleh lab_prepare.sh — DHCP HANYA di VLAN attacker & victim (bukan WAN).
 # IP tetap via reservasi; pool dinamis DIGESER agar tak menabrak IP reservasi.
@@ -206,6 +221,9 @@ fi
 ip -4 addr show dev "${VIF88}" 2>/dev/null | grep -q "${ATK_GW}" && ok "${VIF88}=${ATK_GW}/24 (GW attacker)" || bad "${VIF88} belum ${ATK_GW}/24"
 ip -4 addr show dev "${VIF20}" 2>/dev/null | grep -q "${VIC_GW}" && ok "${VIF20}=${VIC_GW}/24 (GW victim)" || bad "${VIF20} belum ${VIC_GW}/24"
 systemctl is-active --quiet dnsmasq && ok "dnsmasq aktif" || bad "dnsmasq tidak aktif"
+BIND_CONFLICT="$(grep -lE '^[[:space:]]*bind-interfaces' /etc/dnsmasq.d/* 2>/dev/null | tr '\n' ' ')"
+[[ -n "${BIND_CONFLICT}" ]] && grep -qE '^[[:space:]]*bind-dynamic' /etc/dnsmasq.d/sagedral-lab.conf 2>/dev/null \
+    && bad "bind-interfaces di ${BIND_CONFLICT}bentrok dengan bind-dynamic (dnsmasq gagal start) -> jalankan 'up'"
 # DHCP tidak boleh listen di WAN (rogue DHCP ke jaringan rumah!)
 ss -lunp 2>/dev/null | awk '/dnsmasq/ && /:67 /{print $5}' | grep -qE "%(${WAN})" \
     && bad "dnsmasq listen di WAN ${WAN} (ROGUE DHCP!)" || ok "DHCP tidak di WAN"
@@ -224,7 +242,15 @@ BL="$(nft list set inet sagedral blocklist 2>/dev/null | grep -oE '(10\.10\.10\.
 [[ -n "${BL}" ]] && bad "IP infrastruktur di blocklist: ${BL}(unblock via dashboard / 'sagedral-ml unblock')"
 # lease victim (informatif)
 LEASE="$(awk -v ip="${VICTIM_IP}" '$3==ip {print $4}' /var/lib/misc/dnsmasq.leases 2>/dev/null)"
-[[ -n "${LEASE}" ]] && ok "victim ${VICTIM_IP} = ${LEASE}" || warn "belum ada lease untuk ${VICTIM_IP} (victim belum colok ether3?)"
+if [[ -n "${LEASE}" ]]; then ok "victim ${VICTIM_IP} = ${LEASE}"
+else
+    OTHER="$(awk -v ip="${VICTIM_IP}" '$3 ~ /^192\.168\.20\./ && $3!=ip {print $3" ("$2" "$4")"}' /var/lib/misc/dnsmasq.leases 2>/dev/null | tail -1)"
+    if [[ -n "${OTHER}" ]]; then
+        warn "victim dapat IP pool ${OTHER}, bukan ${VICTIM_IP} — MAC reservasi basi ($(head -1 "${VICTIM_MAC_FILE}" 2>/dev/null)); jalankan 'up' lalu renew DHCP di victim"
+    else
+        warn "belum ada lease untuk ${VICTIM_IP} (victim belum colok ether3?)"
+    fi
+fi
 
 echo ""
 if [[ ${FAILS} -eq 0 ]]; then echo -e "${G}Lab SIAP untuk testing (desain VLAN).${N}"

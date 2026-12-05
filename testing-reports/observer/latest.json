@@ -1,1 +1,1 @@
-{"ts":"2026-12-05T11:21:04Z","cycle":15,"verdict":"DEGRADED","ok":16,"fail":2,"skip":0,"faults":["VICTIM:victim-ping","VICTIM:victim-http"],"host":"gaio-Aspire-A515-56","lan":"enxc817f57cadc8","victim_ip":"192.168.20.50","router_ip":"10.10.10.2"}
+{"ts":"2026-12-05T11:59:48Z","cycle":11,"verdict":"DEGRADED","ok":16,"fail":2,"skip":0,"faults":["VICTIM:victim-http","SAGEDRAL:infra-not-blocked"],"host":"gaio-Aspire-A515-56","lan":"enxc817f57cadc8","victim_ip":"192.168.20.50","router_ip":"10.10.10.2"}
