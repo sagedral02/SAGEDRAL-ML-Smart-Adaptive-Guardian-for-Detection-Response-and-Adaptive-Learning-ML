@@ -1,6 +1,6 @@
 # SAGEDRAL Observer — snapshot
 
-- **Waktu:** 2026-12-05T11:20:27Z · host `gaio-Aspire-A515-56` · cycle 13
+- **Waktu:** 2026-12-05T11:21:04Z · host `gaio-Aspire-A515-56` · cycle 15
 - **Verdict:** DEGRADED  (ok=16 fail=2 skip=0)
 - **Topologi:** LAN=`enxc817f57cadc8` trunk · VIF88=`vlan88` · VIF20=`vlan20` · victim=`192.168.20.50` · router=`10.10.10.2`
 - **Layer-fault:** `VICTIM:victim-ping VICTIM:victim-http `
