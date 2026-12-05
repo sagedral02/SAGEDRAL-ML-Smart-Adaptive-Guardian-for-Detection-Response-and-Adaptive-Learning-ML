@@ -164,7 +164,8 @@ EOF
     iptables -C INPUT -p tcp --dport 8000 -j ACCEPT 2>/dev/null || iptables -I INPUT -p tcp --dport 8000 -j ACCEPT
 
     step "Konfigurasi MikroTik (VLAN) dari Linux"
-    if [[ -n "${MIKROTIK_PASSWORD:-}" ]]; then
+    # Pakai '+x' agar password KOSONG (umum di MikroTik) tetap memicu langkah ini.
+    if [[ -n "${MIKROTIK_PASSWORD+x}" ]]; then
         if MIKROTIK_PASSWORD="${MIKROTIK_PASSWORD}" python3 "${PROJECT_DIR}/scripts/testing/mikrotik_setup.py" \
              --host "${MIKROTIK_IP}" --user "${MIKROTIK_USER:-admin}" \
              --admin-pass "${MIKROTIK_WIFI_PSK:-GANTI_PASSWORD_ADMIN}"; then
@@ -173,8 +174,8 @@ EOF
             warn "mikrotik_setup gagal (cek API ${MIKROTIK_IP}:8728 & password). Bisa juga sudah ter-set."
         fi
     else
-        warn "MIKROTIK_PASSWORD tak diset -> lewati config MikroTik (anggap sudah dikonfigurasi). "
-        warn "  Untuk ikutkan: sudo MIKROTIK_PASSWORD='' MIKROTIK_WIFI_PSK='<psk>' bash $0 up"
+        warn "MIKROTIK_PASSWORD tak diset -> lewati config MikroTik (anggap sudah dikonfigurasi)."
+        warn "  Untuk ikutkan (password kosong): sudo MIKROTIK_PASSWORD= MIKROTIK_WIFI_PSK='<psk>' bash $0 up"
     fi
 
     step "Service SAGEDRAL-ML + observer"
