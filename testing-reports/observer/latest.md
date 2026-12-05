@@ -1,9 +1,9 @@
 # SAGEDRAL Observer — snapshot
 
-- **Waktu:** 2026-12-05T12:04:37Z · host `gaio-Aspire-A515-56` · cycle 16
-- **Verdict:** DEGRADED  (ok=17 fail=1 skip=0)
+- **Waktu:** 2026-12-05T13:05:11Z · host `gaio-Aspire-A515-56` · cycle 214
+- **Verdict:** HEALTHY  (ok=18 fail=0 skip=0)
 - **Topologi:** LAN=`enxc817f57cadc8` trunk · VIF88=`vlan88` · VIF20=`vlan20` · victim=`192.168.20.50` · router=`10.10.10.2`
-- **Layer-fault:** `SAGEDRAL:infra-not-blocked `
+- **Layer-fault:** _tidak ada — semua jalur sehat_ ✅
 
 | Status | Lapisan | Cek | Detail |
 |---|---|---|---|
@@ -20,8 +20,8 @@
 | ✅ OK | SAGEDRAL | service | sagedral-ml active |
 | ✅ OK | SAGEDRAL | api-status | http://127.0.0.1:8000/api/v1/status -> 200 |
 | ✅ OK | SAGEDRAL | capture-iface | config capture='enxc817f57cadc8' (ada di host) |
-| ✅ OK | SAGEDRAL | nft-blocklist | tabel inet sagedral ada; blocklist=1 IP |
-| ❌ **FAIL** | SAGEDRAL | infra-not-blocked | IP infrastruktur ADA di blocklist — _whitelist 10.10.10.2/192.168.88.1/192.168.20.1/10.10.10.1 di [ips].whitelist (F-003/F-008), lalu restart_ |
-| ✅ OK | SAGEDRAL | database | db ok; alerts=285 active_blocked=1 |
+| ✅ OK | SAGEDRAL | nft-blocklist | tabel inet sagedral ada; blocklist=3 IP |
+| ✅ OK | SAGEDRAL | infra-not-blocked | IP infrastruktur aman (tak terblok) |
+| ✅ OK | SAGEDRAL | database | db ok; alerts=339 active_blocked=3 |
 | ✅ OK | SAGEDRAL | model | direktori model ada (2 berkas) |
 | ✅ OK | ATTACKER | attacker-gw | 192.168.88.1 (gateway attacker) hidup di Linux |

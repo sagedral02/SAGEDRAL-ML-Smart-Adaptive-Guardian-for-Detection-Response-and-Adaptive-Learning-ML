@@ -44,7 +44,7 @@ _ALIASES = {
     "fwd_packet_len_std": ("fwd packet length std", "fwd pkt len std"),
     "bwd_packet_len_mean": ("bwd packet length mean", "bwd pkt len mean"),
     "bwd_packet_len_std": ("bwd packet length std", "bwd pkt len std"),
-    "flow_bytes_per_sec": ("flow bytes/s", "flow bytes s"),
+    "flow_bytes_per_sec": ("flow bytes/s", "flow bytes s", "flow byts/s"),  # "Flow Byts/s" = CICIDS2018
     "flow_packets_per_sec": ("flow packets/s", "flow pkts/s"),
     "fwd_iat_mean": ("fwd iat mean",),
     "fwd_iat_std": ("fwd iat std",),
@@ -103,10 +103,20 @@ def split_files_by_day(files, holdout_day):
     return train, holdout
 
 
-def _drift_profile(normal):
-    """Decile bin edges and expected proportions per feature from NORMAL rows."""
+def _drift_profile(normal, skip=()):
+    """Decile bin edges and expected proportions per feature from NORMAL rows.
+
+    ``skip`` lists features some source file did not provide (filled with 0 at
+    ingest, e.g. ``protocol`` in CICIDS2017 MachineLearningCSV). Their training
+    distribution is an artificial spike at zero, so live traffic would always
+    look "drifted" on them; leaving them out keeps PSI meaningful (the runtime
+    ignores features without bins).
+    """
     bins = {}
+    skip = set(skip or ())
     for name in FEATURE_NAMES:
+        if name in skip:
+            continue
         values = normal[name].to_numpy(dtype=np.float64)
         if values.size == 0:
             continue
@@ -159,6 +169,24 @@ def _resolve_columns(columns):
     return mapping
 
 
+_CICIDS2018_MARKERS = {"dstport", "totfwdpkts", "totbwdpkts", "flowbyts", "fwdpktlenmean"}
+_CICIDS2017_MARKERS = {"destinationport", "totalfwdpackets", "totalbackwardpackets", "flowbytes", "fwdpacketlengthmean"}
+
+
+def _dataset_family(columns):
+    """CICIDS2018 (CSE-CIC-IDS2018) and CICIDS2017 both come from CICFlowMeter
+    but use different header spellings ("Tot Fwd Pkts" vs "Total Fwd Packets").
+    Returns "cicids2018", "cicids2017" or None (canonical/other CSV)."""
+    names = {_normalize_header(column) for column in columns}
+    hits18 = len(names & _CICIDS2018_MARKERS)
+    hits17 = len(names & _CICIDS2017_MARKERS)
+    if hits18 >= 2 and hits18 >= hits17:
+        return "cicids2018"
+    if hits17 >= 2:
+        return "cicids2017"
+    return None
+
+
 def ingest_dataset(dataset_path, max_rows_per_class=100000, chunksize=100000, files=None, require_normal=True):
     """Read CICIDS files one chunk at a time, retaining deterministic class samples."""
     if int(max_rows_per_class) < 0:
@@ -177,6 +205,7 @@ def ingest_dataset(dataset_path, max_rows_per_class=100000, chunksize=100000, fi
     retained = {}
     frames = []  # Full-corpus mode is explicit and intentionally memory hungry.
     source_formats = set()
+    dataset_families = set()
     union_missing = set()
     source_rows = 0
     unknown_labels = 0
@@ -201,11 +230,14 @@ def ingest_dataset(dataset_path, max_rows_per_class=100000, chunksize=100000, fi
             if feature in mapping and not _is_canonical_header(mapping[feature], feature):
                 converted.append(feature)
         source_formats.add("CICFlowMeter" if converted else "canonical")
+        family = _dataset_family(header.columns)
+        if family:
+            dataset_families.add(family)
         try:
             display_name = str(file_path.relative_to(root)) if root else file_path.name
         except ValueError:
             display_name = file_path.name
-        file_metadata.append({"name": display_name, "feature_coverage": coverage, "missing_features": sorted(missing), "time_converted_features": converted})
+        file_metadata.append({"name": display_name, "feature_coverage": coverage, "missing_features": sorted(missing), "time_converted_features": converted, "dataset_family": family})
         file_rows = 0
         # Header was read above, so only required source columns are decoded here.
         for raw in pd.read_csv(file_path, encoding="utf-8-sig", usecols=selected, chunksize=int(chunksize)):
@@ -263,7 +295,7 @@ def ingest_dataset(dataset_path, max_rows_per_class=100000, chunksize=100000, fi
     if require_normal and (data["label"].nunique() < 2 or "NORMAL" not in set(data["label"])):
         raise ValueError("Need usable rows with at least two classes including NORMAL")
     retained_counts = {name: int(count) for name, count in data["label"].value_counts().items()}
-    report = {"files": [item["name"] for item in file_metadata], "file_count": len(files), "file_details": file_metadata, "source_rows": source_rows, "rows_seen": source_rows, "valid_pre_sample_rows": valid_rows, "retained_rows": len(data), "sample_counts": retained_counts, "per_class_seen": per_class_seen, "per_class_retained": retained_counts, "dropped_rows": source_rows - len(data), "deduplicated_rows": None if sampled else deduplicated_rows, "reservoir_duplicate_rows": deduplicated_rows if sampled else 0, "not_retained_rows": valid_rows - len(data) if sampled else 0, "unknown_label_rows": unknown_labels, "dropped_unknown_labels": unknown_labels, "invalid_numeric_values": invalid_numeric, "feature_coverage": len(FEATURE_NAMES) - len(union_missing), "missing_features": sorted(union_missing), "source_format": "+".join(sorted(source_formats)), "time_unit_normalization": "CICFlowMeter duration/IAT aliases divide microseconds by 1e6; canonical columns unchanged", "chunksize": int(chunksize), "max_rows_per_class": int(max_rows_per_class), "sampling_applied": sampled}
+    report = {"files": [item["name"] for item in file_metadata], "file_count": len(files), "file_details": file_metadata, "source_rows": source_rows, "rows_seen": source_rows, "valid_pre_sample_rows": valid_rows, "retained_rows": len(data), "sample_counts": retained_counts, "per_class_seen": per_class_seen, "per_class_retained": retained_counts, "dropped_rows": source_rows - len(data), "deduplicated_rows": None if sampled else deduplicated_rows, "reservoir_duplicate_rows": deduplicated_rows if sampled else 0, "not_retained_rows": valid_rows - len(data) if sampled else 0, "unknown_label_rows": unknown_labels, "dropped_unknown_labels": unknown_labels, "invalid_numeric_values": invalid_numeric, "feature_coverage": len(FEATURE_NAMES) - len(union_missing), "missing_features": sorted(union_missing), "source_format": "+".join(sorted(source_formats)), "dataset_families": sorted(dataset_families), "time_unit_normalization": "CICFlowMeter duration/IAT aliases divide microseconds by 1e6; canonical columns unchanged", "chunksize": int(chunksize), "max_rows_per_class": int(max_rows_per_class), "sampling_applied": sampled}
     return data[FEATURE_NAMES], data["label"], report
 
 
@@ -339,10 +371,13 @@ def _publish_artifact_set(staging_dir, output_dir, version):
     return final_dir
 
 
-SOURCE_LABELS = ("cicids2017", "baseline", "synthetic", "feedback", "dataset")
+SOURCE_LABELS = ("cicids2017", "cicids2018", "cicids2017+cicids2018", "baseline", "synthetic", "feedback", "dataset")
 
 
 def _infer_source(report):
+    families = [f for f in report.get("dataset_families") or [] if str(f).startswith("cicids")]
+    if families:
+        return "+".join(sorted(set(families)))
     if "CICFlowMeter" in str(report.get("source_format", "")):
         return "cicids2017"
     return "dataset"
@@ -441,7 +476,7 @@ def train_models(dataset_path, output_dir, validation_split=0.2, max_rows_per_cl
             json.dump(FEATURE_NAMES, handle, indent=2)
         normal = X_train[y_train == "NORMAL"]
         with open(str(staging / "model_profile.json"), "w", encoding="utf-8") as handle:
-            json.dump({"feature_mean": {name: float(normal[name].mean()) for name in FEATURE_NAMES}, "feature_std": {name: float(normal[name].std(ddof=0) or 0.0) for name in FEATURE_NAMES}, "feature_bins": _drift_profile(normal), "normal_sample_count": int(len(normal)), "generated_at": time.time()}, handle, indent=2)
+            json.dump({"feature_mean": {name: float(normal[name].mean()) for name in FEATURE_NAMES}, "feature_std": {name: float(normal[name].std(ddof=0) or 0.0) for name in FEATURE_NAMES}, "feature_bins": _drift_profile(normal, skip=report.get("missing_features") or ()), "drift_excluded_features": sorted(report.get("missing_features") or ()), "normal_sample_count": int(len(normal)), "generated_at": time.time()}, handle, indent=2)
         if not version:
             version = "1.0.%d" % int(time.time())
         else:

@@ -257,3 +257,84 @@ def test_split_guard(tmp_path):
     _frame(["NORMAL", "DDoS"]).to_csv(tmp_path / "tiny.csv", index=False)
     with pytest.raises(ValueError, match="at least 2"):
         trainer.train_models(str(tmp_path / "tiny.csv"), str(tmp_path / "out"))
+
+
+def _cicids2017_frame(labels):
+    """CICIDS2017 MachineLearningCSV spelling (long names, no Protocol column)."""
+    names = {
+        "duration": " Flow Duration", "total_fwd_packets": " Total Fwd Packets",
+        "total_bwd_packets": " Total Backward Packets", "total_fwd_bytes": "Total Length of Fwd Packets",
+        "total_bwd_bytes": " Total Length of Bwd Packets", "fwd_packet_len_mean": " Fwd Packet Length Mean",
+        "flow_bytes_per_sec": "Flow Bytes/s", "flow_packets_per_sec": " Flow Packets/s",
+        "fwd_iat_mean": " Fwd IAT Mean", "dst_port": " Destination Port",
+    }
+    columns = {names.get(f, f): [float(i + 1)] * len(labels) for i, f in enumerate(FEATURE_NAMES) if f != "protocol"}
+    columns[" Label"] = labels
+    return pd.DataFrame(columns)
+
+
+def _cicids2018_frame(labels):
+    """CSE-CIC-IDS2018 spelling ("Flow Byts/s", "Tot Fwd Pkts", has Protocol)."""
+    names = {
+        "duration": "Flow Duration", "total_fwd_packets": "Tot Fwd Pkts", "total_bwd_packets": "Tot Bwd Pkts",
+        "total_fwd_bytes": "TotLen Fwd Pkts", "total_bwd_bytes": "TotLen Bwd Pkts",
+        "fwd_packet_len_mean": "Fwd Pkt Len Mean", "flow_bytes_per_sec": "Flow Byts/s",
+        "flow_packets_per_sec": "Flow Pkts/s", "fwd_iat_mean": "Fwd IAT Mean", "dst_port": "Dst Port",
+        "protocol": "Protocol",
+    }
+    columns = {names.get(f, f): [float(i + 1)] * len(labels) for i, f in enumerate(FEATURE_NAMES)}
+    columns["Label"] = labels
+    return pd.DataFrame(columns)
+
+
+def test_cicids2018_flow_byts_alias_is_read(tmp_path):
+    frame = _cicids2018_frame(["Benign", "DDoS attacks-LOIC-HTTP"])
+    frame["Flow Byts/s"] = [1234.5, 99.0]
+    frame.to_csv(tmp_path / "2018.csv", index=False)
+    x, _, report = ingest_dataset(str(tmp_path))
+    assert "flow_bytes_per_sec" not in report["missing_features"]
+    assert sorted(x["flow_bytes_per_sec"].tolist()) == [99.0, 1234.5]
+
+
+def test_dataset_family_and_source_label(tmp_path):
+    d17, d18 = tmp_path / "c17", tmp_path / "c18"
+    d17.mkdir(); d18.mkdir()
+    _cicids2017_frame(["BENIGN", "PortScan"]).to_csv(d17 / "a.csv", index=False)
+    _cicids2018_frame(["Benign", "Infilteration"]).to_csv(d18 / "b.csv", index=False)
+    _, _, r17 = ingest_dataset(str(d17))
+    _, _, r18 = ingest_dataset(str(d18))
+    _, _, both = ingest_dataset([str(d17), str(d18)])
+    assert trainer._infer_source(r17) == "cicids2017"
+    assert trainer._infer_source(r18) == "cicids2018"
+    assert trainer._infer_source(both) == "cicids2017+cicids2018"
+    assert {d["dataset_family"] for d in both["file_details"]} == {"cicids2017", "cicids2018"}
+    assert trainer._infer_source({"source_format": "canonical", "dataset_families": []}) == "dataset"
+
+
+def test_drift_profile_skips_zero_filled_features():
+    normal = pd.DataFrame({name: np.arange(20, dtype=float) for name in FEATURE_NAMES})
+    bins = trainer._drift_profile(normal, skip=["protocol"])
+    assert "protocol" not in bins and "duration" in bins
+    assert "protocol" in trainer._drift_profile(normal)
+
+
+def test_trained_model_records_cicids2018_source_and_drift_exclusions(tmp_path, monkeypatch):
+    monkeypatch.setattr(trainer, "LGBMClassifier", PickleFakeClassifier)
+    d17, d18 = tmp_path / "c17", tmp_path / "c18"
+    d17.mkdir(); d18.mkdir()
+    f17 = _cicids2017_frame(["BENIGN"] * 6 + ["DDoS"] * 6)
+    f17[" Flow Duration"] = list(range(12))
+    f17.to_csv(d17 / "a.csv", index=False)
+    f18 = _cicids2018_frame(["Benign"] * 6 + ["DDoS attacks-HOIC"] * 6)
+    f18["Flow Duration"] = list(range(100, 112))
+    f18.to_csv(d18 / "b.csv", index=False)
+    output = tmp_path / "models"
+    trainer.train_models([str(d17), str(d18)], str(output), validation_split=0.25)
+    artifact_dir = trainer.Path(resolve_model_artifact_dir(str(output)))
+    json = __import__("json")
+    metadata = json.loads((artifact_dir / "model_metadata.json").read_text())
+    profile = json.loads((artifact_dir / "model_profile.json").read_text())
+    assert metadata["source"] == "cicids2017+cicids2018"
+    assert "protocol" not in profile["feature_bins"]  # absent in the 2017 file -> zero-filled
+    assert profile["drift_excluded_features"] == ["protocol"]
+    assert MLEngine(model_dir=str(output), enabled=True).model_source == "cicids2017+cicids2018"

@@ -245,6 +245,8 @@ const TET = {
   model_split_random: 'Amostra aleatória (loron hanesan)',
   model_caveat: 'Nota validasaun',
   source_cicids2017: 'CICIDS2017',
+  source_cicids2018: 'CICIDS2018',
+  'source_cicids2017+cicids2018': 'CICIDS2017 + CICIDS2018',
   source_baseline: 'Baseline laboratóriu',
   source_feedback: 'CICIDS/baseline + feedback',
   source_dataset: 'Dataset',

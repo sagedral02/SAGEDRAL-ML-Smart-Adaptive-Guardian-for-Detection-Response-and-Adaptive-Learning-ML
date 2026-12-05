@@ -1005,12 +1005,12 @@ def model_baseline_collect(output_path, pcap_path, interface, duration, bpf_filt
 
 
 @main.command()
-@click.option("--dataset", "dataset_paths", required=True, multiple=True, type=click.Path(exists=True, file_okay=True, dir_okay=True), help="CSV file or directory (CICIDS2017 MachineLearningCSV / GeneratedLabelledFlows, or a baseline CSV); repeat to combine")
+@click.option("--dataset", "dataset_paths", required=True, multiple=True, type=click.Path(exists=True, file_okay=True, dir_okay=True), help="CSV file or directory (CICIDS2017 MachineLearningCSV / GeneratedLabelledFlows, CSE-CIC-IDS2018, or a baseline CSV); repeat to combine")
 @click.option("--save-dir", default=None, type=click.Path(file_okay=False), help="Directory to write trained model artifacts (default: ml.model_dir)")
 @click.option("--train-test-split", default=0.2, type=click.FloatRange(0.05, 0.5), help="Validation fraction (0.05-0.5) when --holdout-day is not used")
 @click.option("--max-rows-per-class", default=100000, type=int, help="Deterministic per-class cap (0 disables; high RAM). Lower it on machines with less than 16 GB RAM")
 @click.option("--holdout-day", default=None, help="Keep CICIDS2017 files whose name contains this token (e.g. Friday) out of training and test on them")
-@click.option("--source", default=None, type=click.Choice(["cicids2017", "baseline", "dataset"]), help="Recorded data source (auto-detected when omitted)")
+@click.option("--source", default=None, type=click.Choice(["cicids2017", "cicids2018", "cicids2017+cicids2018", "baseline", "dataset"]), help="Recorded data source (auto-detected when omitted)")
 @click.option("--hot-reload", is_flag=True, default=False, help="After training, notify running API to reload models via restart hint")
 def train(dataset_paths, save_dir, train_test_split, max_rows_per_class, holdout_day, source, hot_reload):
     """Train LightGBM anomaly detector & attack classifier from dataset CSV."""
