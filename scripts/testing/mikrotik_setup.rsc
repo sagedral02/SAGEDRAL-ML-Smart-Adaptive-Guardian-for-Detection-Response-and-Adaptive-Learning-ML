@@ -57,6 +57,8 @@
 /interface bridge port add bridge=br-v20 interface=ether3
 /interface bridge port add bridge=br-v20 interface=vlan20
 
+# Hapus dhcp-client bawaan di ether1 (config pabrik) -> tak menabrak mgmt statis.
+/ip dhcp-client remove [find interface=ether1]
 # Hapus IP lama 192.168.88.1 (bridge-local) -> MikroTik tak lagi L3 di VLAN88.
 /ip address remove [find where address~"192.168.88.1"]
 # Nonaktifkan DHCP-server lama di segmen 88 (DHCP kini dilayani Linux vlan88/vlan20).

@@ -13,11 +13,13 @@ Menerapkan topologi peskiza.md §5:
   • NAT masquerade out ether1 ; dst-nat :8000 -> 10.10.10.1 (+hairpin)
   • MikroTik TIDAK diberi IP di VLAN88/20 (gateway = Linux) -> antar-VLAN wajib via sensor.
 
-Pemakaian:
-  set MIKROTIK_PASSWORD=...        (Windows: $env:MIKROTIK_PASSWORD='...')
-  python scripts\\testing\\mikrotik_setup.py --host 192.168.88.1 --admin-pass "RahasiaLabWiFi"
-  python scripts\\testing\\mikrotik_setup.py --audit        # hanya tampilkan config saat ini
-  python scripts\\testing\\mikrotik_setup.py --dry-run      # tampilkan rencana, tidak mengubah
+Kredensial default lab: user 'admin', password KOSONG (tak perlu diketik).
+Override: --user / env MIKROTIK_PASSWORD / --prompt (minta interaktif).
+
+Pemakaian (dari LINUX; konfigurasi LENGKAP sampai selesai):
+  python3 scripts/testing/mikrotik_setup.py --admin-pass "<psk-wifi-admin>"
+  python3 scripts/testing/mikrotik_setup.py --audit        # hanya tampilkan config saat ini
+  python3 scripts/testing/mikrotik_setup.py --dry-run      # tampilkan rencana, tidak mengubah
 
 PENTING (urutan):
   1) Siapkan Linux dulu: sudo bash scripts/testing/lab_prepare.sh up
@@ -155,6 +157,13 @@ def run(hosts, user, password, admin_pass, dry):
     print(f"[+] login OK ke {host} (user {user})")
     s = Setup(ros, dry)
 
+    print("\n== 0. Bersihkan config bawaan yang konflik ==")
+    # DHCP-client bawaan di ether1 (config pabrik RB951) menabrak IP mgmt statis
+    # 10.10.10.2 -> hapus. Fetch-all + filter (hindari ketidakpastian query API).
+    for c in s._re(s.ros.talk(["/ip/dhcp-client/print"])):
+        if c.get("interface") == "ether1" and ".id" in c:
+            s.remove("/ip/dhcp-client", c[".id"], "dhcp-client bawaan ether1 (konflik mgmt statis)")
+
     print("\n== 1. Mgmt trunk ether1 (untagged) + default route ==")
     s.ensure_addr("10.10.10.2/24", "ether1", "WAN/mgmt trunk ke SAGEDRAL-ML")
     s.ensure_route_default("10.10.10.1")
@@ -219,8 +228,17 @@ def run(hosts, user, password, admin_pass, dry):
         print("      Lanjut verifikasi via Wi-Fi SAGEDRAL-ADMIN atau 10.10.10.2.")
         return True
 
-    print(f"\n[OK] Selesai. Perubahan diterapkan: {s.changes}")
-    print("    Verifikasi: python scripts/testing/mikrotik_api.py --audit  (dari admin Wi-Fi / 10.10.10.2)")
+    print("\n== Verifikasi akhir (config MikroTik) ==")
+    try:
+        from mikrotik_api import show
+        show("vlan", ros.talk(["/interface/vlan/print"]))
+        show("bridge-port", ros.talk(["/interface/bridge/port/print"]))
+        show("ip-address", ros.talk(["/ip/address/print"]))
+        show("dhcp-server", ros.talk(["/ip/dhcp-server/print"]))
+    except (ConnectionError, OSError):
+        print("  (sesi tertutup; verifikasi dari 10.10.10.2 / Wi-Fi admin)")
+    print(f"\n[OK] SELESAI. Perubahan diterapkan: {s.changes}")
+    print("    Cek: ether2->br-v88(+vlan88), ether3->br-v20(+vlan20), tak ada IP di VLAN88/20.")
     return True
 
 
@@ -235,13 +253,19 @@ def main():
                     help="Password Wi-Fi SAGEDRAL-ADMIN (wlan1)")
     ap.add_argument("--audit", action="store_true", help="hanya tampilkan config saat ini")
     ap.add_argument("--dry-run", action="store_true", help="tampilkan rencana tanpa mengubah")
+    ap.add_argument("--prompt", action="store_true",
+                    help="minta password interaktif (default: pakai env MIKROTIK_PASSWORD atau KOSONG)")
     a = ap.parse_args()
 
+    # Default kredensial lab: user 'admin', password KOSONG (tanpa prompt).
     password = os.environ.get("MIKROTIK_PASSWORD")
     if password is None:
-        try:
-            password = getpass.getpass(f"Password MikroTik {a.user}@{a.host}: ")
-        except Exception:
+        if a.prompt:
+            try:
+                password = getpass.getpass(f"Password MikroTik {a.user}@{a.host}: ")
+            except Exception:
+                password = ""
+        else:
             password = ""
 
     # Urutan host yang dicoba: --host dulu, lalu fallback 192.168.88.1.
