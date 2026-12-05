@@ -272,6 +272,14 @@ else
     warn "Bukan systemd (WSL/container). Restart manual: sudo sagedral-ml stop && sudo sagedral-ml start"
 fi
 
+# ------------------------------------------------- 9b. Refresh observer service
+# Perbarui skrip observer + pastikan service aktif (snapshot ke folder repo).
+if [[ -f "${PROJECT_DIR}/scripts/install_observer.sh" ]]; then
+    info "Menyegarkan service sagedral-observer..."
+    bash "${PROJECT_DIR}/scripts/install_observer.sh" "${PROJECT_DIR}" \
+        || warn "install_observer melaporkan masalah (non-fatal)."
+fi
+
 echo ""
 echo -e "${GREEN}================================================${NC}"
 echo -e "${GREEN}  Update selesai: $(git_ log -1 --format='%h %s')${NC}"

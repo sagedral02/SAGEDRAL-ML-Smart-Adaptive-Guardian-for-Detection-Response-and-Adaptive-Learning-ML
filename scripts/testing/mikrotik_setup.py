@@ -1,0 +1,241 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+mikrotik_setup.py — Konfigurasi MikroTik SEKALI JALAN ke desain VLAN trunk.
+Dijalankan dari laptop ATTACKER (Windows/Linux). Idempoten.
+
+Menerapkan topologi peskiza.md §5:
+  • ether1  = TRUNK ke Linux (untagged mgmt 10.10.10.2/24, default route 10.10.10.1)
+  • vlan88/vlan20 di atas ether1 (id 88 / 20)
+  • br-v88 = {ether2, vlan88}   (attacker VLAN88)      <- bridge terpisah
+  • br-v20 = {ether3, vlan20}   (victim  VLAN20)       <- bridge terpisah
+  • wlan1  = Wi-Fi admin SAGEDRAL-ADMIN, 192.168.99.1/24 + DHCP + NAT + dashboard
+  • NAT masquerade out ether1 ; dst-nat :8000 -> 10.10.10.1 (+hairpin)
+  • MikroTik TIDAK diberi IP di VLAN88/20 (gateway = Linux) -> antar-VLAN wajib via sensor.
+
+Pemakaian:
+  set MIKROTIK_PASSWORD=...        (Windows: $env:MIKROTIK_PASSWORD='...')
+  python scripts\\testing\\mikrotik_setup.py --host 192.168.88.1 --admin-pass "RahasiaLabWiFi"
+  python scripts\\testing\\mikrotik_setup.py --audit        # hanya tampilkan config saat ini
+  python scripts\\testing\\mikrotik_setup.py --dry-run      # tampilkan rencana, tidak mengubah
+
+PENTING (urutan):
+  1) Siapkan Linux dulu: sudo bash scripts/testing/lab_prepare.sh up
+  2) Baru jalankan script ini.
+  Langkah terakhir memindahkan ether2/ether3 ke bridge VLAN & menghapus IP lama
+  192.168.88.1 di MikroTik -> SESI API BISA TERPUTUS di sini (NORMAL). Setelah itu
+  management pindah ke Wi-Fi 'SAGEDRAL-ADMIN' atau 10.10.10.2 lewat trunk.
+"""
+from __future__ import annotations
+
+import argparse
+import getpass
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+try:
+    from mikrotik_api import RouterOS
+except Exception as exc:  # pragma: no cover
+    sys.exit(f"[FATAL] tidak bisa mengimpor mikrotik_api.py: {exc}")
+
+
+class Setup:
+    def __init__(self, ros: RouterOS, dry: bool):
+        self.ros = ros
+        self.dry = dry
+        self.changes = 0
+
+    def _re(self, replies):
+        return [a for k, a in replies if k == "!re"]
+
+    def find(self, base, **q):
+        """Kembalikan list .id untuk entri yang cocok query (print ?attr=val)."""
+        words = [base + "/print"]
+        for k, v in q.items():
+            words.append(f"?{k.replace('_', '-')}={v}")
+        return [a.get(".id") for a in self._re(self.ros.talk(words)) if ".id" in a]
+
+    def add(self, base, label, **attrs):
+        words = [base + "/add"] + [f"={k.replace('_', '-')}={v}" for k, v in attrs.items()]
+        if self.dry:
+            print(f"  [DRY] add {label}: {attrs}")
+            return
+        r = self.ros.talk(words)
+        trap = [a.get("message", str(a)) for k, a in r if k == "!trap"]
+        if trap:
+            print(f"  [!] add {label} -> {trap}")
+        else:
+            print(f"  [+] add {label}")
+            self.changes += 1
+
+    def set_id(self, base, _id, label, **attrs):
+        words = [base + "/set", f"=.id={_id}"] + [f"={k.replace('_', '-')}={v}" for k, v in attrs.items()]
+        if self.dry:
+            print(f"  [DRY] set {label}: {attrs}")
+            return
+        r = self.ros.talk(words)
+        trap = [a.get("message", str(a)) for k, a in r if k == "!trap"]
+        print(f"  [~] set {label}" + (f" -> {trap}" if trap else ""))
+        if not trap:
+            self.changes += 1
+
+    def remove(self, base, _id, label):
+        if self.dry:
+            print(f"  [DRY] remove {label} ({_id})")
+            return
+        self.ros.talk([base + "/remove", f"=.id={_id}"])
+        print(f"  [-] remove {label}")
+        self.changes += 1
+
+    # ---- ensure helpers (idempoten) ----
+    def ensure_addr(self, address, interface, comment):
+        if self.find("/ip/address", address=address):
+            print(f"  [=] address {address} sudah ada")
+            return
+        self.add("/ip/address", f"address {address} @ {interface}",
+                 address=address, interface=interface, comment=comment)
+
+    def ensure_vlan(self, name, vid):
+        if self.find("/interface/vlan", name=name):
+            print(f"  [=] vlan {name} sudah ada")
+            return
+        self.add("/interface/vlan", f"vlan {name} id {vid}",
+                 name=name, vlan_id=vid, interface="ether1")
+
+    def ensure_bridge(self, name, comment):
+        if self.find("/interface/bridge", name=name):
+            print(f"  [=] bridge {name} sudah ada")
+            return
+        self.add("/interface/bridge", f"bridge {name}", name=name, comment=comment)
+
+    def ensure_bridge_port(self, bridge, interface):
+        if self.find("/interface/bridge/port", bridge=bridge, interface=interface):
+            print(f"  [=] port {interface} sudah di {bridge}")
+            return
+        # pindahkan port dari bridge lain bila perlu: remove entri lama dulu
+        for pid in self.find("/interface/bridge/port", interface=interface):
+            self.remove("/interface/bridge/port", pid, f"port {interface} (bridge lama)")
+        self.add("/interface/bridge/port", f"port {interface} -> {bridge}",
+                 bridge=bridge, interface=interface)
+
+    def ensure_route_default(self, gateway):
+        for rid in self.find("/ip/route", dst_address="0.0.0.0/0"):
+            self.set_id("/ip/route", rid, "default route", gateway=gateway)
+            return
+        self.add("/ip/route", "default route", dst_address="0.0.0.0/0", gateway=gateway,
+                 comment="Default via SAGEDRAL-ML")
+
+
+def run(host, user, password, admin_pass, dry):
+    ros = RouterOS(host)
+    ros.login(user, password)
+    print(f"[+] login OK ke {host} (user {user})")
+    s = Setup(ros, dry)
+
+    print("\n== 1. Mgmt trunk ether1 (untagged) + default route ==")
+    s.ensure_addr("10.10.10.2/24", "ether1", "WAN/mgmt trunk ke SAGEDRAL-ML")
+    s.ensure_route_default("10.10.10.1")
+
+    print("\n== 2. VLAN interface di atas ether1 ==")
+    s.ensure_vlan("vlan88", 88)
+    s.ensure_vlan("vlan20", 20)
+
+    print("\n== 3. Bridge per-VLAN (terpisah!) ==")
+    s.ensure_bridge("br-v88", "VLAN88 attacker ether2")
+    s.ensure_bridge("br-v20", "VLAN20 victim ether3")
+
+    print("\n== 4. Wi-Fi Admin wlan1 (SAGEDRAL-ADMIN 192.168.99.1/24) ==")
+    for sid in s.find("/interface/wireless/security-profiles", name="default"):
+        s.set_id("/interface/wireless/security-profiles", sid, "security default (wpa2)",
+                 mode="dynamic-keys", authentication_types="wpa2-psk",
+                 wpa2_pre_shared_key=admin_pass)
+    for wid in s.find("/interface/wireless", name="wlan1"):
+        s.set_id("/interface/wireless", wid, "wlan1 AP",
+                 disabled="no", mode="ap-bridge", band="2ghz-b/g/n", ssid="SAGEDRAL-ADMIN")
+    s.ensure_addr("192.168.99.1/24", "wlan1", "Wi-Fi admin dashboard")
+    if not s.find("/ip/pool", name="admin-pool"):
+        s.add("/ip/pool", "pool admin", name="admin-pool", ranges="192.168.99.10-192.168.99.100")
+    if not s.find("/ip/dhcp-server", name="admin"):
+        s.add("/ip/dhcp-server", "dhcp admin", name="admin", interface="wlan1",
+              address_pool="admin-pool", disabled="no")
+    if not s.find("/ip/dhcp-server/network", address="192.168.99.0/24"):
+        s.add("/ip/dhcp-server/network", "dhcp-net admin", address="192.168.99.0/24",
+              gateway="192.168.99.1", dns_server="8.8.8.8,1.1.1.1")
+
+    print("\n== 5. NAT internet + forward dashboard :8000 -> Linux ==")
+    if not s.find("/ip/firewall/nat", chain="srcnat", out_interface="ether1", action="masquerade"):
+        s.add("/ip/firewall/nat", "masquerade WAN", chain="srcnat",
+              out_interface="ether1", action="masquerade", comment="NAT WAN")
+    if not s.find("/ip/firewall/nat", chain="dstnat", dst_port="8000"):
+        s.add("/ip/firewall/nat", "dst-nat dashboard", chain="dstnat", protocol="tcp",
+              dst_port="8000", action="dst-nat", to_addresses="10.10.10.1", to_ports="8000",
+              comment="Forward Dashboard")
+    if not s.find("/ip/firewall/nat", chain="srcnat", dst_address="10.10.10.1", dst_port="8000"):
+        s.add("/ip/firewall/nat", "hairpin dashboard", chain="srcnat",
+              src_address="192.168.99.0/24", dst_address="10.10.10.1", protocol="tcp",
+              dst_port="8000", action="masquerade", comment="Hairpin Dashboard")
+
+    print("\n== 6. [DISRUPTIF] Pindahkan ether2/ether3 ke bridge VLAN + bersihkan IP lama ==")
+    print("    (sesi API bisa putus di sini — itu NORMAL)")
+    try:
+        s.ensure_bridge_port("br-v88", "ether2")
+        s.ensure_bridge_port("br-v88", "vlan88")
+        s.ensure_bridge_port("br-v20", "ether3")
+        s.ensure_bridge_port("br-v20", "vlan20")
+        # Hapus IP lama 192.168.88.1 (bridge-local) bila masih ada -> MikroTik tak L3 di VLAN88.
+        for aid in s.find("/ip/address", address="192.168.88.1/24"):
+            s.remove("/ip/address", aid, "IP lama 192.168.88.1/24 (bridge-local)")
+        # Matikan DHCP server lama di segmen 88 (kini DHCP dilayani Linux).
+        for did in s.find("/ip/dhcp-server", name="default"):
+            s.set_id("/ip/dhcp-server", did, "dhcp-server lama 'default' -> disabled", disabled="yes")
+    except (ConnectionError, OSError) as exc:
+        print(f"  [i] sesi terputus saat langkah disruptif ({exc}) — kemungkinan config sudah diterapkan.")
+        print("      Lanjut verifikasi via Wi-Fi SAGEDRAL-ADMIN atau 10.10.10.2.")
+        return True
+
+    print(f"\n[OK] Selesai. Perubahan diterapkan: {s.changes}")
+    print("    Verifikasi: python scripts/testing/mikrotik_api.py --audit  (dari admin Wi-Fi / 10.10.10.2)")
+    return True
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--host", default=os.environ.get("MIKROTIK_HOST", "192.168.88.1"),
+                    help="IP MikroTik saat ini (default 192.168.88.1)")
+    ap.add_argument("--user", default=os.environ.get("MIKROTIK_USER", "admin"))
+    ap.add_argument("--admin-pass", default=os.environ.get("MIKROTIK_ADMIN_WIFI", "GANTI_PASSWORD_ADMIN"),
+                    help="Password Wi-Fi SAGEDRAL-ADMIN (wlan1)")
+    ap.add_argument("--audit", action="store_true", help="hanya tampilkan config saat ini")
+    ap.add_argument("--dry-run", action="store_true", help="tampilkan rencana tanpa mengubah")
+    a = ap.parse_args()
+
+    password = os.environ.get("MIKROTIK_PASSWORD")
+    if password is None:
+        try:
+            password = getpass.getpass(f"Password MikroTik {a.user}@{a.host}: ")
+        except Exception:
+            password = ""
+
+    if a.audit:
+        from mikrotik_api import AUDIT, show
+        ros = RouterOS(a.host)
+        ros.login(a.user, password)
+        for title, words in AUDIT:
+            show(title, ros.talk(words))
+        return
+
+    if a.admin_pass == "GANTI_PASSWORD_ADMIN" and not a.dry_run:
+        print("[!] Peringatan: pakai --admin-pass untuk set password Wi-Fi admin yang kuat.")
+
+    try:
+        run(a.host, a.user, password, a.admin_pass, a.dry_run)
+    except PermissionError as exc:
+        sys.exit(f"[FATAL] login gagal: {exc}")
+    except (ConnectionError, OSError) as exc:
+        sys.exit(f"[FATAL] koneksi ke {a.host}:8728 gagal: {exc}\n"
+                 "  Pastikan attacker terhubung ke MikroTik & API (:8728) aktif.")
+
+
+if __name__ == "__main__":
+    main()

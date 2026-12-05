@@ -433,7 +433,16 @@ else
     info "To start SAGEDRAL-ML manually, run: sudo sagedral-ml start"
 fi
 
-# 13. Post-install status check
+# 13b. Install & enable the observer service (full-stack health logger).
+# Snapshot ditulis ke dalam repo (testing-reports/observer/) -> commit & push.
+info "Installing sagedral-observer service..."
+if bash "${PROJECT_DIR}/scripts/install_observer.sh" "${PROJECT_DIR}"; then
+    info "Observer service installed. Snapshot: ${PROJECT_DIR}/testing-reports/observer/latest.md"
+else
+    warn "Observer service install reported an issue (non-fatal)."
+fi
+
+# 13c. Post-install status check
 echo ""
 info "Post-install status check..."
 sleep 2

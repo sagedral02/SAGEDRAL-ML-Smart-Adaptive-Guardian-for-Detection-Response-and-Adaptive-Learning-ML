@@ -1581,3 +1581,25 @@ sudo journalctl -u sagedral-observer -n 40 --no-pager
 ```
 
 > **Cara pakai saat ada error:** buka `SUMMARY` terbaru → lihat `layer-fault`. Contoh `layer-fault: ROUTER:mikrotik-link VICTIM:victim-http` berarti masalah di sisi router (trunk/kabel `ether1`) **dan** service victim — bukan di SAGEDRAL. Tiap baris `FAULT[...]` sudah memberi langkah perbaikan ringkas.
+
+### 20.4 Alur SEKALI-JALAN per mesin (siap uji langsung)
+
+Urutan disarankan (Linux dulu, baru MikroTik, lalu attacker/victim):
+
+| # | Mesin | Perintah sekali-jalan | Hasil |
+|---|---|---|---|
+| 1 | **Linux** (pertama kali) | `sudo bash scripts/install.sh` | Pasang sistem + service `sagedral-ml` **dan** `sagedral-observer` otomatis (observer menulis snapshot ke `testing-reports/observer/`). |
+| 1b | **Linux** (tiap mulai lab) | `sudo bash scripts/testing/lab_prepare.sh up` | VLAN `vlan88`/`vlan20`, NAT, forwarding, DHCP dua VLAN, restart service + observer → **gateway/IPS siap**. Diakhiri cek kesiapan. |
+| 2 | **Attacker** | `python scripts\testing\mikrotik_setup.py --host 192.168.88.1 --admin-pass "<psk>"` | MikroTik dikonfigurasi VLAN + Wi-Fi admin via API (idempoten; sesi bisa putus di langkah akhir = normal). |
+| 3 | **Attacker** | `powershell -ExecutionPolicy Bypass -File scripts\testing\attacker_launch.ps1` | Self-elevate → DHCP + route victim/mgmt (internet tetap via Wi-Fi) + scapy/Npcap → buka **Attacker Console**. |
+| 4 | **Victim** | `powershell -ExecutionPolicy Bypass -File scripts\testing\victim_launch.ps1` | Self-elevate → DHCP (`192.168.20.50`) + firewall + profil Private → buka **Victim Console** (klik START VICTIM). |
+| 5 | **Linux** (baca hasil) | `git add testing-reports/observer/latest.* && git commit -m "obs" && git push` | Snapshot kesehatan ter-push → dibaca dari laptop lain via `git pull`. |
+
+> **Auto-observer saat install/update:** `scripts/install.sh` dan `scripts/update.sh` memanggil `scripts/install_observer.sh` → service `sagedral-observer` langsung aktif dan menulis `testing-reports/observer/latest.md` + `latest.json` ke dalam repo. Config di `/etc/sagedral/observer.env`. Interval default 15s; log bergulir penuh di `observer.log`/`.jsonl` (di-gitignore), snapshot ringkas `latest.*` di-commit.
+
+### 20.5 Ketergantungan & keamanan
+
+- **Attacker:** Python 3.8+, `scapy`, **Npcap** (WinPcap-compat) untuk skenario spoofed; Administrator. `attacker_launch.ps1` mengurus route/metrik/scapy/Npcap otomatis.
+- **Victim:** hanya stdlib Python + Administrator (bind :80 & firewall). Tanpa konfigurasi route manual (gateway dari DHCP Linux).
+- **MikroTik:** `mikrotik_setup.py` butuh password API (env `MIKROTIK_PASSWORD`, jangan commit) + `--admin-pass` untuk Wi-Fi admin. Reuse klien API `mikrotik_api.py` (legacy MD5 untuk RouterOS 6.30.4).
+- Password lab (Wi-Fi admin, API MikroTik) **tidak** disimpan di repo.

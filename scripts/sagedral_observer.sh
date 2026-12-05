@@ -42,12 +42,34 @@ GW88="${GW88:-192.168.88.1}"
 GW20="${GW20:-192.168.20.1}"
 API_URL="${API_URL:-http://127.0.0.1:8000}"
 DB="${DB:-/var/lib/sagedral-ml/sagedral.db}"
-LOG="${LOG:-/var/log/sagedral-observer.log}"
-JSONL="${JSONL:-/var/log/sagedral-observer.jsonl}"
-MAXBYTES="${MAXBYTES:-20000000}"
 ONESHOT="${ONESHOT:-0}"
 VIF88="${VIF88:-vlan88}"
 VIF20="${VIF20:-vlan20}"
+
+# ---- tentukan folder output ----------------------------------------------
+# Jika REPO_DIR diset (oleh install.sh/update.sh), tulis snapshot ke dalam
+# repo (testing-reports/observer/) supaya tinggal commit & push. Bila tidak,
+# coba deteksi git root dari lokasi skrip; fallback ke /var/log.
+if [[ -z "${REPO_DIR:-}" ]]; then
+    _sd="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)"
+    if git -C "${_sd:-/nonexistent}" rev-parse --show-toplevel >/dev/null 2>&1; then
+        REPO_DIR="$(git -C "$_sd" rev-parse --show-toplevel)"
+    fi
+fi
+if [[ -n "${REPO_DIR:-}" && -d "$REPO_DIR" ]]; then
+    OUTDIR="${OUTDIR:-${REPO_DIR}/testing-reports/observer}"
+else
+    OUTDIR="${OUTDIR:-/var/log}"
+fi
+mkdir -p "$OUTDIR" 2>/dev/null || true
+LOG="${LOG:-${OUTDIR}/observer.log}"
+JSONL="${JSONL:-${OUTDIR}/observer.jsonl}"
+LATEST_MD="${LATEST_MD:-${OUTDIR}/latest.md}"
+LATEST_JSON="${LATEST_JSON:-${OUTDIR}/latest.json}"
+MAXBYTES="${MAXBYTES:-4000000}"
+# Pemilik file output (agar `git add/commit` oleh user non-root lancar).
+REPO_OWNER="${REPO_OWNER:-${SUDO_USER:-}}"
+declare -a RESULTS=()
 
 # ---- auto-detect dongle (LAN trunk) if not given ----
 if [[ -z "${LAN:-}" ]]; then
@@ -79,11 +101,14 @@ emit() { # emit <LINE>  -> log file + stdout(journal)
 check() { # check <LAYER> <name> <status OK|FAIL|SKIP> <detail> [hint]
     local layer="$1" name="$2" status="$3" detail="$4" hint="${5:-}"
     case "$status" in
-        OK)   OK=$((OK+1));   emit "[OK]   ${layer}  ${name} :: ${detail}";;
-        SKIP) SKIP=$((SKIP+1)); emit "[SKIP] ${layer}  ${name} :: ${detail}";;
+        OK)   OK=$((OK+1));   emit "[OK]   ${layer}  ${name} :: ${detail}"
+              RESULTS+=("| ✅ OK | ${layer} | ${name} | ${detail} |");;
+        SKIP) SKIP=$((SKIP+1)); emit "[SKIP] ${layer}  ${name} :: ${detail}"
+              RESULTS+=("| ⏭️ SKIP | ${layer} | ${name} | ${detail} |");;
         FAIL) FAIL=$((FAIL+1)); FAULTS+=("${layer}:${name}")
               emit "[FAIL] ${layer}  ${name} :: ${detail}"
-              [[ -n "$hint" ]] && emit "        └─ FAULT[${layer}] ${hint}";;
+              [[ -n "$hint" ]] && emit "        └─ FAULT[${layer}] ${hint}"
+              RESULTS+=("| ❌ **FAIL** | ${layer} | ${name} | ${detail}${hint:+ — _${hint}_} |");;
     esac
 }
 
@@ -95,7 +120,7 @@ is_root() { [[ $EUID -eq 0 ]]; }
 # ----------------------------------------------------------------------------
 run_cycle() {
     CYCLE=$((CYCLE+1))
-    OK=0; FAIL=0; SKIP=0; FAULTS=()
+    OK=0; FAIL=0; SKIP=0; FAULTS=(); RESULTS=()
     rotate_if_big "$LOG"
     emit ""
     emit "================================================================"
@@ -323,6 +348,36 @@ run_cycle() {
     fi
     printf '{"ts":"%s","cycle":%d,"verdict":"%s","ok":%d,"fail":%d,"skip":%d,"faults":[%s]}\n' \
         "$(ts)" "$CYCLE" "$verdict" "$OK" "$FAIL" "$SKIP" "$faults_json" >> "$JSONL" 2>/dev/null || true
+
+    # ---- snapshot ringkas (ditimpa tiap cycle) untuk dibaca/commit ----
+    {
+        printf '{"ts":"%s","cycle":%d,"verdict":"%s","ok":%d,"fail":%d,"skip":%d,"faults":[%s],' \
+            "$(ts)" "$CYCLE" "$verdict" "$OK" "$FAIL" "$SKIP" "$faults_json"
+        printf '"host":"%s","lan":"%s","victim_ip":"%s","router_ip":"%s"}\n' \
+            "$(hostname)" "$LAN" "$VICTIM_IP" "$ROUTER_IP"
+    } > "$LATEST_JSON" 2>/dev/null || true
+
+    {
+        echo "# SAGEDRAL Observer — snapshot"
+        echo
+        echo "- **Waktu:** $(ts) · host \`$(hostname)\` · cycle ${CYCLE}"
+        echo "- **Verdict:** ${verdict}  (ok=${OK} fail=${FAIL} skip=${SKIP})"
+        echo "- **Topologi:** LAN=\`${LAN}\` trunk · VIF88=\`${VIF88}\` · VIF20=\`${VIF20}\` · victim=\`${VICTIM_IP}\` · router=\`${ROUTER_IP}\`"
+        if (( FAIL > 0 )); then
+            echo "- **Layer-fault:** \`${faultstr}\`"
+        else
+            echo "- **Layer-fault:** _tidak ada — semua jalur sehat_ ✅"
+        fi
+        echo
+        echo "| Status | Lapisan | Cek | Detail |"
+        echo "|---|---|---|---|"
+        for r in "${RESULTS[@]}"; do echo "$r"; done
+    } > "$LATEST_MD" 2>/dev/null || true
+
+    # Pemilik repo bisa git add/commit tanpa sudo.
+    if [[ -n "$REPO_OWNER" ]]; then
+        chown "$REPO_OWNER" "$LATEST_MD" "$LATEST_JSON" "$LOG" "$JSONL" 2>/dev/null || true
+    fi
 }
 
 # ---- init log files ----

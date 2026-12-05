@@ -91,3 +91,10 @@ ENV/
 /testing-reports/daemon.out
 /testing-reports/daemon.err
 /testing-reports/pytest.txt
+
+# Observer service (scripts/sagedral_observer.sh): commit HANYA snapshot ringkas
+# (latest.md / latest.json) supaya diff bersih; log bergulir diabaikan.
+/testing-reports/observer/observer.log
+/testing-reports/observer/observer.jsonl
+!/testing-reports/observer/latest.md
+!/testing-reports/observer/latest.json
