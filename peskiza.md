@@ -1601,5 +1601,7 @@ Urutan disarankan (Linux dulu, baru MikroTik, lalu attacker/victim):
 
 - **Attacker:** Python 3.8+, `scapy`, **Npcap** (WinPcap-compat) untuk skenario spoofed; Administrator. `attacker_launch.ps1` mengurus route/metrik/scapy/Npcap otomatis.
 - **Victim:** hanya stdlib Python + Administrator (bind :80 & firewall). Tanpa konfigurasi route manual (gateway dari DHCP Linux).
-- **MikroTik:** `mikrotik_setup.py` **dijalankan dari LINUX** (host `10.10.10.2`) — manajemen MikroTik lab dibatasi firewall hanya dari IP Linux (§13.3), jadi dari attacker akan gagal konek. Butuh `MIKROTIK_PASSWORD` (env, jangan commit) + `--admin-pass` untuk Wi-Fi admin. Reuse klien API `mikrotik_api.py` (legacy MD5 untuk RouterOS 6.30.4). Mencoba `10.10.10.2` lalu fallback `192.168.88.1`.
+- **MikroTik:** manajemen dibatasi firewall **hanya dari IP Linux** (§13.3) — dari attacker port API `:8728` ter-drop (terbukti lapangan), jadi **tidak bisa dari attacker**. Dua cara yang bekerja:
+  1. **Dari LINUX (API):** `sudo MIKROTIK_PASSWORD='' python3 scripts/testing/mikrotik_setup.py --host 10.10.10.2 --user admin --admin-pass '<psk-wifi>'` (reuse `mikrotik_api.py`, legacy MD5 ROS 6.30.4; coba `10.10.10.2` lalu fallback `192.168.88.1`).
+  2. **Via Winbox (paste):** buka Winbox ke MikroTik (user `admin`/`root`, password kosong) → New Terminal → paste `scripts/testing/mikrotik_setup.rsc`. Melewati firewall API karena sesi Winbox sudah terautentikasi.
 - Password lab (Wi-Fi admin, API MikroTik) **tidak** disimpan di repo.
