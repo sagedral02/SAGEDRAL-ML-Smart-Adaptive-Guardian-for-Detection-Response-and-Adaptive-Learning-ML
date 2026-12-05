@@ -1,0 +1,26 @@
+[Unit]
+Description=SAGEDRAL-ML Observer - full-stack health & fault-localisation logger
+Documentation=https://github.com/sagedral02/SAGEDRAL-ML-Smart-Adaptive-Guardian-for-Detection-Response-and-Adaptive-Learning-ML
+# Mulai setelah jaringan & (bila ada) setelah service utama supaya cek pertama bermakna.
+After=network-online.target sagedral-ml.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+# Root diperlukan untuk membaca aturan nftables/iptables & blocklist.
+User=root
+# Konfigurasi opsional: /etc/sagedral/observer.env (INTERVAL, LAN, VIF88, VIF20, dst).
+EnvironmentFile=-/etc/sagedral/observer.env
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/usr/bin/env bash /opt/sagedral-ml/scripts/sagedral_observer.sh
+Restart=always
+RestartSec=5
+Nice=5
+# Log aplikasi ditulis skrip ke /var/log/sagedral-observer.log ; stdout -> journal.
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=sagedral-observer
+ReadWritePaths=/var/log /etc/sagedral
+
+[Install]
+WantedBy=multi-user.target

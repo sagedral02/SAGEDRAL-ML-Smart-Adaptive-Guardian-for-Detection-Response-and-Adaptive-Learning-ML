@@ -3,16 +3,19 @@
 Dokumen ini adalah panduan teknis *end-to-end* untuk pengujian **SAGEDRAL-ML** dengan topologi **Inline Gateway (In-Path)** pada jaringan nyata, memakai **Desain R2**: attacker dan victim ditempatkan di **segmen jaringan yang berlawanan** terhadap sensor inline, sehingga setiap serangan **wajib melintasi SAGEDRAL-ML** dan benar-benar diinspeksi/diblokir — bukan sekadar "tembus".
 
 > [!IMPORTANT]
-> **Prinsip inti deteksi (WAJIB dipahami dulu):**
-> Sensor SAGEDRAL-ML duduk inline di `enxc8` (antara MikroTik dan internet). Sensor **hanya melihat paket yang MELEWATINYA**.
-> - Dua perangkat yang sama-sama di belakang MikroTik (ether2/ether3/Wi-Fi MikroTik) berada di **satu sisi** → traffic antar-mereka di-switch lokal di MikroTik, **tidak terdeteksi**.
-> - Karena itu **victim dipindah ke AP Wi-Fi milik laptop Linux** (`192.168.20.0/24`). Attacker tetap di belakang MikroTik (`192.168.88.0/24`). Linux yang me-route antar keduanya → traffic attacker→victim **melintasi sensor** → **terdeteksi nyata**.
+> **Prinsip inti deteksi (WAJIB dipahami dulu) — Desain VLAN Trunk:**
+> Sensor SAGEDRAL-ML duduk inline di `enxc8` (dongle USB) yang menjadi **trunk** ke MikroTik `ether1`. Sensor **hanya melihat paket yang MELEWATINYA**.
+> - Jika attacker (`ether2`) dan victim (`ether3`) berada di **satu segmen/bridge** yang sama di MikroTik, traffic antar-mereka di-switch **lokal di MikroTik** dan **tidak pernah sampai ke sensor → 0 deteksi**.
+> - Karena itu attacker dan victim ditaruh di **VLAN berbeda** (VLAN 88 = attacker `192.168.88.0/24`, VLAN 20 = victim `192.168.20.0/24`). MikroTik **tidak** punya L3 di kedua VLAN — ia hanya mem-bridge tiap VLAN ke trunk. **Gateway kedua VLAN ada di LINUX** (`enxc8.vlan88 = 192.168.88.1`, `enxc8.vlan20 = 192.168.20.1`).
+> - Akibatnya **SELURUH** traffic attacker→victim **dirouting di dalam Linux** (antar sub-interface VLAN) → **wajib melintasi sensor** → **terdeteksi nyata**. IP sumber/tujuan tetap **asli** (tak ada NAT antar-VLAN, F-003).
 
 > [!NOTE]
 > **Urutan prioritas kerja:**
-> 1. **Internet mengalir dulu** dari modem → Linux (`enp1s0`→`enxc8`) → MikroTik → attacker. (Agar chat/monitoring stabil.)
-> 2. **AP Victim di Linux hidup** dan victim dapat IP `192.168.20.x`.
-> 3. **Aktivasi IPS SAGEDRAL-ML** & peluncuran skenario serangan ke IP asli victim.
+> 1. **Internet mengalir dulu** dari modem → Linux (`enp1s0`→`enxc8` trunk) → MikroTik → attacker (VLAN88). (Agar chat/monitoring stabil.)
+> 2. **VLAN victim hidup**: victim kabel ke `ether3` dan dapat IP `192.168.20.x` dari DHCP Linux (`vlan20`).
+> 3. **Aktivasi IPS SAGEDRAL-ML** & peluncuran skenario serangan ke IP asli victim `192.168.20.50`.
+>
+> Dashboard dibuka admin via **Wi-Fi MikroTik `wlan1`** (diaktifkan kembali). Perangkat uji: `scripts/testing/attacker_gui.py`, `scripts/testing/victim_gui.py`, dan service diagnostik `sagedral-observer` (lihat §20).
 
 ---
 
@@ -23,8 +26,8 @@ Dokumen ini adalah panduan teknis *end-to-end* untuk pengujian **SAGEDRAL-ML** d
 4. [FASE 1: Jalur Internet Gateway di Linux (`enp1s0` & `enxc8`)](#4-fase-1-jalur-internet-gateway-di-linux-enp1s0--enxc8)
 5. [FASE 2: Konfigurasi Router MikroTik](#5-fase-2-konfigurasi-router-mikrotik)
 6. [FASE 3: Verifikasi Internet ke Attacker](#6-fase-3-verifikasi-internet-ke-attacker)
-7. [FASE 4: AP Wi-Fi Victim di Laptop Linux (hostapd + dnsmasq)](#7-fase-4-ap-wi-fi-victim-di-laptop-linux-hostapd--dnsmasq)
-8. [FASE 5: Konfigurasi Laptop Victim (Web Server di AP Linux)](#8-fase-5-konfigurasi-laptop-victim-web-server-di-ap-linux)
+7. [FASE 4: DHCP Dua VLAN di Linux (attacker + victim)](#7-fase-4-dhcp-dua-vlan-di-linux-attacker--victim)
+8. [FASE 5: Konfigurasi Laptop Victim (kabel ke `ether3`)](#8-fase-5-konfigurasi-laptop-victim-kabel-ke-ether3)
 9. [FASE 6: Aktivasi SAGEDRAL-ML (Mode Inline IPS)](#9-fase-6-aktivasi-sagedral-ml-mode-inline-ips)
 10. [FASE 7: Eksekusi Skenario Serangan (dari Attacker)](#10-fase-7-eksekusi-skenario-serangan-dari-attacker)
 11. [FASE 8: Monitoring Dashboard](#11-fase-8-monitoring-dashboard)
@@ -37,6 +40,7 @@ Dokumen ini adalah panduan teknis *end-to-end* untuk pengujian **SAGEDRAL-ML** d
 18. [Kesiapan Produksi & Hand-off](#18-kesiapan-produksi--hand-off-ke-agent-pengembang-audit-lnx-2026-11-28)
 19. [Untuk Agent Pengembang: tidak butuh akses Linux + cara uji di sini](#19-untuk-agent-pengembang-kamu-tidak-butuh-akses-sistem-linux-untuk-mengembangkan--cara-kerja--uji-di-sini-sangat-detail)
     - [§13.4 Update sistem & pencatatan temuan](#134-protokol-komunikasi-antar-instance) · [§13.6 Temuan Testing](#136-temuan-testing)
+20. [Perangkat Uji Lapangan (GUI Attacker, GUI Victim, Observer Service)](#20-perangkat-uji-lapangan-gui-attacker-gui-victim-observer-service)
 
 ---
 
@@ -45,20 +49,22 @@ Dokumen ini adalah panduan teknis *end-to-end* untuk pengujian **SAGEDRAL-ML** d
 | # | Perangkat | Antarmuka / Port | Peran |
 |---|---|---|---|
 | 1 | **Modem ISP** | Technicolor DJA0230 (LAN: `192.168.0.1/24`) | Sumber internet |
-| 2 | **Laptop Linux (SAGEDRAL-ML)** | • `enp1s0` → WAN ke Modem<br>• `enxc8` (USB dongle) → LAN ke MikroTik<br>• `wlan0` (Wi-Fi internal/USB) → **AP Victim** | Gateway Inline + IPS + **Access Point untuk Victim** |
-| 3 | **Router MikroTik** | `RB951Ui-2HnD`<br>• `ether1`: WAN ke `enxc8`<br>• `ether2`: Attacker<br>• `ether3`: **Dashboard View**<br>• `wlan1`: **dinonaktifkan** (tidak dipakai) | Router/switch segmen attacker & akses dashboard |
-| 4 | **Laptop Attacker** (Windows) | Kabel → `ether2` MikroTik | Peluncur traffic uji & serangan |
-| 5 | **Laptop Victim** (Windows, **Wi-Fi only**) | Wi-Fi → **AP Linux `SAGEDRAL-VICTIM`** | Web Server korban (Port 80) |
-| 6 | **Perangkat Admin (Dashboard)** | **Kabel → `ether3` MikroTik** (hanya kabel) | Monitoring Web Dashboard |
+| 2 | **Laptop Linux (SAGEDRAL-ML)** | • `enp1s0` → WAN ke Modem<br>• `enxc8` (USB dongle) → **TRUNK** ke MikroTik `ether1`:<br>&nbsp;&nbsp;– untagged `10.10.10.1/24` (mgmt)<br>&nbsp;&nbsp;– `vlan88` `192.168.88.1/24` (GW attacker)<br>&nbsp;&nbsp;– `vlan20` `192.168.20.1/24` (GW victim) | Gateway Inline + IPS + **router antar-VLAN** + DHCP dua segmen |
+| 3 | **Router MikroTik** | `RB951Ui-2HnD`<br>• `ether1`: **trunk** ke `enxc8` (mgmt untagged + VLAN88 + VLAN20)<br>• `ether2`: Attacker (access **VLAN88**)<br>• `ether3`: **Victim** (access **VLAN20**)<br>• `ether4/5`: cadangan<br>• `wlan1`: **Wi-Fi Admin Dashboard** (diaktifkan kembali) | Switch VLAN L2 (tanpa L3 di VLAN88/20) + Wi-Fi admin |
+| 4 | **Laptop Attacker** (Windows) | Kabel → `ether2` MikroTik (VLAN88) | Peluncur traffic uji & serangan (`attacker_gui.py`) |
+| 5 | **Laptop Victim** (Windows, **kabel**) | Kabel → `ether3` MikroTik (VLAN20) | Web Server korban Port 80 (`victim_gui.py`) |
+| 6 | **Perangkat Admin (Dashboard)** | **Wi-Fi → `wlan1` MikroTik** | Monitoring Web Dashboard |
 
 **Koneksi fisik:**
 ```text
 [Modem LAN] ===(Kabel 1)===> [Linux enp1s0]
-[Linux enxc8 (dongle)] ==(Kabel 2)===> [MikroTik ether1]
-[MikroTik ether2] =======(Kabel 3)===> [Laptop Attacker]
-[MikroTik ether3] =======(Kabel 4)===> [Perangkat Admin / Dashboard view]
-[Linux wlan0] ...... (Wi-Fi "SAGEDRAL-VICTIM") ...... [Laptop Victim]
+[Linux enxc8 (dongle)] ==(Kabel 2 = TRUNK VLAN)==> [MikroTik ether1]
+[MikroTik ether2 = VLAN88] ===(Kabel 3)===> [Laptop Attacker]
+[MikroTik ether3 = VLAN20] ===(Kabel 4)===> [Laptop Victim]
+[MikroTik wlan1 Wi-Fi admin] ...... (Wi-Fi) ...... [Perangkat Admin / Dashboard]
 ```
+
+> **Kenapa VLAN?** Attacker & victim kini sama-sama menempel di MikroTik. Tanpa pemisahan VLAN, lalu-lintas antar keduanya di-switch lokal di MikroTik dan **tak pernah melewati sensor**. Dengan tiap port di VLAN berbeda yang di-trunk ke Linux, **Linux-lah yang me-route** VLAN88⇄VLAN20 → setiap paket serangan **melintasi sensor `enxc8`**.
 
 ---
 
@@ -72,35 +78,39 @@ flowchart LR
         MODEM["Technicolor DJA0230<br/>192.168.0.1/24"]
     end
 
-    subgraph SAGEDRAL["Laptop Linux — SAGEDRAL-ML (Inline Gateway + IPS + AP Victim)"]
+    subgraph SAGEDRAL["Laptop Linux — SAGEDRAL-ML (Inline Gateway + IPS + Router antar-VLAN)"]
         WAN_NIC["enp1s0 WAN<br/>192.168.0.x (DHCP)"]
-        LAN_NIC["enxc8 → MikroTik<br/>10.10.10.1/24"]
-        VWIFI["wlan0 AP Victim<br/>192.168.20.1/24<br/>SSID SAGEDRAL-VICTIM"]
-        CORE["IP Forward + NAT (hanya out enp1s0)<br/>IPS nftables blocklist (capture enxc8)<br/>Route 88.0/24 ⇄ 20.0/24 ⇄ Internet"]
+        TRUNK["enxc8 TRUNK → MikroTik ether1<br/>untagged 10.10.10.1/24 (mgmt)"]
+        V88["enxc8.vlan88<br/>192.168.88.1/24<br/>GW + DHCP attacker"]
+        V20["enxc8.vlan20<br/>192.168.20.1/24<br/>GW + DHCP victim"]
+        CORE["IP Forward + NAT (hanya out enp1s0)<br/>IPS nftables blocklist (capture enxc8 = semua VLAN)<br/>Route VLAN88 ⇄ VLAN20 ⇄ Internet"]
         WAN_NIC --- CORE
-        CORE --- LAN_NIC
-        CORE --- VWIFI
+        CORE --- TRUNK
+        TRUNK --- V88
+        TRUNK --- V20
     end
 
-    subgraph MIKROTIK["Router MikroTik RB951Ui-2HnD"]
-        E1["ether1-gateway WAN<br/>10.10.10.2/24 | GW 10.10.10.1"]
-        E2["ether2 → Attacker"]
-        E3["ether3 → Dashboard View"]
+    subgraph MIKROTIK["Router MikroTik RB951Ui-2HnD (switch VLAN L2)"]
+        E1["ether1 TRUNK<br/>ip 10.10.10.2/24 (untagged)<br/>tag VLAN88 + VLAN20"]
+        E2["ether2 → access VLAN88"]
+        E3["ether3 → access VLAN20"]
+        WL1["wlan1 Wi-Fi Admin<br/>192.168.99.1/24 (L3 MikroTik)"]
     end
 
-    ATK["💻 Attacker (Windows)<br/>192.168.88.x (kabel)"]
-    VIEW["🖥️ Admin Dashboard<br/>192.168.88.x"]
-    VICT["🖥️ Victim (Wi-Fi only)<br/>192.168.20.50 · Web :80"]
+    ATK["💻 Attacker (Windows)<br/>192.168.88.x · GW .1=Linux"]
+    VICT["🖥️ Victim (Windows, kabel)<br/>192.168.20.50 · GW .1=Linux · Web :80"]
+    VIEW["🖥️ Admin Dashboard<br/>192.168.99.x (Wi-Fi)"]
 
     MODEM -->|internet| WAN_NIC
-    LAN_NIC -->|kabel| E1
+    TRUNK -->|trunk kabel| E1
     E2 -->|kabel| ATK
-    E3 -->|kabel| VIEW
-    VWIFI -.->|Wi-Fi SAGEDRAL-VICTIM| VICT
+    E3 -->|kabel| VICT
+    WL1 -.->|Wi-Fi admin| VIEW
 
-    ATK ==>|"serang 192.168.20.50"| E1
-    E1 ==>|"lewat enxc8 = DIINSPEKSI"| CORE
-    CORE ==> VICT
+    ATK ==>|"serang 192.168.20.50 (tag VLAN88)"| E1
+    E1 ==>|"trunk → enxc8 = DIINSPEKSI"| CORE
+    CORE ==>|"route ke VLAN20 (tag VLAN20)"| E1
+    E3 ==> VICT
 ```
 
 ### Diagram ASCII
@@ -113,54 +123,60 @@ flowchart LR
                                      | Kabel 1
                                      v
     +--------------------------------+-----------------------------------------+
-    | Laptop Linux — SAGEDRAL-ML (Inline Gateway + IPS + AP Victim)            |
+    | Laptop Linux — SAGEDRAL-ML (Inline Gateway + IPS + Router antar-VLAN)    |
     |                                                                          |
-    |  enp1s0 (WAN)  : 192.168.0.x (DHCP dari modem)                           |
-    |  enxc8  (LAN)  : 10.10.10.1/24  ---- ke MikroTik ether1                  |
-    |  wlan0  (AP)   : 192.168.20.1/24 -- SSID "SAGEDRAL-VICTIM" (hostapd)     |
+    |  enp1s0 (WAN)      : 192.168.0.x (DHCP dari modem)                       |
+    |  enxc8  (TRUNK)    : untagged 10.10.10.1/24 (mgmt) -> MikroTik ether1    |
+    |   +- enxc8.vlan88  : 192.168.88.1/24  (GW + DHCP ATTACKER)               |
+    |   +- enxc8.vlan20  : 192.168.20.1/24  (GW + DHCP VICTIM)                 |
     |                                                                          |
     |  - net.ipv4.ip_forward = 1                                               |
-    |  - NAT MASQUERADE HANYA -o enp1s0  (antar-LAN TIDAK di-NAT)              |
-    |  - IPS: capture af_packet di enxc8, blok via nftables (input+forward)   |
-    |  - Route: 192.168.88.0/24 via 10.10.10.2 ; 192.168.20.0/24 lokal        |
-    +------+--------------------------------------------------+----------------+
-           | Kabel 2 (enxc8)                                  | Wi-Fi AP (wlan0)
-           v                                                  v
-    +------+-----------------------------+            +-------+--------------------+
-    | Router MikroTik RB951Ui-2HnD       |            | Laptop VICTIM (Wi-Fi only) |
-    |                                    |            | SSID: SAGEDRAL-VICTIM      |
-    | ether1-gateway : 10.10.10.2/24     |            | IP  : 192.168.20.50        |
-    |   (GW 10.10.10.1, +route           |            | GW  : 192.168.20.1 (Linux) |
-    |    192.168.20.0/24 -> 10.10.10.1)  |            | Web Server :80             |
-    | bridge-local   : 192.168.88.1/24   |            +----------------------------+
-    | wlan1          : DINONAKTIFKAN     |
-    +---+----------------------+---------+
-        | ether2               | ether3
-        v                      v
-  [Laptop ATTACKER]      [Admin Dashboard view]
-  192.168.88.x (kabel)   192.168.88.x -> http://192.168.88.1:8000
+    |  - NAT MASQUERADE HANYA -o enp1s0  (antar-VLAN TIDAK di-NAT)             |
+    |  - IPS: capture af_packet di enxc8 (trunk=lihat SEMUA VLAN), blok nft    |
+    |  - Route: VLAN88 & VLAN20 = connected (sub-interface) -> route di Linux  |
+    +------+-------------------------------------------------------------------+
+           | Kabel 2 (enxc8 = TRUNK: mgmt untagged + tag VLAN88 + tag VLAN20)
+           v
+    +------+-------------------------------------------------+
+    | Router MikroTik RB951Ui-2HnD  (switch VLAN L2 murni)   |
+    |                                                        |
+    | ether1 TRUNK : ip 10.10.10.2/24 (untagged mgmt),       |
+    |                tag VLAN88 + VLAN20 (GW 10.10.10.1)      |
+    | ether2       : access VLAN88  (untagged ke attacker)   |
+    | ether3       : access VLAN20  (untagged ke victim)     |
+    | wlan1        : Wi-Fi Admin 192.168.99.1/24 (L3+DHCP)   |
+    |  (MikroTik TIDAK punya IP di VLAN88/VLAN20)             |
+    +--+----------------+----------------------+-------------+
+       | ether2         | ether3               : wlan1 (Wi-Fi)
+       v                v                              v
+  [Laptop ATTACKER] [Laptop VICTIM (kabel)]   [Admin Dashboard]
+  192.168.88.x      192.168.20.50             192.168.99.x
+  GW .1 = Linux     GW .1 = Linux, Web :80    -> http://10.10.10.1:8000
   Target serangan: 192.168.20.50
 ```
 
-> **Jalur serangan nyata:** Attacker `192.168.88.x` → MikroTik → `enxc8` → **[SAGEDRAL-ML inspeksi]** → `wlan0` → Victim `192.168.20.50`. Paket wajib melintasi sensor, IP sumber/tujuan **asli** (tidak di-NAT antar-LAN).
+> **Jalur serangan nyata:** Attacker `192.168.88.x` → `ether2`(VLAN88) → trunk `ether1` → `enxc8.vlan88` → **[SAGEDRAL-ML route & inspeksi di Linux]** → `enxc8.vlan20` → trunk `ether1` → `ether3`(VLAN20) → Victim `192.168.20.50`. Karena MikroTik tak punya L3 di kedua VLAN, routing **wajib** terjadi di Linux → paket **pasti** melintasi sensor; IP sumber/tujuan tetap **asli** (tak ada NAT antar-VLAN).
 
 ---
 
 ## 3. Tabel Alokasi Interface, IP & Peran
 
-| Perangkat | Interface | Segmen | Alamat IP | Gateway | Peran |
+| Perangkat | Interface | VLAN / Segmen | Alamat IP | Gateway | Peran |
 |---|---|---|---|---|---|
 | **Modem DJA0230** | LAN | `192.168.0.0/24` | `192.168.0.1` | - | Sumber internet |
 | **Linux SAGEDRAL** | `enp1s0` | `192.168.0.0/24` | `192.168.0.x` (DHCP) | `192.168.0.1` | WAN uplink |
-| **Linux SAGEDRAL** | `enxc8` | `10.10.10.0/24` | `10.10.10.1/24` | - | LAN ke MikroTik + jalur IPS |
-| **Linux SAGEDRAL** | `wlan0` | `192.168.20.0/24` | `192.168.20.1/24` | - | **AP Victim** (gateway victim) |
-| **MikroTik** | `ether1-gateway` | `10.10.10.0/24` | `10.10.10.2/24` | `10.10.10.1` | WAN ke Linux |
-| **MikroTik** | `bridge-local` | `192.168.88.0/24` | `192.168.88.1/24` | - | Segmen attacker + dashboard |
-| **Attacker** | Ethernet (`ether2`) | `192.168.88.0/24` | `192.168.88.x` (DHCP) | `192.168.88.1` | Peluncur serangan |
-| **Admin Dashboard** | Ethernet (`ether3`) | `192.168.88.0/24` | `192.168.88.x` (DHCP) | `192.168.88.1` | Buka dashboard |
-| **Victim** | Wi-Fi (ke AP Linux) | `192.168.20.0/24` | `192.168.20.50` | `192.168.20.1` | Web Server korban (**target serangan**) |
+| **Linux SAGEDRAL** | `enxc8` (untagged) | mgmt `10.10.10.0/24` | `10.10.10.1/24` | - | Trunk mgmt + jalur IPS (capture) |
+| **Linux SAGEDRAL** | `enxc8.vlan88` | VLAN88 `192.168.88.0/24` | `192.168.88.1/24` | - | **Gateway + DHCP attacker** |
+| **Linux SAGEDRAL** | `enxc8.vlan20` | VLAN20 `192.168.20.0/24` | `192.168.20.1/24` | - | **Gateway + DHCP victim** |
+| **MikroTik** | `ether1` (trunk) | mgmt untagged + tag 88/20 | `10.10.10.2/24` | `10.10.10.1` | Trunk ke Linux |
+| **MikroTik** | `ether2` (access) | VLAN88 | — (L2, tanpa IP) | — | Port attacker |
+| **MikroTik** | `ether3` (access) | VLAN20 | — (L2, tanpa IP) | — | Port victim |
+| **MikroTik** | `wlan1` | admin `192.168.99.0/24` | `192.168.99.1/24` | - | Wi-Fi admin dashboard |
+| **Attacker** | Ethernet (`ether2`) | VLAN88 `192.168.88.0/24` | `192.168.88.x` (DHCP Linux) | `192.168.88.1` (Linux) | Peluncur serangan |
+| **Victim** | Ethernet (`ether3`) | VLAN20 `192.168.20.0/24` | `192.168.20.50` (DHCP Linux) | `192.168.20.1` (Linux) | Web Server korban (**target**) |
+| **Admin Dashboard** | Wi-Fi (`wlan1`) | admin `192.168.99.0/24` | `192.168.99.x` (DHCP MikroTik) | `192.168.99.1` | Buka dashboard |
 
-> **MikroTik route tambahan (sudah dipasang):** `192.168.20.0/24 → 10.10.10.1` agar segmen victim dikenal lewat Linux.
+> **Penting:** MikroTik **tidak** punya alamat L3 di VLAN88/VLAN20 — ia hanya mem-bridge access-port ke VLAN pada trunk. Gateway kedua segmen = **Linux**, sehingga routing VLAN88⇄VLAN20 **wajib** lewat Linux (sensor). Tidak perlu lagi route `192.168.20.0/24 → 10.10.10.1` di MikroTik (kedua subnet kini connected di Linux).
 
 ---
 
@@ -171,7 +187,7 @@ flowchart LR
 
 ### 1.1 Pastikan nama interface
 ```bash
-ip -brief link show        # cari enp1s0, enxc8, dan Wi-Fi internal (mis. wlan0 / wlp2s0)
+ip -brief link show        # cari enp1s0 (WAN) & dongle enxc8 (trunk); Wi-Fi internal TIDAK dipakai (admin Wi-Fi ada di MikroTik wlan1)
 ```
 
 ### 1.2 `enp1s0` dapat internet dari modem
@@ -181,70 +197,98 @@ ip -brief addr show dev enp1s0
 ping -c 3 1.1.1.1          # harus sukses
 ```
 
-### 1.3 IP statis pada dongle `enxc8`
+### 1.3 Mgmt (untagged) pada dongle `enxc8`
 ```bash
 sudo ip addr flush dev enxc8
-sudo ip addr add 10.10.10.1/24 dev enxc8
+sudo ip addr add 10.10.10.1/24 dev enxc8     # untagged / native VLAN = mgmt ke MikroTik
 sudo ip link set enxc8 up
-ping -c 3 10.10.10.2       # harus reply dari MikroTik
+ping -c 3 10.10.10.2       # harus reply dari MikroTik (ether1 untagged)
 ```
 
-### 1.4 Aktifkan IP forwarding
+### 1.4 Sub-interface VLAN (gateway attacker & victim)
+> [!IMPORTANT]
+> Nama interface VLAN dibuat **pendek** (`vlan88`/`vlan20`) — nama `enxc8....88` bisa melebihi batas 15 karakter ifname. Linux-lah gateway kedua VLAN.
+```bash
+sudo modprobe 8021q
+# VLAN88 = ATTACKER
+sudo ip link add link enxc8 name vlan88 type vlan id 88
+sudo ip addr add 192.168.88.1/24 dev vlan88
+sudo ip link set vlan88 up
+# VLAN20 = VICTIM
+sudo ip link add link enxc8 name vlan20 type vlan id 20
+sudo ip addr add 192.168.20.1/24 dev vlan20
+sudo ip link set vlan20 up
+ip -brief addr show | grep -E 'enxc8|vlan88|vlan20'
+```
+
+### 1.5 Aktifkan IP forwarding
 ```bash
 sudo sysctl -w net.ipv4.ip_forward=1
 grep -q "net.ipv4.ip_forward = 1" /etc/sysctl.conf || echo "net.ipv4.ip_forward = 1" | sudo tee -a /etc/sysctl.conf
 ```
 
-### 1.5 NAT Masquerade (HANYA ke internet)
+### 1.6 NAT Masquerade (HANYA ke internet)
 > [!IMPORTANT]
-> NAT **hanya** pada `enp1s0`. Traffic antar-LAN (`192.168.88.0/24` ⇄ `192.168.20.0/24`) **tidak boleh** di-NAT, supaya IPS melihat IP asli.
+> NAT **hanya** pada `enp1s0`. Traffic antar-VLAN (`192.168.88.0/24` ⇄ `192.168.20.0/24`) **tidak boleh** di-NAT, supaya IPS melihat IP asli (F-003).
 ```bash
 sudo iptables -F FORWARD
 sudo iptables -t nat -C POSTROUTING -o enp1s0 -j MASQUERADE 2>/dev/null || \
   sudo iptables -t nat -A POSTROUTING -o enp1s0 -j MASQUERADE
-sudo iptables -A FORWARD -i enxc8  -o enp1s0 -j ACCEPT
-sudo iptables -A FORWARD -i enp1s0 -o enxc8  -m state --state RELATED,ESTABLISHED -j ACCEPT
+# izinkan internet utk kedua VLAN
+sudo iptables -A FORWARD -i vlan88 -o enp1s0 -j ACCEPT
+sudo iptables -A FORWARD -i vlan20 -o enp1s0 -j ACCEPT
+sudo iptables -A FORWARD -i enp1s0 -o vlan88 -m state --state RELATED,ESTABLISHED -j ACCEPT
+sudo iptables -A FORWARD -i enp1s0 -o vlan20 -m state --state RELATED,ESTABLISHED -j ACCEPT
+# izinkan routing antar-VLAN (inilah yang diinspeksi sensor)
+sudo iptables -A FORWARD -i vlan88 -o vlan20 -j ACCEPT
+sudo iptables -A FORWARD -i vlan20 -o vlan88 -j ACCEPT
 ```
 
-### 1.6 Route balik ke segmen attacker
-```bash
-sudo ip route replace 192.168.88.0/24 via 10.10.10.2 dev enxc8
-```
+> Route tambahan **tidak diperlukan**: `192.168.88.0/24` dan `192.168.20.0/24` sudah *connected* lewat `vlan88`/`vlan20`.
 
 ---
 
 ## 5. FASE 2: Konfigurasi Router MikroTik
 
-> [!NOTE]
-> Konfigurasi ini **sudah terpasang & diverifikasi** (via API). Blok di bawah adalah referensi/idempoten.
+> [!CAUTION]
+> **Perubahan topologi (desain VLAN).** RouterOS `6.30.4` **belum** punya `bridge vlan-filtering` (baru ada di 6.41+). Jadi VLAN dibuat cara klasik: buat `/interface vlan` di atas `ether1`, lalu **bridge tiap VLAN-interface dengan access-port-nya**. Efeknya: frame dari attacker (untagged di `ether2`) di-bridge ke `vlan88` lalu keluar `ether1` **ber-tag 88**; victim di `ether3` → `vlan20` ber-tag 20. MikroTik **tidak diberi IP** di VLAN88/VLAN20.
 
 ```routeros
-# WAN ke Linux
-/ip address add address=10.10.10.2/24 interface=ether1-gateway comment="WAN ke SAGEDRAL-ML"
+# ---- WAN/mgmt trunk ke Linux (untagged di ether1) ----
+/ip address add address=10.10.10.2/24 interface=ether1 comment="WAN/mgmt trunk ke SAGEDRAL-ML"
 /ip route add dst-address=0.0.0.0/0 gateway=10.10.10.1 comment="Default via SAGEDRAL-ML"
 
-# Route segmen VICTIM (lewat Linux) — WAJIB untuk R2
-/ip route add dst-address=192.168.20.0/24 gateway=10.10.10.1 comment="Victim subnet via SAGEDRAL-ML Linux AP"
+# ---- VLAN interface di atas trunk ether1 ----
+/interface vlan add name=vlan88 vlan-id=88 interface=ether1 comment="Attacker VLAN"
+/interface vlan add name=vlan20 vlan-id=20 interface=ether1 comment="Victim VLAN"
 
-# Segmen attacker + dashboard (bridge-local: ether2 + ether3 via switch-group; wlan1 TIDAK dipakai)
-/ip address add address=192.168.88.1/24 interface=bridge-local comment="LAN attacker/dashboard"
-/ip pool add name=default-dhcp ranges=192.168.88.10-192.168.88.254
-/ip dhcp-server add address-pool=default-dhcp interface=bridge-local name=default disabled=no
-/ip dhcp-server network add address=192.168.88.0/24 gateway=192.168.88.1 dns-server=8.8.8.8,1.1.1.1
+# ---- Bridge per-VLAN: access-port (untagged) <-> vlan-interface (tagged ke trunk) ----
+/interface bridge add name=br-v88 comment="VLAN88 attacker ether2"
+/interface bridge add name=br-v20 comment="VLAN20 victim ether3"
+/interface bridge port add bridge=br-v88 interface=ether2
+/interface bridge port add bridge=br-v88 interface=vlan88
+/interface bridge port add bridge=br-v20 interface=ether3
+/interface bridge port add bridge=br-v20 interface=vlan20
+# PENTING: ether2 & ether3 TIDAK boleh berada di bridge yang sama (akan bypass sensor).
+# MikroTik TIDAK diberi /ip address di br-v88 / br-v20 (gateway = Linux).
 
-# NAT internet untuk segmen attacker
-/ip firewall nat add chain=srcnat out-interface=ether1-gateway action=masquerade comment="NAT WAN"
+# ---- Wi-Fi Admin Dashboard (wlan1 diaktifkan kembali, segmen terpisah 192.168.99.0/24) ----
+/interface wireless set wlan1 disabled=no mode=ap-bridge band=2ghz-b/g/n ssid=SAGEDRAL-ADMIN
+/interface wireless security-profiles set [find default=yes] mode=dynamic-keys authentication-types=wpa2-psk wpa2-pre-shared-key="GANTI_PASSWORD_ADMIN"
+/ip address add address=192.168.99.1/24 interface=wlan1 comment="Wi-Fi admin dashboard"
+/ip pool add name=admin-pool ranges=192.168.99.10-192.168.99.100
+/ip dhcp-server add address-pool=admin-pool interface=wlan1 name=admin disabled=no
+/ip dhcp-server network add address=192.168.99.0/24 gateway=192.168.99.1 dns-server=8.8.8.8,1.1.1.1
 
-# Dashboard (:8000 -> Linux) + hairpin
+# ---- NAT internet (admin Wi-Fi) + akses dashboard ke Linux :8000 ----
+/ip firewall nat add chain=srcnat out-interface=ether1 action=masquerade comment="NAT WAN"
+# Admin buka dashboard langsung ke Linux 10.10.10.1:8000 (reachable via trunk mgmt). 
+# Opsional hairpin agar admin bisa pakai IP MikroTik:
 /ip firewall nat add chain=dstnat protocol=tcp dst-port=8000 action=dst-nat to-addresses=10.10.10.1 to-ports=8000 comment="Forward Dashboard"
-/ip firewall nat add chain=srcnat src-address=192.168.88.0/24 dst-address=10.10.10.1 protocol=tcp dst-port=8000 action=masquerade comment="Hairpin Dashboard"
-
-# Wi-Fi MikroTik TIDAK dipakai — dimatikan & dikeluarkan dari bridge
-/interface wireless set wlan1 disabled=yes
-/interface bridge port remove [find interface=wlan1]
+/ip firewall nat add chain=srcnat src-address=192.168.99.0/24 dst-address=10.10.10.1 protocol=tcp dst-port=8000 action=masquerade comment="Hairpin Dashboard"
 ```
 
-> **Peran port:** `ether2` = Attacker, `ether3` = **Dashboard View**. **`wlan1` dinonaktifkan** (management dipindah sepenuhnya ke kabel `ether3`). **Victim ada di AP Linux**, bukan di MikroTik.
+> **Peran port:** `ether1` = trunk (mgmt untagged + VLAN88 + VLAN20), `ether2` = Attacker (VLAN88), `ether3` = **Victim** (VLAN20), `wlan1` = **Wi-Fi Admin Dashboard** (`SAGEDRAL-ADMIN`, 192.168.99.0/24). Attacker & victim **tidak boleh** satu bridge. Internet attacker/victim di-route oleh **Linux** (bukan NAT MikroTik).
 
 ---
 
@@ -263,108 +307,96 @@ ipconfig /renew
 ```
 
 ### 3.2 Uji rantai dari Attacker
+Attacker mendapat IP `192.168.88.x` dari **DHCP Linux** (`vlan88`), gateway `192.168.88.1` = **Linux** (bukan MikroTik lagi).
 ```powershell
-ping 192.168.88.1      # MikroTik
-ping 10.10.10.1        # Linux enxc8
+ipconfig               # IPv4 192.168.88.x, Default Gateway 192.168.88.1
+ping 192.168.88.1      # Linux (gateway VLAN88)  <-- bukan MikroTik
+ping 10.10.10.1        # Linux mgmt (lewat trunk)
 ping 192.168.0.1       # Modem
 ping 1.1.1.1           # Internet
 Resolve-DnsName google.com
 ```
-Semua sukses → internet mengalir, chat aman via Wi-Fi rumah.
+Semua sukses → internet mengalir (di-route & di-NAT oleh Linux), chat aman via Wi-Fi rumah.
+
+> Jika `ping 192.168.88.1` gagal tapi `10.10.10.2` (MikroTik) sukses: cek tagging VLAN88 di trunk — frame attacker harus keluar `ether1` ber-tag 88 dan sampai `vlan88` Linux.
 
 ---
 
-## 7. FASE 4: AP Wi-Fi Victim di Laptop Linux (hostapd + dnsmasq)
+## 7. FASE 4: DHCP Dua VLAN di Linux (attacker + victim)
 
-Tujuan: laptop Linux menyediakan **SSID sendiri** untuk victim di segmen `192.168.20.0/24`.
+Karena **Linux kini menjadi gateway** untuk VLAN88 (attacker) dan VLAN20 (victim), DHCP kedua segmen juga dilayani Linux (`dnsmasq`). **Wi-Fi AP victim lama (hostapd `SAGEDRAL-VICTIM`) tidak dipakai lagi** — victim sekarang kabel ke `ether3`.
 
-### 4.1 Cek Wi-Fi dukung mode AP
-```bash
-iw list | grep -A10 "Supported interface modes"   # harus ada baris "* AP"
-```
-*(Jika Wi-Fi internal tidak mendukung AP, pakai USB Wi-Fi dongle yang mendukung hostapd.)*
+> [!TIP]
+> Cara otomatis: `sudo bash scripts/testing/lab_prepare.sh up` memasang VLAN sub-interface + NAT + DHCP (lihat §9.6.4). Blok manual di bawah sebagai referensi/idempoten.
 
-### 4.2 IP gateway segmen victim
-```bash
-WLAN=wlan0   # sesuaikan (mis. wlp2s0)
-sudo ip addr flush dev $WLAN
-sudo ip addr add 192.168.20.1/24 dev $WLAN
-sudo ip link set $WLAN up
-```
-
-### 4.3 hostapd — `/etc/hostapd/hostapd.conf`
+### 4.1 dnsmasq — `/etc/dnsmasq.d/sagedral-lab.conf`
 ```conf
-interface=wlan0
-driver=nl80211
-ssid=SAGEDRAL-VICTIM
-hw_mode=g
-channel=6
-wpa=2
-wpa_key_mgmt=WPA-PSK
-rsn_pairwise=CCMP
-wpa_passphrase=GANTI_PASSWORD_LAB      # JANGAN commit password asli ke repo publik
-```
-```bash
-sudo systemctl unmask hostapd
-sudo systemctl enable --now hostapd
-sudo systemctl status hostapd --no-pager
-```
+# ATTACKER (VLAN88)
+interface=vlan88
+dhcp-range=set:atk,192.168.88.10,192.168.88.254,255.255.255.0,12h
+dhcp-option=tag:atk,3,192.168.88.1      # gateway = Linux
+dhcp-option=tag:atk,6,8.8.8.8,1.1.1.1
 
-### 4.4 dnsmasq (DHCP victim) — `/etc/dnsmasq.d/victim.conf`
-```conf
-interface=wlan0
+# VICTIM (VLAN20)
+interface=vlan20
 bind-interfaces
-dhcp-range=192.168.20.50,192.168.20.200,255.255.255.0,12h
-dhcp-option=3,192.168.20.1
-dhcp-option=6,8.8.8.8,1.1.1.1
+dhcp-range=set:vic,192.168.20.50,192.168.20.200,255.255.255.0,12h
+dhcp-option=tag:vic,3,192.168.20.1      # gateway = Linux
+dhcp-option=tag:vic,6,8.8.8.8,1.1.1.1
+# reservasi victim -> 192.168.20.50 (sesuaikan MAC NIC kabel victim)
+dhcp-host=10:68:38:3f:bb:f5,192.168.20.50
 ```
 ```bash
 sudo systemctl restart dnsmasq
+sudo systemctl status dnsmasq --no-pager
 ```
 
-### 4.5 Verifikasi dari Linux
+### 4.2 Verifikasi dari Linux
 ```bash
 sudo sysctl -w net.ipv4.ip_forward=1
-ip -brief addr show dev wlan0          # 192.168.20.1/24, UP
+ip -brief addr show | grep -E 'vlan88|vlan20'   # 192.168.88.1/24 & 192.168.20.1/24, UP
+# saat attacker/victim dicolok, pantau sewa DHCP:
+sudo tail -f /var/lib/misc/dnsmasq.leases 2>/dev/null || journalctl -u dnsmasq -f
 ```
+
+> Jika `dnsmasq` bentrok dengan `systemd-resolved` di port 53, batasi dnsmasq hanya ke `vlan88`/`vlan20` (sudah via `interface=`+`bind-interfaces`) dan set `port=0` bila tak butuh DNS cache.
 
 ---
 
-## 8. FASE 5: Konfigurasi Laptop Victim (Web Server di AP Linux)
+## 8. FASE 5: Konfigurasi Laptop Victim (kabel ke `ether3`)
 
 > [!TIP]
-> **Cara cepat (victim = Windows, tidak perlu Python/clone repo).** Setelah konek ke Wi-Fi `SAGEDRAL-VICTIM`, buka **PowerShell Administrator**:
-> ```powershell
-> cd $env:USERPROFILE\Downloads
-> irm https://raw.githubusercontent.com/sagedral02/SAGEDRAL-ML-Smart-Adaptive-Guardian-for-Detection-Response-and-Adaptive-Learning-ML/main/scripts/testing/victim_setup.ps1 -OutFile victim_setup.ps1
-> powershell -ExecutionPolicy Bypass -File .\victim_setup.ps1
-> ```
-> Script: kembalikan IP ke DHCP + `ipconfig /release`/`/renew` (reservasi → `192.168.20.50`), cek gateway, buka firewall ICMP + TCP/80, set profil jaringan Private, lalu jalankan web server :80 (Python jika ada, selain itu web server PowerShell). Biarkan jendela tetap terbuka selama uji. `-NoServer` = tanpa web server, `-Cleanup` = hapus rule firewall.
-> Langkah manual 5.1–5.4 di bawah tetap berlaku sebagai alternatif.
+> **Cara termudah: GUI Victim.** Colok kabel victim ke **`ether3`** MikroTik, lalu di laptop victim (Windows) jalankan **`scripts/testing/victim_gui.py` sebagai Administrator** (lihat §20). GUI itu: menjalankan web server threaded :80 (`/` & `/search?q=`), membuka decoy-listener port auth (22/3389/8080/…), menampilkan metrik hit live + menandai payload web-attack, dan punya tombol helper firewall (ICMP + port + profil Private). Biarkan jendela terbuka selama pengujian.
+>
+> Alternatif ringkas tanpa GUI: `victim_setup.ps1` (DHCP + firewall + web server) atau `victim_server.py`.
 
-### 5.1 Konek ke Wi-Fi `SAGEDRAL-VICTIM`
-Victim connect ke SSID **`SAGEDRAL-VICTIM`** (password lab). Pastikan dapat IP `192.168.20.x`, gateway `192.168.20.1`:
+### 5.1 Dapatkan IP VLAN20 dari DHCP Linux
+Victim colok **kabel ke `ether3`** (access VLAN20). IP `192.168.20.x` + gateway `192.168.20.1` berasal dari **DHCP Linux** (reservasi → `192.168.20.50`).
 ```powershell
-ipconfig        # cek IPv4 192.168.20.x, Default Gateway 192.168.20.1
-ping 192.168.20.1
+ipconfig /release; ipconfig /renew
+ipconfig        # cek IPv4 192.168.20.50, Default Gateway 192.168.20.1
+ping 192.168.20.1   # Linux (gateway VLAN20)
 ```
 
-### 5.2 Buka Firewall (ICMP + Port 80)
+### 5.2 Buka Firewall (ICMP + Port web/decoy)
 ```powershell
 netsh advfirewall firewall add rule name="SAGEDRAL Lab - ICMPv4" protocol=icmpv4:8,any dir=in action=allow
-New-NetFirewallRule -DisplayName "SAGEDRAL Lab - Port 80 HTTP" -Direction Inbound -LocalPort 80 -Protocol TCP -Action Allow
+New-NetFirewallRule -DisplayName "SAGEDRAL Lab - Web" -Direction Inbound -Protocol TCP -LocalPort 80,21,22,23,3389,5900,8080 -Action Allow
+Get-NetConnectionProfile | Set-NetConnectionProfile -NetworkCategory Private
 ```
+*(Tombol **"Buka ICMP + port web"** di `victim_gui.py` melakukan ini otomatis.)*
 
 ### 5.3 (opsional) IP statis victim
-> Tidak perlu lagi: LNX sudah memasang reservasi DHCP `10:68:38:3f:bb:f5 → 192.168.20.50`. Pakai IP statis hanya bila DHCP bermasalah.
+> Umumnya tak perlu: reservasi DHCP `10:68:38:3f:bb:f5 → 192.168.20.50` sudah ada. Pakai statis hanya bila DHCP bermasalah. Ganti `"Ethernet"` sesuai nama adapter kabel.
 ```powershell
-New-NetIPAddress -InterfaceAlias "Wi-Fi" -IPAddress 192.168.20.50 -PrefixLength 24 -DefaultGateway 192.168.20.1
-Set-DnsClientServerAddress -InterfaceAlias "Wi-Fi" -ServerAddresses ("8.8.8.8","1.1.1.1")
+New-NetIPAddress -InterfaceAlias "Ethernet" -IPAddress 192.168.20.50 -PrefixLength 24 -DefaultGateway 192.168.20.1
+Set-DnsClientServerAddress -InterfaceAlias "Ethernet" -ServerAddresses ("8.8.8.8","1.1.1.1")
 ```
 
 ### 5.4 Jalankan Web Server
 ```powershell
-python -m http.server 80
+python scripts\testing\victim_gui.py      # GUI (disarankan)
+# atau: python scripts\testing\victim_server.py --port 80
 ```
 
 ### 5.5 Uji dari Attacker (lewat sensor)
@@ -372,7 +404,7 @@ python -m http.server 80
 ping 192.168.20.50
 Invoke-WebRequest -Uri http://192.168.20.50 -UseBasicParsing
 ```
-Respon 200 OK → victim siap. **Perhatikan: traffic ini sudah melintasi SAGEDRAL-ML.**
+Respon 200 OK → victim siap. **Traffic ini sudah melintasi SAGEDRAL-ML** (di-route antar-VLAN di Linux).
 
 ---
 
@@ -381,7 +413,9 @@ Respon 200 OK → victim siap. **Perhatikan: traffic ini sudah melintasi SAGEDRA
 ### 6.1 `/etc/sagedral/config.toml`
 ```toml
 [capture]
-interface = "enxc8"           # sensor melihat traffic attacker<->victim yang melintas di sini
+interface = "enxc8"           # TRUNK parent: af_packet di sini melihat SEMUA VLAN (88 & 20).
+                              # scapy haslayer(IP) menembus header Dot1Q -> IP/TCP/UDP tetap terbaca.
+                              # (opsional: ethtool -K enxc8 rxvlan off agar tag tak di-strip NIC)
 backend = "af_packet"
 promiscuous = true
 queue_maxsize = 10000
@@ -432,18 +466,24 @@ sudo iptables -S FORWARD | grep NFQUEUE    # harus KOSONG; bila ada: sudo iptabl
 ### 6.4 Persiapan otomatis (FASE 1 + FASE 4)
 ```bash
 sudo bash scripts/testing/lab_prepare.sh check   # cek kesiapan saja
-sudo bash scripts/testing/lab_prepare.sh up      # terapkan: IP enxc8, route 88.0/24, NAT hanya -o enp1s0,
-                                                 # chain FORWARD SAGEDRAL-LAB, hostapd + dnsmasq AP victim
+sudo bash scripts/testing/lab_prepare.sh up      # terapkan: mgmt enxc8=10.10.10.1, sub-interface
+                                                 # vlan88/vlan20, NAT hanya -o enp1s0, chain FORWARD
+                                                 # SAGEDRAL-LAB (vlan88⇄vlan20, kedua VLAN→enp1s0),
+                                                 # dnsmasq DHCP untuk vlan88 + vlan20
 ```
-- Nama interface nyata di laptop ini: `enxc8` = **`enxc817f57cadc8`**, `wlan0` = **`wlp2s0`** (auto-deteksi; override `LAN=… WLAN=…`).
-- Password Wi-Fi AP dibuat acak & disimpan di `/etc/sagedral/lab-ap.psk` (root, 0600) — **tidak** di repo.
-- Policy FORWARD = DROP (efek Docker) → script memasang chain `SAGEDRAL-LAB` yang mengizinkan `enxc8⇄wlan`, `enxc8→enp1s0`, `wlan→enp1s0`.
+> [!NOTE]
+> **Perlu update `lab_prepare.sh` (tugas LNX).** Versi lama memasang hostapd AP victim + route `88 via 10.10.10.2`. Pada desain VLAN baru, ganti menjadi: buat `vlan88`/`vlan20` di atas dongle, DHCP dnsmasq dua VLAN, dan chain FORWARD yang mengizinkan `vlan88⇄vlan20` + kedua VLAN→`enp1s0`. **Tanpa hostapd** (victim kini kabel).
+- Nama interface nyata: `enxc8` = **`enxc817f57cadc8`** (auto-deteksi; override `LAN=…`). VLAN selalu bernama pendek `vlan88`/`vlan20`.
+- Policy FORWARD = DROP (efek Docker) → chain `SAGEDRAL-LAB` mengizinkan `vlan88⇄vlan20`, `vlan88→enp1s0`, `vlan20→enp1s0`.
 
 ---
 
 ## 10. FASE 7: Eksekusi Skenario Serangan (dari Attacker)
 
 > **Semua target = IP asli victim `192.168.20.50`.** Paket melintasi `enxc8` → diinspeksi.
+
+> [!TIP]
+> **Cara termudah: GUI Attacker.** Jalankan `python scripts\testing\attacker_gui.py` **sebagai Administrator** (butuh scapy + Npcap untuk skenario spoofed). GUI menyajikan **semua** skenario S1–S7 + varian satu-sumber, tiap skenario menampilkan **"Harapan Deteksi"** (apa yang harus muncul di dashboard/log) sehingga sisi defense dapat dicocokkan 1:1. Lihat §20. Perintah CLI manual di bawah tetap berlaku.
 
 ### Skenario 1: Traffic Normal (Baseline)
 ```powershell
@@ -479,10 +519,10 @@ python scripts\testing\spoofed_brute_force.py --target 192.168.20.50 --ports 80,
 
 ## 11. FASE 8: Monitoring Dashboard
 
-Akses dashboard dari perangkat admin **lewat kabel `ether3`** (`192.168.88.x`):
-- `http://192.168.88.1:8000` (hairpin) atau `http://10.10.10.1:8000`
+Akses dashboard dari perangkat admin **lewat Wi-Fi MikroTik `wlan1`** (SSID `SAGEDRAL-ADMIN`, `192.168.99.x`):
+- `http://10.10.10.1:8000` (langsung ke Linux lewat trunk mgmt) atau `http://192.168.99.1:8000` (hairpin MikroTik)
 
-> Wi-Fi MikroTik (`wlan1`) sudah dinonaktifkan — management **hanya** via kabel `ether3`.
+> `ether3` kini dipakai **victim** (VLAN20). Management/dashboard dipindah ke **Wi-Fi `wlan1`** (diaktifkan kembali, segmen admin terpisah `192.168.99.0/24`). Admin **tidak** melewati sensor VLAN, jadi tak mengganggu deteksi.
 
 Poin evaluasi:
 1. **Tab Alerts** — kolom `Action` (`ALERT` vs `BLOCK/DROP`).
@@ -502,15 +542,17 @@ Poin evaluasi:
 - Fisik: `ether1-gateway running=true` (kabel `enxc8↔ether1`).
 
 ### 2. Victim tidak dapat IP `192.168.20.x`
-- `sudo systemctl status hostapd dnsmasq` di Linux.
-- `iw list` → pastikan Wi-Fi dukung mode AP.
-- `wlan0` punya `192.168.20.1/24` dan UP.
+- `sudo systemctl status dnsmasq` di Linux; `sudo tail -f /var/lib/misc/dnsmasq.leases`.
+- `ip -br addr show vlan20` → `192.168.20.1/24` dan UP (sub-interface VLAN ada?).
+- Kabel victim benar di **`ether3`** (access VLAN20), dan `ether3` di bridge `br-v20` bersama `vlan20`.
+- Tagging trunk: frame VLAN20 harus keluar `ether1` ber-tag 20 → sampai `vlan20` Linux.
 
 ### 3. Serangan "tembus" tapi TIDAK terdeteksi
-- **Penyebab utama:** victim & attacker ternyata di segmen yang sama (victim salah colok ke `ether2`/`ether3` MikroTik, bukan konek ke AP Linux). Pastikan victim di `192.168.20.x`.
-- Pastikan **tidak ada NAT antar-LAN** (MASQUERADE hanya `-o enp1s0`). Kalau ada `MASQUERADE` umum, hapus.
-- Pastikan target serangan = `192.168.20.50` (bukan `192.168.88.x`).
-- `ip route` di Linux punya `192.168.88.0/24 via 10.10.10.2`.
+- **Penyebab utama:** attacker & victim ternyata **satu bridge/VLAN** di MikroTik (ether2 & ether3 salah masuk bridge yang sama) → di-switch lokal, tak sampai sensor. Pastikan `ether2∈br-v88`, `ether3∈br-v20`, **bridge terpisah**.
+- Pastikan MikroTik **tidak** punya `/ip address` di VLAN88/VLAN20 (kalau ada, MikroTik akan route lokal → bypass Linux).
+- Pastikan **tidak ada NAT antar-VLAN** di Linux (MASQUERADE hanya `-o enp1s0`). Observer cek `no-intervlan-nat`.
+- Target serangan = `192.168.20.50`. Sensor capture di trunk parent `enxc8`.
+- Cek cepat: `sagedral-observer` (SUMMARY `verdict`), atau `sudo tcpdump -i enxc8 -nn 'host 192.168.20.50'` saat menyerang.
 
 ### 4. Internet mati saat service dijalankan
 - Cek `sudo iptables -S FORWARD | grep NFQUEUE` — bila ada, hapus (F-002).
@@ -1474,3 +1516,68 @@ Setiap kali DEV push kode yang perlu diuji, tulis di §13.5: `BUTUH UJI: <apa>, 
 3. LNX menjalankan & membuktikan di sistem nyata di sini, lapor hasil.
 4. Iterasi lewat peskiza.md sampai §18.B hijau. **Satu-satunya hal yang benar-benar butuh Linux = MENJALANKAN, dan itu sudah ditangani LNX.**
 
+
+---
+
+## 20. Perangkat Uji Lapangan (GUI Attacker, GUI Victim, Observer Service)
+
+> Tiga perangkat untuk menguji sistem di **environment nyata** dengan setup minimal: cukup laptop Windows attacker, laptop Windows victim, dan laptop Linux SAGEDRAL. Dibuat 2026-12-05 bersamaan migrasi topologi ke **VLAN trunk** (§1–§3).
+
+### 20.1 `scripts/testing/attacker_gui.py` — Konsol Attacker (Windows)
+GUI Tkinter (stdlib) satu-berkas di **laptop attacker** (`ether2`/VLAN88). Menjalankan **semua** skenario yang memang dirancang untuk dideteksi SAGEDRAL-ML, dan menampilkan **"Harapan Deteksi"** per skenario agar sisi defense bisa dicocokkan 1:1.
+
+| Skenario | Teknik | Harapan Deteksi (sisi defense) |
+|---|---|---|
+| **S1** Normal | HTTP GET loop (IP asli) | NORMAL, 0 alert (bukti 0 FP, F-009) |
+| **S2** Port scan terdistribusi | SYN, src acak/probe (scapy) | **GAP F-010**: lolos (uji evasi; blocklist tetap kosong) |
+| **S2c** Port scan satu sumber | SYN, src palsu tetap (scapy) | PortScan HIGH → **BLOCK** (SIG-002+BEH-001, F-011) |
+| **S3** SYN flood | 1000 src palsu (scapy) | DDoS → **ALERT** (SIG-001/BEH-005; spoof tak diblok, F-012) |
+| **S3i** ICMP flood | 1 sumber (scapy) | DDoS (SIG-003) |
+| **S4** UDP flood | src acak (scapy) | DDoS (BEH-005b per-dst, fix F-013 — verifikasi live) |
+| **S5** Brute force terdistribusi | SYN+RST auth ports, src acak | PARTIAL (F-014): tertangkap DDoS via volume |
+| **S5b** Brute force satu sumber | SYN+RST, src palsu tetap | BruteForce → **BLOCK** (SIG-005/006+BEH-003) |
+| **S6** Slowloris | socket nyata, IP asli | DoS_Slowloris (ML; catatan F-017) |
+| **S7** Web attack | HTTP SQLi/XSS/traversal nyata | WebAttack (ML) |
+
+- **Prasyarat:** Python 3.8+; skenario spoofed butuh `pip install scapy` + **Npcap** (<https://npcap.com/>, mode WinPcap-compatible); jalankan **sebagai Administrator** (raw socket). S1/S6/S7 hanya stdlib.
+- **Keamanan:** skrip spoofed memakai IP sumber **palsu** → host attacker asli tak pernah jadi sumber & tak ikut terblokir. S1/S6/S7 pakai IP asli (whitelist lab).
+- Field **Target** default `192.168.20.50`; ada tombol **Ping target** & **Cek Npcap/scapy**; indikator **ADMIN/scapy** di pojok kanan atas; tombol **Stop** menghentikan serangan berjalan.
+
+```powershell
+python scripts\testing\attacker_gui.py     # jalankan sebagai Administrator
+```
+
+### 20.2 `scripts/testing/victim_gui.py` — Konsol Victim (Windows)
+GUI Tkinter (stdlib) satu-berkas di **laptop victim** (`ether3`/VLAN20). Membuat victim **nyata** yang mengakomodir semua serangan:
+- **Web server threaded** :80 (`/`, `/search?q=`) → melayani S1/S6 (tahan banyak koneksi half-open)/S7.
+- **Decoy listener** TCP 21/22/23/3389/5900/8080 → SYN scan/brute dapat SYN-ACK (handshake realistis).
+- **Metrik live**: total hit, hit/detik, koneksi aktif (indikator Slowloris), sumber unik, dan **penandaan payload** SQLi/XSS/traversal (hanya deteksi/log; victim tak mengeksekusi apa pun).
+- **Helper firewall Windows**: buka ICMP + port, set profil Private, cleanup rule lab.
+- **Info jaringan**: IP lokal, segmen (harus `192.168.20.x`), gateway (harus `192.168.20.1`).
+
+```powershell
+python scripts\testing\victim_gui.py       # jalankan sebagai Administrator (bind :80 & firewall)
+```
+
+### 20.3 `sagedral-observer` — Service Diagnostik Full-Stack (Linux)
+Service systemd di **laptop Linux** yang tiap interval memeriksa **seluruh jalur sistem** dan **melabeli setiap kegagalan dengan LAPISAN tersangka** — sehingga saat ada masalah kita tahu **pasti** letaknya: **LINUX** (interface/VLAN/route/NAT/forward), **SAGEDRAL** (service/API/DB/model/nftables/capture), **ROUTER** (link MikroTik via trunk), **VICTIM** (reachability + HTTP), atau **ATTACKER**.
+
+- Berkas: `scripts/sagedral_observer.sh` + unit `systemd/sagedral-observer.service`.
+- Output:
+  - `/var/log/sagedral-observer.log` — baris `[OK]/[FAIL]/[SKIP] <LAYER> <cek> :: <detail>`, tiap FAIL diikuti `└─ FAULT[LAYER] <saran perbaikan>`, ditutup `SUMMARY cycle N: verdict=HEALTHY|DEGRADED ... layer-fault: ...`.
+  - `/var/log/sagedral-observer.jsonl` — satu objek JSON per-cycle (untuk mesin/dashboard).
+  - `journalctl -u sagedral-observer -f` — realtime.
+- Konfigurasi via `/etc/sagedral/observer.env` (atau env): `INTERVAL`, `LAN`, `VIF88`, `VIF20`, `WAN`, `VICTIM_IP`, `ROUTER_IP`, `API_URL`, `DB`, `MAXBYTES`, `ONESHOT=1` (sekali jalan).
+
+**Pemasangan (tugas LNX):**
+```bash
+sudo install -m0755 scripts/sagedral_observer.sh /opt/sagedral-ml/scripts/sagedral_observer.sh
+sudo cp systemd/sagedral-observer.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now sagedral-observer
+# sekali jalan utk diagnosa cepat:
+sudo ONESHOT=1 bash /opt/sagedral-ml/scripts/sagedral_observer.sh
+sudo journalctl -u sagedral-observer -n 40 --no-pager
+```
+
+> **Cara pakai saat ada error:** buka `SUMMARY` terbaru → lihat `layer-fault`. Contoh `layer-fault: ROUTER:mikrotik-link VICTIM:victim-http` berarti masalah di sisi router (trunk/kabel `ether1`) **dan** service victim — bukan di SAGEDRAL. Tiap baris `FAULT[...]` sudah memberi langkah perbaikan ringkas.
