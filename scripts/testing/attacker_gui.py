@@ -1688,7 +1688,7 @@ class AttackerGUI(tk.Tk):
 
         ttk.Label(left, text="Diagnostik SSH -> Linux", style="Card.TLabel",
                   font=("Segoe UI", 11, "bold")).pack(anchor="w", padx=12, pady=(10, 4))
-        ttk.Message(
+        tk.Message(
             left, width=290, bg="#161c2c", fg="#8fd19e", font=("Segoe UI", 8),
             text="Sekali jalan di laptop Linux:\n  git pull && bash scripts/start_lab.sh\n\n"
                  "Setelah itu tombol di bawah membaca DB, model, PSI drift, dan log langsung "

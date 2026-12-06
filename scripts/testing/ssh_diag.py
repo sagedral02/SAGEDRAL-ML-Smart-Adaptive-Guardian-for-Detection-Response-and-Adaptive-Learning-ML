@@ -168,11 +168,51 @@ except Exception as exc:
     cfg = None
     api_port = 8000
 
-# Live status dari proses service via JWT lokal sementara
+# Query DB async (PostgreSQL maupun SQLite) + ambil user admin untuk status live
+async def _query_db():
+    from sqlalchemy import select, func
+    from sagedral_ml.database import connection as db_conn
+    from sagedral_ml.database.models import AlertModel, BlockedIPModel, UserModel
+    if db_conn.AsyncSessionLocal is None:
+        await db_conn.init_db()
+    async with db_conn.AsyncSessionLocal() as db:
+        max_id = int((await db.execute(select(func.max(AlertModel.id)))).scalar() or 0)
+        q = select(AlertModel)
+        if since_id > 0:
+            q = q.where(AlertModel.id > since_id)
+        q = q.order_by(AlertModel.id.desc()).limit(alert_limit)
+        rows = (await db.execute(q)).scalars().all()
+        alerts = []
+        for r in rows:
+            d = r.to_dict()
+            d.pop("feature_vector", None)
+            alerts.append(d)
+        b_rows = (await db.execute(
+            select(BlockedIPModel).where(BlockedIPModel.is_active == 1).order_by(BlockedIPModel.blocked_at.desc()).limit(30)
+        )).scalars().all()
+        u = (await db.execute(select(UserModel).order_by(UserModel.id.asc()).limit(1))).scalars().first()
+        u_info = (u.id, u.username, u.role, int(getattr(u, "token_version", 0) or 0)) if u else None
+        return max_id, alerts, [b.to_dict() for b in b_rows], u_info
+
 if cfg is not None:
+    u_info = None
+    try:
+        max_id, alerts, active_blocks, u_info = asyncio.run(_query_db())
+        out["max_alert_id"] = max_id
+        out["alerts"] = alerts
+        out["active_blocks"] = active_blocks
+    except Exception as exc:
+        out["errors"].append(f"db: {exc}")
+        out["max_alert_id"] = 0
+        out["alerts"] = []
+        out["active_blocks"] = []
+
     try:
         from sagedral_ml.auth.security import create_access_token
-        tok = create_access_token({"sub": "ssh-diag", "role": "admin"})
+        if u_info:
+            tok = create_access_token(u_info[0], u_info[1], u_info[2], token_version=u_info[3])
+        else:
+            tok = create_access_token(1, "admin", "admin", token_version=0)
         req = urllib.request.Request(
             f"http://127.0.0.1:{api_port}/api/v1/status/details",
             headers={"Authorization": f"Bearer {tok}"},
@@ -202,42 +242,6 @@ if cfg is not None:
             out["model_metadata"] = json.loads(meta_file.read_text(encoding="utf-8"))
     except Exception as exc:
         out["errors"].append(f"model_meta: {exc}")
-
-# Query DB async (PostgreSQL maupun SQLite)
-async def _query_db():
-    from sqlalchemy import select, func
-    from sagedral_ml.database import connection as db_conn
-    from sagedral_ml.database.models import AlertModel, BlockedIPModel
-    if db_conn.AsyncSessionLocal is None:
-        await db_conn.init_db()
-    async with db_conn.AsyncSessionLocal() as db:
-        max_id = int((await db.execute(select(func.max(AlertModel.id)))).scalar() or 0)
-        q = select(AlertModel)
-        if since_id > 0:
-            q = q.where(AlertModel.id > since_id)
-        q = q.order_by(AlertModel.id.desc()).limit(alert_limit)
-        rows = (await db.execute(q)).scalars().all()
-        alerts = []
-        for r in rows:
-            d = r.to_dict()
-            d.pop("feature_vector", None)
-            alerts.append(d)
-        b_rows = (await db.execute(
-            select(BlockedIPModel).where(BlockedIPModel.is_active == 1).order_by(BlockedIPModel.blocked_at.desc()).limit(30)
-        )).scalars().all()
-        return max_id, alerts, [b.to_dict() for b in b_rows]
-
-if cfg is not None:
-    try:
-        max_id, alerts, active_blocks = asyncio.run(_query_db())
-        out["max_alert_id"] = max_id
-        out["alerts"] = alerts
-        out["active_blocks"] = active_blocks
-    except Exception as exc:
-        out["errors"].append(f"db: {exc}")
-        out["max_alert_id"] = 0
-        out["alerts"] = []
-        out["active_blocks"] = []
 
 if mode == "health":
     out["journal_tail"] = sh("journalctl -u sagedral-ml -n 15 --no-pager -o short-iso 2>/dev/null || true")

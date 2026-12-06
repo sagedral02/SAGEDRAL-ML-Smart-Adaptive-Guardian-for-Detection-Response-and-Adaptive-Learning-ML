@@ -125,6 +125,10 @@ if [[ "${ACTION}" == "up" ]]; then
         }
         setup_vlan "${VIF88}" "${VLAN88_ID}" "${ATK_GW}/24"
         setup_vlan "${VIF20}" "${VLAN20_ID}" "${VIC_GW}/24"
+        # Dongle USB cdc_ether punya maxmtu=1500; tag 802.1Q (+4 byte) membuat paket
+        # TCP MSS 1460 (IP 1500 -> frame 1504) ter-drop/Connection reset pada payload besar!
+        ip link set dev "${VIF88}" mtu 1496 2>/dev/null || true
+        ip link set dev "${VIF20}" mtu 1496 2>/dev/null || true
     fi
 
     step "DHCP dua VLAN + reservasi IP TETAP (attacker ${ATTACKER_IP}, victim ${VICTIM_IP})"
@@ -207,6 +211,11 @@ EOF
     iptables -C FORWARD -j "${CHAIN}" 2>/dev/null || iptables -I FORWARD 1 -j "${CHAIN}"
     iptables -C INPUT -p tcp --dport 8000 -j ACCEPT 2>/dev/null || iptables -I INPUT -p tcp --dport 8000 -j ACCEPT
     iptables -C INPUT -p tcp --dport 22 -j ACCEPT 2>/dev/null || iptables -I INPUT -p tcp --dport 22 -j ACCEPT
+    # Clamp TCP MSS <= 1452 di semua jalur VLAN agar frame ber-tag 802.1Q tak pernah > 1500 (maxmtu dongle USB)
+    for ch in FORWARD INPUT OUTPUT; do
+        iptables -t mangle -C "$ch" -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --set-mss 1452 2>/dev/null \
+            || iptables -t mangle -I "$ch" 1 -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --set-mss 1452 2>/dev/null || true
+    done
 
     step "SSH server + kunci laptop Attacker (siap remote debug/konfirmasi)"
     if ! command -v sshd >/dev/null 2>&1; then
