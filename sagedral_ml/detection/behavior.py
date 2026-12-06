@@ -72,8 +72,7 @@ class BehaviorTracker:
         distributed_brute_force_attempts: int = 60,
         distributed_brute_force_sources: int = 10,
         slowloris_min_duration: float = 15.0,
-        slowloris_max_bytes: int = 2000,
-        slowloris_max_packets: int = 20,
+        slowloris_max_bytes_per_sec: float = 200.0,
         slowloris_min_connections: int = 20,
         single_flow_flood_packets: int = 300,
         single_flow_flood_pps: float = 100.0,
@@ -127,8 +126,7 @@ class BehaviorTracker:
         # web port. Each is a normal-looking flow, so only the per-destination
         # COUNT of such flows reveals the attack.
         self.slowloris_min_duration = max(1.0, float(slowloris_min_duration))
-        self.slowloris_max_bytes = max(1, int(slowloris_max_bytes))
-        self.slowloris_max_packets = max(1, int(slowloris_max_packets))
+        self.slowloris_max_bytes_per_sec = max(1.0, float(slowloris_max_bytes_per_sec))
         self.slowloris_min_connections = max(2, int(slowloris_min_connections))
         # RC5 (BEH-007): an ICMP/UDP flood with a spoofed source collapses into
         # ONE flow with a flood's worth of packets, which the per-flow volume
@@ -185,8 +183,7 @@ class BehaviorTracker:
                 "distributed_brute_force_sources", 10
             ),
             slowloris_min_duration=section.get("slowloris_min_duration", 15.0),
-            slowloris_max_bytes=section.get("slowloris_max_bytes", 2000),
-            slowloris_max_packets=section.get("slowloris_max_packets", 20),
+            slowloris_max_bytes_per_sec=section.get("slowloris_max_bytes_per_sec", 200.0),
             slowloris_min_connections=section.get("slowloris_min_connections", 20),
             single_flow_flood_packets=section.get("single_flow_flood_packets", 300),
             single_flow_flood_pps=section.get("single_flow_flood_pps", 100.0),
@@ -216,17 +213,14 @@ class BehaviorTracker:
         )
 
     def _is_slow_loris(self, vector: Dict[str, Any]) -> bool:
-        """Long-lived TCP flow that moved almost no data (partial headers)."""
-        total_bytes = int(vector.get("total_fwd_bytes", 0)) + int(
-            vector.get("total_bwd_bytes", 0)
-        )
-        total_pkts = int(vector.get("total_fwd_packets", 0)) + int(
-            vector.get("total_bwd_packets", 0)
-        )
+        """Long-lived TCP flow trickling data very slowly (partial headers):
+        high duration but a tiny byte rate. Packet count is NOT bounded —
+        keepalives/ACKs add packets without data (observed ~50 pkts over 60s on
+        a held connection), so the byte RATE, not the packet count, is what
+        separates Slowloris from both normal requests and bulk transfers."""
         return (
             float(vector.get("duration", 0.0)) >= self.slowloris_min_duration
-            and total_bytes <= self.slowloris_max_bytes
-            and total_pkts <= self.slowloris_max_packets
+            and float(vector.get("flow_bytes_per_sec", 0.0)) <= self.slowloris_max_bytes_per_sec
         )
 
     def observe(
