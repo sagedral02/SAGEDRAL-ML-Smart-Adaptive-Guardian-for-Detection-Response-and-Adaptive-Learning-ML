@@ -1,3 +1,136 @@
+# SAGEDRAL-ML — Research & Engineering Findings
+
+> Engineering record of the live debugging and hardening engagement run against
+> the real lab sensor (`gaio@192.168.88.1`) from the attacker host
+> (`192.168.88.10`). Every claim below was confirmed empirically: a real attack
+> was launched, the resulting alert (or its absence) was read back from the
+> sensor, and the detected class was compared against the class that was run.
+> The original Indonesian field guide is preserved unchanged below the divider.
+
+## 1. Context
+
+SAGEDRAL-ML is an inline IDS/IPS. It captures traffic on a trunk interface,
+aggregates packets into flows, and scores each flow through three stages:
+
+1. **Signature / behaviour rules** (`detection/signature_engine.py`,
+   `detection/behavior.py`) — deterministic rules over flow statistics.
+2. **L7 payload inspection** (`detection/payload_inspector.py`) — regex over the
+   client's first bytes of a plaintext HTTP request.
+3. **Machine learning** (`detection/ml_engine.py`) — a binary anomaly LightGBM
+   (attack vs NORMAL) that gates a multiclass LightGBM (attack family).
+
+The decision engine (`detection/decision_engine.py`) fuses these into an
+action: ALLOW, ALERT, or BLOCK (BLOCK enforced via an nftables set).
+
+## 2. Root causes found (via a full S1–S13 live audit)
+
+- **RC1 — the ML multiclass head is non-discriminative on lab traffic.** One
+  HTTP flood (S11) was labelled across seven different classes. Public CICIDS
+  features do not match this network's flow distribution (live drift PSI 4.8 vs
+  a 0.25 threshold).
+- **RC2 — the binary anomaly stage was mis-calibrated and was the sole gate.**
+  It was trained *unweighted* while every class is capped at
+  `max_rows_per_class`, making the task ~6:1 attack:NORMAL. The model defaulted
+  to "attack" and flagged ~31% of NORMAL as attacks (FPR 0.31). Because the
+  anomaly stage is the only gate, when it says NORMAL the classifier never runs,
+  so real multi-packet attacks (Slowloris, WebAttack) were missed entirely.
+- **RC3 — a garbage ML label overrode the correct rule label.** The decision
+  engine let the ML class rename a signature/behaviour finding, so a DDoS caught
+  by a behaviour rule was stored as Infiltration/PortScan/WebAttack.
+- **RC4 — ML-only findings could BLOCK with no spoof guard.** A single anomalous
+  flow with no corroborating rule was blocked on the ML score alone; spoofed
+  random-source floods (S3/S5) filled the nftables set with ~1,100 fake IPs.
+- **RC5 — behaviour coverage gaps and coarse labels.** No rule for Slowloris,
+  single-flow ICMP/UDP floods, HTTP login brute force, data exfiltration,
+  botnet C2 beacons, or lateral-movement infiltration; all were missed or
+  mislabelled as the nearest volume/scan class.
+- **RC6 — the adaptive retrain was permanently frozen.** The 0.05 FPR quality
+  gate could never be met while the anomaly stage produced 0.31 FPR (RC2), so
+  every campaign retrain was rejected and the model could not adapt to the lab.
+- **Infrastructure mis-attribution.** The gateway (`192.168.20.1`) and router
+  (`10.10.10.2`) appeared as attack *sources*: the router's outbound management
+  connections looked like a port scan, and per-destination volume rules
+  attributed a flood to whichever flow crossed the threshold — sometimes the
+  gateway's own health-check. The whitelist only prevents blocking, not alerts.
+
+## 3. Fixes delivered (all committed to `origin/main` and deployed live)
+
+**Model / training (RC2, RC6)** — `scripts/train_model.py`
+- The binary anomaly LightGBM is now trained with `class_weight="balanced"`, so
+  NORMAL is no longer swamped. FPR dropped from 31% to ~2%, the quality gate
+  passes, and adaptive retraining is no longer frozen.
+
+**Decision logic (RC1, RC3, RC4)** — `detection/decision_engine.py`
+- The signature/behaviour label wins whenever a rule fired; the ML class only
+  names a finding when no rule did, or when it agrees with the rule.
+- A standalone ML anomaly (no corroborating rule) now ALERTs instead of
+  blocking, so spoofed floods no longer fill the blocklist.
+
+**Detection coverage (RC5)** — `detection/behavior.py`, `detection/payload_inspector.py`
+- **BEH-006 Slowloris** — many long-lived, very-low-byte-rate TCP flows to one
+  web port (keyed on byte *rate*, not packet count).
+- **BEH-007 single-flow flood** — one ICMP/UDP flow carrying a flood's worth of
+  packets at a high rate (the per-flow volume rules count flows, not packets).
+- **BEH-008 Exfiltration** — a flow that uploaded a large body while receiving
+  little back (outbound-dominant byte ratio), which separates data exfil from
+  ordinary downloads and browsing.
+- **BEH-010 Infiltration** — one source probing many distinct internal *hosts*
+  on admin/SMB/RDP ports (lateral movement), distinct from a port scan that
+  hammers one host's ports.
+- **BEH-011 HTTP login brute force** — the L7 inspector flags a credential POST
+  (login path, or a body carrying both a user and a password field); the
+  behaviour tracker counts them per endpoint and raises BruteForce on
+  repetition. One login never fires.
+- **L7-C2-001 Botnet C2 beacon** — the classic malware C2 panel URI pattern
+  (`gate/panel/cmd/bot`.php with `cmd=poll|result|...`), a real IOC. The L7
+  rules now carry their own attack type, so a C2 beacon reads Botnet and
+  injection reads WebAttack.
+
+**Infrastructure attribution** — `config.py`, `detection/behavior.py`,
+`detection/decision_engine.py`, `main.py`, `core/runtime.py`
+- A new, separate `[ips].ignored_addresses` set lists infrastructure IPs
+  (gateways, router, loopback) that are never alerted or blocked, as source or
+  destination. A flow whose source is in it is dropped before any per-source or
+  per-destination accounting, so the gateway/router can never be reported as an
+  attacker. This is distinct from the whitelist (block-immune but still
+  alerting), which also holds the lab attacker whose alerts are wanted.
+
+**Reinforcement learning (campaign)** — the lab's own labelled traffic is now
+collected per class through the campaign API and folded into the retrain with
+per-class weights; the retrain is unfrozen (FPR ~2.5%, drift ~0).
+
+## 4. Verification
+
+Each scenario S1–S13 was driven from the attacker, then alerts were read back
+from the sensor within the attack window plus a tolerance, and checked for the
+correct class and for any infrastructure-sourced false positive. Final state:
+every attack class — PortScan, DDoS (SYN/ICMP/UDP/HTTP), BruteForce (auth-port
+and HTTP login), Slowloris, WebAttack, Botnet, Exfiltration, Infiltration — is
+detected with the correct label; NORMAL traffic raises no alert; the
+gateway/router are never blamed; spoofed floods alert without blocking.
+
+## 5. CI / repository hygiene
+
+- CI went red on every push because GitHub's `ubuntu-latest` advanced to Ubuntu
+  26.04, which dropped the Python 3.8/3.9 tool cache, so `setup-python` failed
+  before any test ran. The Python jobs are pinned to `ubuntu-22.04`.
+- `AdaptiveLearningManager` created an `asyncio.Lock()` in `__init__`, which on
+  Python < 3.10 binds to the event loop at construction; the lock is now created
+  lazily inside `run_once()`.
+- Rolling session/autotest logs are no longer committed; they stay on the sensor
+  and are read over SSH.
+
+## 6. Known remaining work
+
+- Exfiltration has few labelled training rows because the generator reuses
+  connections; detection works via BEH-008 regardless.
+- The configuration items that belong at install time should move into the
+  installer so the system is portable to any network (install → train →
+  adaptive train). The lab's `lab_prepare.sh` stays as-is for the test bench.
+
+---
+---
+
 # Panduan Lengkap Uji Coba SAGEDRAL-ML (Inline Gateway + Deteksi Nyata via Segmen Terpisah)
 
 Dokumen ini adalah panduan teknis *end-to-end* untuk pengujian **SAGEDRAL-ML** dengan topologi **Inline Gateway (In-Path)** pada jaringan nyata, memakai **Desain R2**: attacker dan victim ditempatkan di **segmen jaringan yang berlawanan** terhadap sensor inline, sehingga setiap serangan **wajib melintasi SAGEDRAL-ML** dan benar-benar diinspeksi/diblokir — bukan sekadar "tembus".
