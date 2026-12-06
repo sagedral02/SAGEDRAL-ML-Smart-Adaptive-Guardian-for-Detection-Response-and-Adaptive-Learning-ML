@@ -71,6 +71,12 @@ class BehaviorTracker:
         distributed_scan_distinct_ports: int = 15,
         distributed_brute_force_attempts: int = 60,
         distributed_brute_force_sources: int = 10,
+        slowloris_min_duration: float = 15.0,
+        slowloris_max_bytes: int = 2000,
+        slowloris_max_packets: int = 20,
+        slowloris_min_connections: int = 20,
+        single_flow_flood_packets: int = 300,
+        single_flow_flood_pps: float = 100.0,
         max_tracked_sources: int = 20000,
         enabled: bool = True,
     ) -> None:
@@ -116,6 +122,19 @@ class BehaviorTracker:
         self.distributed_brute_force_sources = max(
             2, int(distributed_brute_force_sources)
         )
+        # RC5 (BEH-006): Slowloris / low-and-slow. A connection that stays open
+        # a long time while moving almost no data, repeated many times to one
+        # web port. Each is a normal-looking flow, so only the per-destination
+        # COUNT of such flows reveals the attack.
+        self.slowloris_min_duration = max(1.0, float(slowloris_min_duration))
+        self.slowloris_max_bytes = max(1, int(slowloris_max_bytes))
+        self.slowloris_max_packets = max(1, int(slowloris_max_packets))
+        self.slowloris_min_connections = max(2, int(slowloris_min_connections))
+        # RC5 (BEH-007): an ICMP/UDP flood with a spoofed source collapses into
+        # ONE flow with a flood's worth of packets, which the per-flow volume
+        # rules (they count flows, not packets) never see.
+        self.single_flow_flood_packets = max(2, int(single_flow_flood_packets))
+        self.single_flow_flood_pps = max(1.0, float(single_flow_flood_pps))
         self.max_tracked_sources = max(100, int(max_tracked_sources))
         self._sources = {}  # type: Dict[str, _SourceState]
         self._targets = defaultdict(deque)  # type: Dict[str, Deque[float]]
@@ -132,6 +151,10 @@ class BehaviorTracker:
         # attempts, used by BEH-003b (distributed brute force).
         self._auth_attempts = defaultdict(deque)  # type: Dict[Tuple[str, int], Deque[Tuple[float, str]]]
         self._auth_alerted = {}  # type: Dict[Tuple[str, int], float]
+        # (dst_ip, dst_port) -> deque[timestamp] of long-lived low-byte flows,
+        # used by BEH-006 (Slowloris).
+        self._slow_conns = defaultdict(deque)  # type: Dict[Tuple[str, int], Deque[float]]
+        self._slow_alerted = {}  # type: Dict[Tuple[str, int], float]
         self._lock = threading.Lock()
 
     @classmethod
@@ -161,6 +184,12 @@ class BehaviorTracker:
             distributed_brute_force_sources=section.get(
                 "distributed_brute_force_sources", 10
             ),
+            slowloris_min_duration=section.get("slowloris_min_duration", 15.0),
+            slowloris_max_bytes=section.get("slowloris_max_bytes", 2000),
+            slowloris_max_packets=section.get("slowloris_max_packets", 20),
+            slowloris_min_connections=section.get("slowloris_min_connections", 20),
+            single_flow_flood_packets=section.get("single_flow_flood_packets", 300),
+            single_flow_flood_pps=section.get("single_flow_flood_pps", 100.0),
             max_tracked_sources=section.get("max_tracked_sources", 20000),
         )
 
@@ -184,6 +213,20 @@ class BehaviorTracker:
             int(vector.get("protocol", 0)) == 6
             and int(vector.get("syn_flag_count", 0)) >= 1
             and int(vector.get("total_bwd_packets", 0)) == 0
+        )
+
+    def _is_slow_loris(self, vector: Dict[str, Any]) -> bool:
+        """Long-lived TCP flow that moved almost no data (partial headers)."""
+        total_bytes = int(vector.get("total_fwd_bytes", 0)) + int(
+            vector.get("total_bwd_bytes", 0)
+        )
+        total_pkts = int(vector.get("total_fwd_packets", 0)) + int(
+            vector.get("total_bwd_packets", 0)
+        )
+        return (
+            float(vector.get("duration", 0.0)) >= self.slowloris_min_duration
+            and total_bytes <= self.slowloris_max_bytes
+            and total_pkts <= self.slowloris_max_packets
         )
 
     def observe(
@@ -315,6 +358,34 @@ class BehaviorTracker:
                         result.source_reliable = False
                 if len(self._targets_any) > self.max_tracked_sources:
                     self._prune_targets(cutoff)
+
+            # BEH-006 (RC5): Slowloris / low-and-slow DoS. Many long-lived TCP
+            # flows carrying almost no data to one port — missed by the volume
+            # rules (few flows, few packets) and by the ML anomaly head. Real
+            # source IP, so the finding is blockable (source_reliable stays True).
+            if protocol == 6 and dst_ip and self._is_slow_loris(vector):
+                key = (dst_ip, dst_port)
+                slow = self._slow_conns[key]
+                slow.append(now)
+                while slow and slow[0] < cutoff:
+                    slow.popleft()
+                if len(slow) >= self.slowloris_min_connections:
+                    last_slow = self._slow_alerted.get(key, 0.0)
+                    if now - last_slow >= self.window:
+                        self._slow_alerted[key] = now
+                        result.add("BEH-006", "DoS_Slowloris", "HIGH")
+                if len(self._slow_conns) > self.max_tracked_sources:
+                    self._prune_targets(cutoff)
+
+            # BEH-007 (RC5): a spoofed ICMP/UDP flood collapses into ONE flow
+            # with a flood's worth of packets, which per-flow volume rules never
+            # see. Flag a single ICMP/UDP flow carrying many packets at a high
+            # rate. TCP bulk transfers are excluded (they are not proto 1/17).
+            if protocol in (1, 17) and (
+                int(vector.get("total_fwd_packets", 0)) >= self.single_flow_flood_packets
+                and float(vector.get("flow_packets_per_sec", 0.0)) >= self.single_flow_flood_pps
+            ):
+                result.add("BEH-007", "DDoS", "HIGH")
         return result
 
     def _evict(self, now: float) -> None:
@@ -341,6 +412,9 @@ class BehaviorTracker:
         ]:
             self._auth_attempts.pop(key, None)
             self._auth_alerted.pop(key, None)
+        for key in [k for k, v in self._slow_conns.items() if not v or v[-1] < cutoff]:
+            self._slow_conns.pop(key, None)
+            self._slow_alerted.pop(key, None)
 
     def tracked_sources(self) -> int:
         with self._lock:
@@ -359,6 +433,8 @@ class BehaviorTracker:
                 self._dest_scan_alerted.clear()
                 self._auth_attempts.clear()
                 self._auth_alerted.clear()
+                self._slow_conns.clear()
+                self._slow_alerted.clear()
             else:
                 for ip in ips:
                     self._sources.pop(ip, None)
