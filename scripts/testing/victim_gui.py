@@ -44,6 +44,34 @@ from tkinter import ttk, messagebox, scrolledtext
 
 APP_TITLE = "SAGEDRAL-ML — Victim Console"
 DEFAULT_PORT = 80
+
+# ---------------------------------------------------------------------------
+# Jalankan perintah TANPA jendela console yang berkedip.
+# Di .exe --windowed, tiap subprocess program console (netstat/ipconfig/netsh)
+# memunculkan jendela cmd sekejap. Karena metrik di-refresh tiap 1 detik, itu
+# tampak seperti command prompt "kedip-kedip buka tutup". CREATE_NO_WINDOW +
+# STARTUPINFO(SW_HIDE) menekan jendela itu sepenuhnya.
+# ---------------------------------------------------------------------------
+_CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
+
+
+def _hidden_startupinfo():
+    if os.name != "nt":
+        return None
+    si = subprocess.STARTUPINFO()
+    si.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+    si.wShowWindow = subprocess.SW_HIDE
+    return si
+
+
+def run_hidden(cmd, **kwargs):
+    """subprocess.run tanpa jendela console (Windows). Default capture+text."""
+    kwargs.setdefault("capture_output", True)
+    kwargs.setdefault("text", True)
+    if os.name == "nt":
+        kwargs.setdefault("creationflags", _CREATE_NO_WINDOW)
+        kwargs.setdefault("startupinfo", _hidden_startupinfo())
+    return subprocess.run(cmd, **kwargs)
 DEFAULT_DECOY_PORTS = [21, 22, 23, 3389, 5900, 8080]
 
 # Pola payload web-attack untuk menandai hit mencurigakan (hanya DETEKSI/log,
@@ -469,10 +497,9 @@ class VictimGUI(tk.Tk):
             return 0
         try:
             if os.name == "nt":
-                out = subprocess.run(["netstat", "-an", "-p", "tcp"],
-                                     capture_output=True, text=True, timeout=5).stdout
+                out = run_hidden(["netstat", "-an", "-p", "tcp"], timeout=5).stdout
             else:
-                out = subprocess.run(["ss", "-tan"], capture_output=True, text=True, timeout=5).stdout
+                out = run_hidden(["ss", "-tan"], timeout=5).stdout
             cnt = 0
             for line in out.splitlines():
                 if f":{port} " in line or f":{port}\t" in line or line.strip().endswith(f":{port}"):
@@ -499,14 +526,14 @@ class VictimGUI(tk.Tk):
             # gateway (harus 192.168.20.1 = Linux)
             try:
                 if os.name == "nt":
-                    out = subprocess.run(["ipconfig"], capture_output=True, text=True, timeout=6).stdout
+                    out = run_hidden(["ipconfig"], timeout=6).stdout
                     gw = ""
                     for line in out.splitlines():
                         if "Gateway" in line and "." in line.split(":")[-1]:
                             gw = line.split(":")[-1].strip()
                     info.append(f"Gateway  : {gw or '?'}")
                 else:
-                    out = subprocess.run(["ip", "route"], capture_output=True, text=True, timeout=6).stdout
+                    out = run_hidden(["ip", "route"], timeout=6).stdout
                     gw = next((l.split()[2] for l in out.splitlines() if l.startswith("default")), "?")
                     info.append(f"Gateway  : {gw}")
             except Exception:
@@ -524,7 +551,7 @@ class VictimGUI(tk.Tk):
             self.log_q.put(("INFO", f"[firewall] {label}…"))
             for c in cmds:
                 try:
-                    r = subprocess.run(c, capture_output=True, text=True, timeout=15, shell=True)
+                    r = run_hidden(c, timeout=15, shell=True)
                     tag = "INFO" if r.returncode == 0 else "WARN"
                     self.log_q.put((tag, f"  $ {c}  -> rc={r.returncode} {r.stdout.strip()[:60]}"))
                 except Exception as exc:
