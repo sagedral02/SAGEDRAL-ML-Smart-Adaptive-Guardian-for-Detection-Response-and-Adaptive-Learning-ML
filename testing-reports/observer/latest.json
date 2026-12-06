@@ -1,1 +1,1 @@
-{"ts":"2026-12-06T00:43:27Z","cycle":1907,"verdict":"HEALTHY","ok":18,"fail":0,"skip":0,"faults":[],"host":"gaio-Aspire-A515-56","lan":"enxc817f57cadc8","victim_ip":"192.168.20.50","router_ip":"10.10.10.2"}
+{"ts":"2026-12-06T00:59:13Z","cycle":45,"verdict":"DEGRADED","ok":18,"fail":1,"skip":0,"faults":["SAGEDRAL:api-status"],"host":"gaio-Aspire-A515-56","lan":"enxc817f57cadc8","victim_ip":"192.168.20.50","router_ip":"10.10.10.2"}

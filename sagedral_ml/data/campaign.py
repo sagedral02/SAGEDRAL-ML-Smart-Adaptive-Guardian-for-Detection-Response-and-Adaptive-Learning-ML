@@ -391,7 +391,13 @@ class CampaignManager:
                     self._skip("ambiguous" if in_window else "not_lab")
                     continue
                 day = time.strftime("%Y%m%d", time.localtime(float(flow.start_time)))
-                per_day = self._day_counts.setdefault(day, self._existing_day_counts(camp["id"], day))
+                per_day = self._day_counts.get(day)
+                if per_day is None:
+                    # Recount from disk ONCE per day (after a restart). NOT
+                    # setdefault(day, recount()): that evaluates the recount for
+                    # every flow, re-reading the whole day's CSV under the lock
+                    # and starving the API thread (dashboard hung, 2026-12-06).
+                    per_day = self._day_counts[day] = self._existing_day_counts(camp["id"], day)
                 if per_day.get(label, 0) >= self.max_rows_per_class_per_day:
                     self._skip("capped")
                     continue

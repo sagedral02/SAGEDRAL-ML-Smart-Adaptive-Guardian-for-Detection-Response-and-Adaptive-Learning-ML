@@ -10,7 +10,8 @@
 # dan (bila ada) restart service sagedral-ml + observer => LANGSUNG SIAP UJI.
 #
 # Variabel (override via env):
-#   WAN=enp1s0                 uplink ke modem
+#   WAN=auto                   uplink internet = interface rute default aktif
+#                              (modem enp1s0, atau hotspot wlp2s0 bila modem mati); WAN=enp1s0 untuk memaksa
 #   LAN=<auto enx*>            dongle USB = trunk ke MikroTik ether1
 #   VIF88=vlan88 VIF20=vlan20  nama sub-interface VLAN (id 88 / id 20)
 #   VICTIM_MAC=aa:bb:..        reservasi DHCP victim -> 192.168.20.50
@@ -21,7 +22,12 @@
 set -uo pipefail
 
 ACTION="${1:-check}"
-WAN="${WAN:-enp1s0}"
+detect_wan() {  # interface rute default aktif (metric terkecil), bukan interface lab/docker
+    ip -4 route show default 2>/dev/null | awk '{d="";m=0;for(i=1;i<=NF;i++){if($i=="dev")d=$(i+1);if($i=="metric")m=$(i+1)}; if(d!="")print m, d}' \
+        | grep -Ev ' (vlan[0-9]+|enx[0-9a-f]+|br-[0-9a-f]+|docker[0-9]*|veth.*)$' | sort -n | awk 'NR==1{print $2}'
+}
+WAN="${WAN:-auto}"
+if [[ "${WAN}" == "auto" ]]; then WAN="$(detect_wan)"; WAN="${WAN:-enp1s0}"; fi
 LAN="${LAN:-$(ls /sys/class/net | grep -m1 '^enx' || true)}"
 VIF88="${VIF88:-vlan88}"; VIF20="${VIF20:-vlan20}"
 VLAN88_ID=88; VLAN20_ID=20

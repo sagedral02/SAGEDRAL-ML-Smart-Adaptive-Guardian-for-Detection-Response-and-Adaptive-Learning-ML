@@ -296,3 +296,17 @@ def test_management_network_is_normal_by_default(tmp_path):
     mgr = CampaignManager(str(tmp_path / "c"), clock=Clock())
     mgr.start("mgmt", 600)
     assert mgr.label_for("10.10.10.2", "10.10.10.1", mgr._clock.t + 1) == "NORMAL"
+
+
+def test_day_counts_recounted_once_not_per_flow(tmp_path, monkeypatch):
+    """Regression: setdefault(day, recount()) re-read the day's CSV for EVERY flow."""
+    clock = Clock()
+    mgr = CampaignManager(str(tmp_path / "c"), clock=clock)
+    mgr.start("perf", 3600)
+    calls = []
+    original = mgr._existing_day_counts
+    monkeypatch.setattr(mgr, "_existing_day_counts", lambda cid, day: calls.append(day) or original(cid, day))
+    t = clock.t
+    for batch in range(5):
+        mgr.record_flows([FakeFlow(ATTACKER, VICTIM, t + batch * 10 + i) for i in range(50)])
+    assert len(calls) == 1

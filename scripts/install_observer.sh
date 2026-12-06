@@ -22,7 +22,7 @@ say() { echo "[observer] $*"; }
 [[ $EUID -eq 0 ]] || { echo "Jalankan dengan sudo." >&2; exit 1; }
 
 # --- auto-deteksi interface (boleh override lewat env saat memanggil) ---
-WAN="${WAN:-enp1s0}"
+WAN="${WAN:-auto}"   # auto = ikuti rute default (modem / hotspot)
 LAN="${LAN:-$(ls /sys/class/net 2>/dev/null | grep -m1 '^enx' || true)}"
 LAN="${LAN:-enxc8}"
 VIF88="${VIF88:-vlan88}"
