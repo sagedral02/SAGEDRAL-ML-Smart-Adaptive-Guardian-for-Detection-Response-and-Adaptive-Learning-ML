@@ -509,10 +509,14 @@ def train_models(dataset_path, output_dir, validation_split=0.2, max_rows_per_cl
     sample_weights, weight_info = priority_sample_weights(y_train.to_numpy(), train_is_lab.to_numpy(), priority_weight_fraction, priority_max_weight)
     if weight_info:
         logger.info("Lab (priority) sample weights per class: %s", weight_info)
-    anomaly = _fit(LGBMClassifier(n_estimators=100, learning_rate=0.05, num_leaves=31, random_state=42, verbosity=-1), X_train, binary_train, sample_weights)
+    # RC2: with every class capped at max_rows_per_class the binary task is
+    # ~6:1 attack:NORMAL, so an UNWEIGHTED model predicts "attack" by default
+    # and flags ~30% of NORMAL as attacks (FPR 0.31, which the 0.05 quality
+    # gate can never clear -> adaptive retrain frozen). Balanced class weights
+    # restore NORMAL's voice and drive the false-positive rate down.
+    anomaly = _fit(LGBMClassifier(n_estimators=100, learning_rate=0.05, num_leaves=31, random_state=42, verbosity=-1, class_weight="balanced"), X_train, binary_train, sample_weights)
     # F-015: rare classes (Botnet ~2k, Infiltration 36 rows vs ~100k NORMAL)
-    # were swamped; balanced weights make each class count equally. The
-    # binary anomaly stage stays unweighted so NORMAL false positives do not rise.
+    # were swamped; balanced weights make each class count equally.
     classifier = _fit(LGBMClassifier(n_estimators=100, learning_rate=0.05, num_leaves=31, random_state=42, verbosity=-1, class_weight="balanced"), X_train, y_train, sample_weights)
     anomaly_pred = anomaly.predict(X_val)
     anomaly_accuracy = float(accuracy_score(binary_val, anomaly_pred))

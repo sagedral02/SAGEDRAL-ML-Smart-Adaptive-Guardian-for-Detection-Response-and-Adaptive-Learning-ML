@@ -212,15 +212,19 @@ class DecisionEngine:
         # Determine attack type. A low-confidence ML class must not rename a
         # signature/behaviour finding (F-008: an ICMP flow flagged by BEH-004
         # was stored as "BruteForce" because the ML class won at score 0.23).
-        ml_named = bool(
-            ml_result.attack_class
-            and ml_result.attack_class != "NORMAL"
-            and (ml_result.anomaly_score >= self.alert_threshold or not sig_result.attack_types)
-        )
-        if ml_named:
+        # RC3: the ML multiclass head is unreliable on out-of-distribution
+        # traffic — one HTTP flood was relabelled across seven classes
+        # (DoS_Slowloris/Infiltration/PortScan/WebAttack...). So the
+        # signature/behaviour label wins whenever a rule fired; ML names the
+        # finding only when no rule did, or when it agrees with the rule.
+        ml_attack = bool(ml_result.attack_class and ml_result.attack_class != "NORMAL")
+        if sig_result.attack_types:
+            if ml_attack and ml_result.attack_class in sig_result.attack_types:
+                attack_type = ml_result.attack_class
+            else:
+                attack_type = sig_result.attack_types[0]
+        elif ml_attack:
             attack_type = ml_result.attack_class
-        elif sig_result.attack_types:
-            attack_type = sig_result.attack_types[0]
         else:
             attack_type = "Anomaly_Traffic"
 
@@ -284,14 +288,14 @@ class DecisionEngine:
             and ml_result.attack_class
             and ml_result.attack_class != "NORMAL"
         ):
-            # Standalone ML attack. A model trained only on synthetic data is
-            # not trusted to block on its own when corroboration is required.
+            # Standalone ML attack (no signature/behaviour rule fired). RC4:
+            # the source of a single anomalous flow may be spoofed, and the ML
+            # anomaly head over-fires on out-of-distribution flows — random-
+            # source floods (S3/S5) filled the blocklist with ~1100 fake IPs
+            # this way. Block only when a signature/behaviour rule corroborates
+            # the source (per-source/per-dst correlation); otherwise alert.
             is_threat = True
-            action = (
-                "ALERT"
-                if self.require_corroboration and not _ml_model_trusted(ml_result)
-                else "BLOCK"
-            )
+            action = "BLOCK" if sig_result.matched else "ALERT"
         elif not is_classified_normal and (
             final_score >= self.alert_threshold
             or (
