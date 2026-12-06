@@ -71,6 +71,27 @@ import ssh_diag  # noqa: E402
 APP_TITLE = "SAGEDRAL-ML — Attacker Console"
 DEFAULT_TARGET = "192.168.20.50"
 
+
+def _apply_window_icon(win):
+    """Ganti ikon default Tkinter (bulu biru) dengan ikon SAGEDRAL.
+    Mencari sagedral.ico / sagedral.png di payload exe beku (PyInstaller,
+    sys._MEIPASS) atau di sebelah skrip. Aman: diam bila ikon tak ada."""
+    base = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
+    ico = os.path.join(base, "sagedral.ico")
+    png = os.path.join(base, "sagedral.png")
+    try:
+        if os.path.isfile(ico):
+            win.iconbitmap(default=ico)
+    except Exception:
+        pass
+    try:
+        if os.path.isfile(png):
+            img = tk.PhotoImage(file=png)
+            win.iconphoto(True, img)
+            win._icon_img = img  # tahan referensi agar tak di-GC
+    except Exception:
+        pass
+
 # ---------------------------------------------------------------------------
 # Scapy dimuat malas (lazy) supaya GUI tetap terbuka walau scapy belum ada.
 # ---------------------------------------------------------------------------
@@ -1157,6 +1178,7 @@ class AttackerGUI(tk.Tk):
         self.title(APP_TITLE)
         self.geometry("1100x760")
         self.minsize(960, 660)
+        _apply_window_icon(self)
 
         self._log_q: "queue.Queue[str]" = queue.Queue()
         self._stop_event = threading.Event()
@@ -1169,6 +1191,9 @@ class AttackerGUI(tk.Tk):
         self._camp_server_active = False
         self._diag_q: "queue.Queue[str]" = queue.Queue()
         self._last_scn_run: dict | None = None
+        self.theme_name = "dark"
+        self._wheel_canvases: list = []
+        self._raw_messages: list = []
 
         self._build_style()
         self._build_header()
@@ -1189,54 +1214,277 @@ class AttackerGUI(tk.Tk):
         self.after(1200, self._auto_init_ssh_token)
         self.after(3000, self._camp_poll_status)
 
+    # ---- scrollable side panel (avoids buttons being clipped when the
+    # window is small/maximized on a short screen and content is taller
+    # than the visible area) ----
+    def _make_scrollable_panel(self, parent, style="Card.TFrame", width=300):
+        """Return (container, inner) where inner is a Card-styled frame that
+        scrolls vertically if its content grows taller than the available
+        space. Pack the returned container with side='left', fill='y' as
+        usual; add widgets as children of the returned inner frame.
+
+        This prevents buttons/controls at the bottom of a tall side panel
+        from being clipped off-screen when the window is shorter than the
+        panel's natural content height (e.g. a maximized window on a
+        low-resolution display)."""
+        container = ttk.Frame(parent, style=style, width=width)
+        container.pack_propagate(False)
+        canvas = tk.Canvas(container, bg=self._panel_bg(style), highlightthickness=0,
+                           bd=0, width=width)
+        self._wheel_canvases.append(canvas)
+        vscroll = ttk.Scrollbar(container, orient="vertical", command=canvas.yview)
+        inner = ttk.Frame(canvas, style=style)
+
+        inner_id = canvas.create_window((0, 0), window=inner, anchor="nw")
+        canvas.configure(yscrollcommand=vscroll.set)
+
+        def _on_inner_configure(_event=None):
+            canvas.configure(scrollregion=canvas.bbox("all"))
+            # keep inner frame width in sync with the canvas (so fill="x"
+            # children stretch like they would in a normal pack layout)
+            canvas.itemconfig(inner_id, width=canvas.winfo_width())
+
+        def _on_canvas_configure(event):
+            canvas.itemconfig(inner_id, width=event.width)
+
+        inner.bind("<Configure>", _on_inner_configure)
+        canvas.bind("<Configure>", _on_canvas_configure)
+
+        # Bind the wheel directly on the canvas + every descendant widget
+        # (once, at creation time) instead of toggling bind_all() on every
+        # <Enter>/<Leave> — that previous approach rebound/unbound the
+        # global handler each time the mouse crossed a widget boundary
+        # while scrolling, which made the scroll feel stuck/laggy.
+        self._bind_wheel_recursive(canvas, canvas)
+
+        canvas.pack(side="left", fill="both", expand=True)
+        vscroll.pack(side="right", fill="y")
+        # Remember the canvas so callers can (re-)bind the wheel on the
+        # inner frame's children once all of them have been created.
+        inner._wheel_canvas = canvas
+        return container, inner
+
+    def _finish_scrollable_panel(self, inner):
+        """Call once after all widgets have been added to an inner panel
+        returned by _make_scrollable_panel(), so mouse-wheel scrolling works
+        over every control inside it (entries, checkboxes, buttons, ...)."""
+        canvas = getattr(inner, "_wheel_canvas", None)
+        if canvas is not None:
+            self._bind_wheel_recursive(inner, canvas)
+
+    def _bind_wheel_recursive(self, widget, canvas):
+        widget.bind("<MouseWheel>", lambda e, c=canvas: self._scroll_canvas(c, e), add="+")
+        widget.bind("<Button-4>", lambda e, c=canvas: self._scroll_canvas(c, e), add="+")
+        widget.bind("<Button-5>", lambda e, c=canvas: self._scroll_canvas(c, e), add="+")
+        for child in widget.winfo_children():
+            self._bind_wheel_recursive(child, canvas)
+
+    @staticmethod
+    def _scroll_canvas(canvas, event):
+        if getattr(event, "num", None) == 5 or getattr(event, "delta", 0) < 0:
+            canvas.yview_scroll(1, "units")
+        else:
+            canvas.yview_scroll(-1, "units")
+
+    def _panel_bg(self, style):
+        return self.theme["card"] if style == "Card.TFrame" else self.theme["bg"]
+
+    # ---- theming (dark / light toggle) ----
+    THEMES = {
+        "dark": dict(
+            bg="#0f1420", card="#161c2c", card_hi="#1d2538",
+            fg="#c9d4e3", fg_dim="#7f8ca3", fg_strong="#e8eef7",
+            accent="#3d7eff", accent_hover="#5a93ff", accent_fg="#f5f8ff",
+            field_bg="#0b0f17", border="#2a3348",
+            log_bg="#0b0f17", log_fg="#d6e2f0", msg_fg="#8fd19e",
+            tag_attack="#ff8a8a", tag_warn="#ffd27f", tag_info="#8fd19e",
+        ),
+        "light": dict(
+            bg="#eef1f7", card="#ffffff", card_hi="#e4e9f5",
+            fg="#1d2433", fg_dim="#5b6478", fg_strong="#10131c",
+            accent="#2f5fd6", accent_hover="#4a76e0", accent_fg="#ffffff",
+            field_bg="#ffffff", border="#c6cde0",
+            log_bg="#ffffff", log_fg="#1d2433", msg_fg="#1a7a3c",
+            tag_attack="#c23b3b", tag_warn="#a9700a", tag_info="#1a7a3c",
+        ),
+    }
+
+    def _theme_icon(self):
+        return "☀" if self.theme_name == "dark" else "🌙"
+
+    def _toggle_theme(self):
+        self.theme_name = "light" if self.theme_name == "dark" else "dark"
+        self._build_style()
+        self.theme_btn.config(text=self._theme_icon())
+        self._restyle_raw_widgets()
+
+    def _restyle_raw_widgets(self):
+        """Re-color the handful of plain tk widgets (ScrolledText, Message,
+        Canvas) that ttk.Style cannot reach, so the toggle covers the whole
+        window, not just ttk-themed controls."""
+        t = self.theme
+        for widget in (getattr(self, "log", None), getattr(self, "camp_log", None),
+                      getattr(self, "diag_log", None)):
+            if widget is not None:
+                widget.configure(bg=t["log_bg"], fg=t["log_fg"], insertbackground=t["log_fg"])
+                widget.tag_config("ATTACK", foreground=t["tag_attack"])
+                widget.tag_config("WARN", foreground=t["tag_warn"])
+                widget.tag_config("INFO", foreground=t["tag_info"])
+        for widget in (getattr(self, "expect_lbl", None), getattr(self, "camp_status", None)):
+            if widget is not None:
+                widget.configure(bg=t["card"], fg=t["msg_fg"])
+        for canvas in getattr(self, "_wheel_canvases", []):
+            try:
+                canvas.configure(bg=t["card"])
+            except tk.TclError:
+                pass
+        for msg in getattr(self, "_raw_messages", []):
+            try:
+                msg.configure(bg=t["card"], fg=t["msg_fg"])
+            except tk.TclError:
+                pass
+
     # ---- styling ----
     def _build_style(self):
-        self.configure(bg="#0f1420")
+        self.theme = self.THEMES[self.theme_name]
+        t = self.theme
+        BG, CARD, CARD_HI = t["bg"], t["card"], t["card_hi"]
+        FG, FG_DIM = t["fg"], t["fg_dim"]
+        ACCENT = t["accent"]
+        FIELD_BG, BORDER = t["field_bg"], t["border"]
+        self.configure(bg=BG)
         style = ttk.Style(self)
         try:
             style.theme_use("clam")
         except tk.TclError:
             pass
-        style.configure("TFrame", background="#0f1420")
-        style.configure("Card.TFrame", background="#161c2c")
-        style.configure("TLabel", background="#0f1420", foreground="#c9d4e3")
-        style.configure("Card.TLabel", background="#161c2c", foreground="#c9d4e3")
-        style.configure("H.TLabel", background="#0f1420", foreground="#e8eef7",
+
+        style.configure(".", background=BG, foreground=FG, font=("Segoe UI", 10),
+                        borderwidth=0, focuscolor=ACCENT)
+        style.configure("TFrame", background=BG)
+        style.configure("Card.TFrame", background=CARD)
+        style.configure("TLabel", background=BG, foreground=FG)
+        style.configure("Card.TLabel", background=CARD, foreground=FG)
+        style.configure("H.TLabel", background=BG, foreground=t["fg_strong"],
                         font=("Segoe UI", 15, "bold"))
-        style.configure("Sub.TLabel", background="#0f1420", foreground="#7f8ca3",
+        style.configure("Sub.TLabel", background=BG, foreground=FG_DIM,
                         font=("Segoe UI", 9))
-        style.configure("TButton", font=("Segoe UI", 10))
-        style.configure("Go.TButton", font=("Segoe UI", 11, "bold"))
+
+        # Buttons
+        style.configure("TButton", font=("Segoe UI", 10), background=CARD_HI,
+                        foreground=FG, bordercolor=BORDER, lightcolor=CARD_HI,
+                        darkcolor=CARD_HI, focusthickness=1, padding=6)
+        style.map("TButton",
+                  background=[("active", t["accent_hover"]), ("disabled", CARD)],
+                  foreground=[("disabled", FG_DIM)])
+        style.configure("Go.TButton", font=("Segoe UI", 11, "bold"),
+                        background=ACCENT, foreground=t["accent_fg"], padding=8)
+        style.map("Go.TButton",
+                  background=[("active", t["accent_hover"]), ("disabled", CARD_HI)],
+                  foreground=[("disabled", FG_DIM)])
+
+        # Entries / combobox
+        style.configure("TEntry", fieldbackground=FIELD_BG, background=FIELD_BG,
+                        foreground=FG, insertcolor=FG, bordercolor=BORDER,
+                        lightcolor=BORDER, darkcolor=BORDER, padding=4)
+        style.map("TEntry", bordercolor=[("focus", ACCENT)])
+        style.configure("TCombobox", fieldbackground=FIELD_BG, background=CARD_HI,
+                        foreground=FG, arrowcolor=FG, bordercolor=BORDER,
+                        lightcolor=BORDER, darkcolor=BORDER, padding=4)
+        style.map("TCombobox",
+                  fieldbackground=[("readonly", FIELD_BG)],
+                  foreground=[("readonly", FG)],
+                  background=[("active", t["accent_hover"])])
+        self.option_add("*TCombobox*Listbox.background", FIELD_BG)
+        self.option_add("*TCombobox*Listbox.foreground", FG)
+        self.option_add("*TCombobox*Listbox.selectBackground", ACCENT)
+        self.option_add("*TCombobox*Listbox.selectForeground", t["accent_fg"])
+
+        # Check / radio buttons
+        style.configure("TCheckbutton", background=BG, foreground=FG,
+                        focuscolor=BG, padding=3)
+        style.map("TCheckbutton", background=[("active", BG)],
+                  foreground=[("disabled", FG_DIM)])
+        style.configure("Card.TCheckbutton", background=CARD, foreground=FG,
+                        focuscolor=CARD, padding=3)
+        style.map("Card.TCheckbutton", background=[("active", CARD)])
+        style.configure("TRadiobutton", background=CARD, foreground=FG,
+                        focuscolor=CARD, padding=3)
+        style.map("TRadiobutton", background=[("active", CARD)],
+                  foreground=[("selected", t["fg_strong"])])
+        style.configure("Card.TRadiobutton", background=CARD, foreground=FG,
+                        focuscolor=CARD, padding=3)
+        style.map("Card.TRadiobutton", background=[("active", CARD)],
+                  foreground=[("selected", t["fg_strong"])])
+
+        # Notebook (tabs)
+        style.configure("TNotebook", background=BG, borderwidth=0, tabmargins=(4, 6, 4, 0))
+        style.configure("TNotebook.Tab", background=CARD, foreground=FG_DIM,
+                        padding=(14, 8), font=("Segoe UI", 10, "bold"), borderwidth=0)
+        style.map("TNotebook.Tab",
+                  background=[("selected", ACCENT), ("active", CARD_HI)],
+                  foreground=[("selected", t["accent_fg"]), ("active", FG)])
+
+        # Separator / scrollbar / progressbar
+        style.configure("TSeparator", background=BORDER)
+        style.configure("TScrollbar", background=CARD_HI, troughcolor=BG,
+                        bordercolor=BG, arrowcolor=FG_DIM, gripcount=0)
+        style.map("TScrollbar", background=[("active", ACCENT)])
+        style.configure("TPanedwindow", background=BG)
 
     # ---- header ----
     def _build_header(self):
         top = ttk.Frame(self)
         top.pack(fill="x", padx=14, pady=(12, 6))
         ttk.Label(top, text="⚔  SAGEDRAL-ML · Attacker Console", style="H.TLabel").pack(side="left")
+        self.theme_btn = ttk.Button(top, text=self._theme_icon(), width=3,
+                                    command=self._toggle_theme)
+        self.theme_btn.pack(side="right", padx=(10, 0))
         self.preflight_lbl = ttk.Label(top, text="", style="Sub.TLabel")
         self.preflight_lbl.pack(side="right")
 
-        bar = ttk.Frame(self)
-        bar.pack(fill="x", padx=14, pady=(0, 8))
-        ttk.Label(bar, text="Target (victim):").pack(side="left")
+        # Variabel global dipakai lintas-tab (target serangan & host SSH
+        # Linux); kontrolnya sendiri sekarang ada di tab masing-masing
+        # (Skenario untuk target/ping, Diagnostik SSH untuk koneksi SSH)
+        # supaya hasilnya langsung terlihat tanpa pindah tab.
         self.target_var = tk.StringVar(value=DEFAULT_TARGET)
-        ttk.Entry(bar, textvariable=self.target_var, width=16).pack(side="left", padx=(6, 12))
-        ttk.Button(bar, text="Ping target", command=self._ping_target).pack(side="left")
-        ttk.Button(bar, text="Cek Npcap/scapy", command=self._check_scapy).pack(side="left", padx=6)
-        ttk.Label(bar, text="SSH Linux:").pack(side="left", padx=(14, 4))
         self.ssh_var = tk.StringVar(value=ssh_diag.DEFAULT_SSH_TARGET)
-        ttk.Entry(bar, textvariable=self.ssh_var, width=20).pack(side="left", padx=(0, 6))
-        ttk.Button(bar, text="Tes SSH", command=self._test_ssh_btn).pack(side="left")
         self.auto_ssh_var = tk.BooleanVar(value=True)
-        ttk.Checkbutton(bar, text="Auto-konfirmasi SSH", variable=self.auto_ssh_var).pack(side="left", padx=(10, 0))
+        # Login SSH "cuma pakai password" supaya laptop attacker mana pun bisa
+        # konek tanpa daftar SSH key dulu. Kosong -> jatuh ke SSH key/agent.
+        self.ssh_pass_var = tk.StringVar(value=os.environ.get("SAGEDRAL_SSH_PASS", ""))
+        self.sudo_pass_var = tk.StringVar(value=os.environ.get("SAGEDRAL_SUDO_PASS", ""))
+        # Setiap kali field diubah, dorong ke ssh_diag -> dipakai SEMUA panggilan
+        # SSH (skenario, kampanye, diagnostik) tanpa perlu ubah tiap call site.
+        self.ssh_pass_var.trace_add("write", self._sync_ssh_credentials)
+        self.sudo_pass_var.trace_add("write", self._sync_ssh_credentials)
+        self._sync_ssh_credentials()
+
+    def _sync_ssh_credentials(self, *_):
+        ssh_diag.set_credentials(
+            password=self.ssh_pass_var.get(),
+            sudo_password=self.sudo_pass_var.get(),
+        )
 
     # ---- body: left scenarios + params, right log ----
     def _build_body(self, parent):
+        top_bar = ttk.Frame(parent, style="Card.TFrame")
+        top_bar.pack(fill="x", padx=6, pady=(6, 0))
+        ttk.Label(top_bar, text="Target (victim):", style="Card.TLabel").pack(
+            side="left", padx=(10, 4), pady=8)
+        ttk.Entry(top_bar, textvariable=self.target_var, width=16).pack(side="left", padx=(0, 10))
+        ttk.Button(top_bar, text="Ping target", command=self._ping_target).pack(side="left")
+        ttk.Button(top_bar, text="Cek Npcap/scapy", command=self._check_scapy).pack(
+            side="left", padx=6)
+        ttk.Checkbutton(top_bar, text="Auto-konfirmasi via SSH setelah serangan",
+                        variable=self.auto_ssh_var, style="Card.TCheckbutton").pack(
+                        side="left", padx=(10, 0))
+
         body = ttk.Frame(parent)
         body.pack(fill="both", expand=True, padx=6, pady=6)
 
-        left = ttk.Frame(body, style="Card.TFrame")
-        left.pack(side="left", fill="y", padx=(0, 10))
+        left_container, left = self._make_scrollable_panel(body, width=320)
+        left_container.pack(side="left", fill="y", padx=(0, 10))
 
         ttk.Label(left, text="Skenario Serangan", style="Card.TLabel",
                   font=("Segoe UI", 11, "bold")).pack(anchor="w", padx=12, pady=(10, 4))
@@ -1272,8 +1520,8 @@ class AttackerGUI(tk.Tk):
         exp.pack(fill="x", pady=(0, 8))
         ttk.Label(exp, text="🛡  Harapan Deteksi (sisi defense)", style="Card.TLabel",
                   font=("Segoe UI", 10, "bold")).pack(anchor="w", padx=12, pady=(8, 2))
-        self.expect_lbl = tk.Message(exp, width=560, text="", bg="#161c2c",
-                                     fg="#8fd19e", font=("Segoe UI", 9))
+        self.expect_lbl = tk.Message(exp, width=560, text="", bg=self.theme["card"],
+                                     fg=self.theme["msg_fg"], font=("Segoe UI", 9))
         self.expect_lbl.pack(anchor="w", padx=12, pady=(0, 10), fill="x")
 
         logwrap = ttk.Frame(right, style="Card.TFrame")
@@ -1287,18 +1535,20 @@ class AttackerGUI(tk.Tk):
         ttk.Label(head, textvariable=self.status_var, style="Card.TLabel").pack(side="right")
 
         self.log = scrolledtext.ScrolledText(
-            logwrap, bg="#0b0f17", fg="#d6e2f0", insertbackground="#d6e2f0",
+            logwrap, bg=self.theme["log_bg"], fg=self.theme["log_fg"],
+            insertbackground=self.theme["log_fg"],
             font=("Consolas", 9), relief="flat", wrap="word")
         self.log.pack(fill="both", expand=True, padx=8, pady=(0, 8))
         self._append("Siap. Pilih skenario, atur parameter, lalu JALANKAN.\n"
                      "Target default = victim 192.168.20.50. Jalankan sebagai Administrator.\n")
+        self._finish_scrollable_panel(left)
 
     # ---- campaign tab ----
     def _build_campaign(self, parent):
         wrap = ttk.Frame(parent)
         wrap.pack(fill="both", expand=True, padx=6, pady=6)
-        left = ttk.Frame(wrap, style="Card.TFrame")
-        left.pack(side="left", fill="y", padx=(0, 10))
+        left_container, left = self._make_scrollable_panel(wrap, width=360)
+        left_container.pack(side="left", fill="y", padx=(0, 10))
 
         def row(label, var, width=22):
             r = ttk.Frame(left, style="Card.TFrame")
@@ -1350,11 +1600,13 @@ class AttackerGUI(tk.Tk):
         self.camp_classes = {}
         for i, cls in enumerate(ATTACK_CLASSES):
             var = tk.BooleanVar(value=True)
-            ttk.Checkbutton(grid, text=cls, variable=var).grid(row=i // 2, column=i % 2, sticky="w", padx=4)
+            ttk.Checkbutton(grid, text=cls, variable=var, style="Card.TCheckbutton").grid(
+                row=i // 2, column=i % 2, sticky="w", padx=4)
             self.camp_classes[cls] = var
         self.camp_scapy = tk.BooleanVar(value=_load_scapy() and _is_admin())
         ttk.Checkbutton(left, text="Pakai varian spoofed (scapy+Npcap, Administrator)",
-                        variable=self.camp_scapy).pack(anchor="w", padx=12, pady=(4, 0))
+                        variable=self.camp_scapy, style="Card.TCheckbutton").pack(
+                        anchor="w", padx=12, pady=(4, 0))
 
         btns = ttk.Frame(left, style="Card.TFrame")
         btns.pack(fill="x", padx=12, pady=(10, 12))
@@ -1373,17 +1625,19 @@ class AttackerGUI(tk.Tk):
         stat.pack(fill="x", pady=(0, 8))
         ttk.Label(stat, text="📊  Status kampanye (dari Linux)", style="Card.TLabel",
                   font=("Segoe UI", 10, "bold")).pack(anchor="w", padx=12, pady=(8, 2))
-        self.camp_status = tk.Message(stat, width=600, text="belum terhubung", bg="#161c2c",
-                                      fg="#8fd19e", font=("Consolas", 9))
+        self.camp_status = tk.Message(stat, width=600, text="belum terhubung", bg=self.theme["card"],
+                                      fg=self.theme["msg_fg"], font=("Consolas", 9))
         self.camp_status.pack(anchor="w", padx=12, pady=(0, 10), fill="x")
         self.camp_log = scrolledtext.ScrolledText(
-            right, bg="#0b0f17", fg="#d6e2f0", insertbackground="#d6e2f0",
+            right, bg=self.theme["log_bg"], fg=self.theme["log_fg"],
+            insertbackground=self.theme["log_fg"],
             font=("Consolas", 9), relief="flat", wrap="word")
         self.camp_log.pack(fill="both", expand=True)
         self.camp_log.insert("end", "Kampanye = trafik NORMAL (diam -> request normal -> diam ...)\n"
                              "diselingi serangan tiap kelas. Linux merekam & melabeli flow otomatis,\n"
                              "lalu model di-retrain sendiri tiap 24 jam. IP attacker sebaiknya ada di\n"
                              "[ips].whitelist agar tidak terblokir selama kampanye.\n")
+        self._finish_scrollable_panel(left)
 
     def _camp_api(self):
         return CampaignAPI(self.camp_url.get().strip(), self.camp_token.get().strip())
@@ -1545,6 +1799,12 @@ class AttackerGUI(tk.Tk):
             var = tk.StringVar(value=default)
             ttk.Entry(row, textvariable=var, width=16).pack(side="left")
             self._param_vars[pkey] = var
+        # Rebind the wheel only on the freshly (re)created param rows —
+        # rebinding the whole scrollable panel here would stack duplicate
+        # handlers on unchanged widgets every time the scenario changes.
+        canvas = getattr(self.param_frame.master, "_wheel_canvas", None)
+        if canvas is not None:
+            self._bind_wheel_recursive(self.param_frame, canvas)
 
     # ---- preflight / checks ----
     def _refresh_preflight(self):
@@ -1683,17 +1943,49 @@ class AttackerGUI(tk.Tk):
     def _build_diag(self, parent):
         wrap = ttk.Frame(parent)
         wrap.pack(fill="both", expand=True, padx=6, pady=6)
-        left = ttk.Frame(wrap, style="Card.TFrame")
-        left.pack(side="left", fill="y", padx=(0, 10))
+        left_container, left = self._make_scrollable_panel(wrap, width=340)
+        left_container.pack(side="left", fill="y", padx=(0, 10))
 
         ttk.Label(left, text="Diagnostik SSH -> Linux", style="Card.TLabel",
                   font=("Segoe UI", 11, "bold")).pack(anchor="w", padx=12, pady=(10, 4))
-        tk.Message(
-            left, width=290, bg="#161c2c", fg="#8fd19e", font=("Segoe UI", 8),
-            text="Sekali jalan di laptop Linux:\n  git pull && bash scripts/start_lab.sh\n\n"
-                 "Setelah itu tombol di bawah membaca DB, model, PSI drift, dan log langsung "
-                 "lewat SSH untuk memisahkan masalah Training Data vs Source Code."
-        ).pack(anchor="w", padx=12, pady=(0, 8))
+        ssh_bar = ttk.Frame(left, style="Card.TFrame")
+        ssh_bar.pack(fill="x", padx=12, pady=(0, 2))
+        ttk.Label(ssh_bar, text="SSH Linux:", style="Card.TLabel").pack(side="left")
+        ttk.Entry(ssh_bar, textvariable=self.ssh_var, width=20).pack(side="left", padx=(6, 6))
+        ttk.Button(ssh_bar, text="Tes SSH", command=self._test_ssh_btn).pack(side="left")
+
+        # Login via PASSWORD -> laptop mana pun bisa jadi attacker tanpa SSH key.
+        pass_bar = ttk.Frame(left, style="Card.TFrame")
+        pass_bar.pack(fill="x", padx=12, pady=(0, 2))
+        ttk.Label(pass_bar, text="Password:", style="Card.TLabel").pack(side="left")
+        self._ssh_pass_entry = ttk.Entry(
+            pass_bar, textvariable=self.ssh_pass_var, width=18, show="•")
+        self._ssh_pass_entry.pack(side="left", padx=(6, 6))
+        self._show_pass_var = tk.BooleanVar(value=False)
+        ttk.Checkbutton(
+            pass_bar, text="lihat", variable=self._show_pass_var,
+            style="Card.TCheckbutton",
+            command=lambda: self._ssh_pass_entry.configure(
+                show="" if self._show_pass_var.get() else "•"),
+        ).pack(side="left")
+
+        sudo_bar = ttk.Frame(left, style="Card.TFrame")
+        sudo_bar.pack(fill="x", padx=12, pady=(0, 6))
+        ttk.Label(sudo_bar, text="Password sudo:", style="Card.TLabel").pack(side="left")
+        ttk.Entry(sudo_bar, textvariable=self.sudo_pass_var, width=14, show="•").pack(
+            side="left", padx=(6, 6))
+        ttk.Label(sudo_bar, text="(kosong jika NOPASSWD)", style="Card.TLabel",
+                  font=("Segoe UI", 7)).pack(side="left")
+
+        diag_intro = tk.Message(
+            left, width=290, bg=self.theme["card"], fg=self.theme["msg_fg"], font=("Segoe UI", 8),
+            text="Login cukup pakai PASSWORD Linux (tanpa daftar SSH key) — isi field di atas,\n"
+                 "lalu klik 'Tes SSH'. Kosongkan password kalau laptop ini sudah punya SSH key.\n\n"
+                 "Sekali di laptop Linux: git pull && bash scripts/start_lab.sh (whitelist + sudo "
+                 "diagnostik). Tombol di bawah membaca DB, model, PSI drift, dan log lewat SSH."
+        )
+        diag_intro.pack(anchor="w", padx=12, pady=(0, 8))
+        self._raw_messages.append(diag_intro)
 
         actions = [
             ("🩺  Cek Kesehatan Full-Stack", self._diag_health),
@@ -1723,7 +2015,8 @@ class AttackerGUI(tk.Tk):
         ttk.Button(head, text="Bersihkan",
                    command=lambda: self.diag_log.delete("1.0", "end")).pack(side="right", padx=10)
         self.diag_log = scrolledtext.ScrolledText(
-            right, bg="#0b0f17", fg="#d6e2f0", insertbackground="#d6e2f0",
+            right, bg=self.theme["log_bg"], fg=self.theme["log_fg"],
+            insertbackground=self.theme["log_fg"],
             font=("Consolas", 9), relief="flat", wrap="word"
         )
         self.diag_log.pack(fill="both", expand=True, padx=8, pady=(0, 8))
@@ -1733,6 +2026,7 @@ class AttackerGUI(tk.Tk):
             "Jika baru pertama kali: di laptop Linux jalankan `git pull && bash scripts/start_lab.sh`,\n"
             "lalu klik 'Tes SSH' di atas atau salah satu tombol di kiri.\n"
         )
+        self._finish_scrollable_panel(left)
 
     def _dlog(self, text: str):
         self._diag_q.put(f"\n[{time.strftime('%H:%M:%S')}]\n{text}\n")

@@ -73,14 +73,153 @@ def clean_stale_known_host(host: str) -> None:
         pass
 
 
-def ssh_exec(
+# ---------------------------------------------------------------------------
+# KREDENSIAL SESI — supaya laptop attacker MANA PUN bisa konek "cuma pakai
+# password" tanpa harus mendaftarkan SSH key dulu.
+#
+#   • password      : password login SSH user Linux (mis. password `gaio`).
+#   • sudo_password : opsional, jika sudo di Linux BUKAN NOPASSWD. Default lab
+#                     memakai passwordless sudo (dipasang start_lab.sh), jadi
+#                     biasanya ini dibiarkan kosong.
+#
+# Diisi oleh attacker_gui.py (field password) atau env var untuk pemakaian CLI:
+#   set SAGEDRAL_SSH_PASS=...   &  (opsional) set SAGEDRAL_SUDO_PASS=...
+# Jika password kosong, koneksi otomatis jatuh ke SSH key / ssh-agent (perilaku
+# lama tetap jalan untuk laptop yang key-nya sudah terdaftar).
+# ---------------------------------------------------------------------------
+_CREDS: Dict[str, Optional[str]] = {
+    "password": os.environ.get("SAGEDRAL_SSH_PASS") or None,
+    "sudo_password": os.environ.get("SAGEDRAL_SUDO_PASS") or None,
+}
+
+
+def set_credentials(password: Optional[str] = None, sudo_password: Optional[str] = None) -> None:
+    """Simpan kredensial untuk seluruh panggilan SSH berikutnya di sesi ini.
+
+    String kosong dianggap "tidak ada" (jatuh ke SSH key / passwordless sudo).
+    """
+    _CREDS["password"] = (password or "").strip() or None
+    if sudo_password is not None:
+        _CREDS["sudo_password"] = sudo_password.strip() or None
+
+
+def get_sudo_password() -> Optional[str]:
+    return _CREDS.get("sudo_password")
+
+
+def _parse_target(ssh_target: str) -> Tuple[str, str, int]:
+    """'user@host[:port]' -> (user, host, port). Default user = pengguna OS."""
+    target = (ssh_target or DEFAULT_SSH_TARGET).strip()
+    user = os.environ.get("USERNAME") or os.environ.get("USER") or "root"
+    if "@" in target:
+        user, target = target.split("@", 1)
+    host, port = target, 22
+    if ":" in target:
+        host, port_s = target.rsplit(":", 1)
+        if port_s.isdigit():
+            port = int(port_s)
+    return user, host, port
+
+
+def _have_paramiko() -> bool:
+    try:
+        import paramiko  # noqa: F401
+        return True
+    except Exception:
+        return False
+
+
+def _paramiko_exec(
     ssh_target: str,
     remote_cmd: str,
-    stdin_text: Optional[str] = None,
-    timeout: float = 18.0,
+    stdin_text: Optional[str],
+    timeout: float,
 ) -> Tuple[int, str, str]:
-    """Jalankan perintah non-interaktif di Linux lewat OpenSSH; auto-perbaiki
-    known_hosts bila IP 192.168.88.1 dulunya menyimpan host key MikroTik lama."""
+    """Eksekusi via paramiko (pure-Python SSH). Mendukung login PASSWORD, lalu
+    jatuh ke SSH key / ssh-agent bila password tidak diisi. Host key diterima
+    otomatis (AutoAddPolicy) sehabis — sehingga tidak ada drama known_hosts."""
+    import paramiko
+
+    user, host, port = _parse_target(ssh_target)
+    password = _CREDS.get("password")
+    cli = paramiko.SSHClient()
+    cli.set_missing_host_key_policy(paramiko.AutoAddPolicy())
+    connect_timeout = min(timeout, 8.0)
+    try:
+        cli.connect(
+            hostname=host,
+            port=port,
+            username=user,
+            password=password,
+            # Kalau password dipakai, jangan paksa cari key; tapi tetap izinkan
+            # agent/key sebagai cadangan untuk laptop yang sudah terdaftar.
+            look_for_keys=True,
+            allow_agent=True,
+            timeout=connect_timeout,
+            auth_timeout=max(connect_timeout, 10.0),
+            banner_timeout=max(connect_timeout, 10.0),
+        )
+    except paramiko.AuthenticationException:
+        return 255, "", (
+            f"Autentikasi SSH ke {user}@{host} DITOLAK. Isi password Linux yang benar "
+            "di field 'Password' (atau daftarkan SSH key). "
+        )
+    except paramiko.SSHException as exc:
+        return 255, "", f"Gagal membuka koneksi SSH ke {host}:{port}: {exc}"
+    except OSError as exc:
+        return 124, "", (
+            f"Tidak bisa menjangkau {host}:{port} ({exc}). Pastikan kabel lab terpasang "
+            "dan IP attacker tidak sedang diblokir IPS."
+        )
+
+    try:
+        chan = cli.get_transport().open_session(timeout=connect_timeout)
+        chan.settimeout(timeout)
+        chan.exec_command(remote_cmd)
+        if stdin_text is not None:
+            chan.sendall(stdin_text.encode("utf-8"))
+        chan.shutdown_write()
+
+        out_parts: List[bytes] = []
+        err_parts: List[bytes] = []
+        deadline = time.monotonic() + timeout
+        while True:
+            while chan.recv_ready():
+                out_parts.append(chan.recv(65536))
+            while chan.recv_stderr_ready():
+                err_parts.append(chan.recv_stderr(65536))
+            if chan.exit_status_ready() and not chan.recv_ready() and not chan.recv_stderr_ready():
+                break
+            if time.monotonic() > deadline:
+                chan.close()
+                return 124, "", f"SSH timeout ke {host} ({timeout:.0f}s)."
+            time.sleep(0.02)
+        # Kuras sisa buffer setelah proses selesai.
+        while chan.recv_ready():
+            out_parts.append(chan.recv(65536))
+        while chan.recv_stderr_ready():
+            err_parts.append(chan.recv_stderr(65536))
+
+        rc = chan.recv_exit_status()
+        out = b"".join(out_parts).decode("utf-8", "replace")
+        err = b"".join(err_parts).decode("utf-8", "replace")
+        return rc, out, err
+    finally:
+        try:
+            cli.close()
+        except Exception:
+            pass
+
+
+def _openssh_exec(
+    ssh_target: str,
+    remote_cmd: str,
+    stdin_text: Optional[str],
+    timeout: float,
+) -> Tuple[int, str, str]:
+    """Cadangan bila paramiko tidak tersedia: OpenSSH bawaan Windows. Hanya bisa
+    key-based (BatchMode) karena jendela .exe tidak punya console untuk mengetik
+    password — makanya paramiko jadi jalur utama untuk login via password."""
     target = (ssh_target or DEFAULT_SSH_TARGET).strip()
     base_cmd = [
         "ssh",
@@ -104,7 +243,7 @@ def ssh_exec(
                 creationflags=creationflags,
             )
         except FileNotFoundError:
-            return 127, "", "OpenSSH client (ssh.exe) tidak ditemukan di Windows."
+            return 127, "", "OpenSSH client (ssh.exe) tidak ditemukan dan paramiko tidak terpasang."
         except subprocess.TimeoutExpired:
             return 124, "", (
                 f"SSH timeout ke {target} ({timeout:.0f}s). Pastikan kabel lab terpasang "
@@ -115,6 +254,19 @@ def ssh_exec(
             continue
         return proc.returncode, proc.stdout or "", proc.stderr or ""
     return 1, "", "SSH gagal setelah membersihkan known_hosts lama."
+
+
+def ssh_exec(
+    ssh_target: str,
+    remote_cmd: str,
+    stdin_text: Optional[str] = None,
+    timeout: float = 18.0,
+) -> Tuple[int, str, str]:
+    """Jalankan perintah non-interaktif di Linux. Memakai paramiko (login via
+    PASSWORD atau SSH key) bila tersedia, jika tidak jatuh ke OpenSSH bawaan."""
+    if _have_paramiko():
+        return _paramiko_exec(ssh_target, remote_cmd, stdin_text, timeout)
+    return _openssh_exec(ssh_target, remote_cmd, stdin_text, timeout)
 
 
 # Skrip Python yang dieksekusi di sisi Linux (kompatibel PostgreSQL maupun SQLite!)
@@ -265,17 +417,29 @@ def probe_linux(
     timeout: float = 20.0,
 ) -> Dict[str, Any]:
     """Ambil snapshot lengkap dari sensor Linux lewat SSH (1 roundtrip)."""
+    # Default lab: sudo NOPASSWD (dipasang start_lab.sh). Jika laptop ini butuh
+    # password sudo, kita pakai `sudo -S` dan kirim password sebagai BARIS PERTAMA
+    # stdin; sisa stdin (skrip probe) tetap diteruskan ke python.
+    sudo_pw = get_sudo_password()
+    if sudo_pw:
+        sudo = "sudo -S -p ''"
+        stdin_payload = sudo_pw + "\n" + _REMOTE_PROBE_PY
+    else:
+        sudo = "sudo"
+        stdin_payload = _REMOTE_PROBE_PY
     remote_cmd = (
-        f"sudo DIAG_MODE={mode} DIAG_SINCE_ID={int(since_id)} DIAG_LIMIT={int(limit)} "
+        f"{sudo} DIAG_MODE={mode} DIAG_SINCE_ID={int(since_id)} DIAG_LIMIT={int(limit)} "
         f"DIAG_VICTIM={victim_ip} SAGEDRAL_CONFIG_PATH=/etc/sagedral/config.toml "
         "/opt/sagedral-ml/venv/bin/python -"
     )
-    rc, out, err = ssh_exec(ssh_target, remote_cmd, stdin_text=_REMOTE_PROBE_PY, timeout=timeout)
+    rc, out, err = ssh_exec(ssh_target, remote_cmd, stdin_text=stdin_payload, timeout=timeout)
     if rc != 0:
         hint = (
-            "Belum siap SSH? Di laptop Linux jalankan sekali:\n"
-            "  git pull && bash scripts/start_lab.sh\n"
-            "(otomatis memasang SSH key laptop attacker + sudo diagnostik + whitelist)."
+            "Tips koneksi:\n"
+            "  • Isi field 'Password' dengan password login Linux (tanpa perlu daftar SSH key).\n"
+            "  • Jika sudo butuh password, isi juga 'Password sudo'.\n"
+            "  • Sekali di laptop Linux: git pull && bash scripts/start_lab.sh "
+            "(memasang whitelist + sudo diagnostik NOPASSWD)."
         )
         raise RuntimeError(f"SSH gagal (rc={rc}): {(err or out).strip()}\n{hint}")
     lines = [ln.strip() for ln in out.splitlines() if ln.strip().startswith("{")]
@@ -669,11 +833,34 @@ def main() -> int:
     ap.add_argument("action", choices=["test", "health", "model", "alerts", "token", "unblock", "sync", "json"])
     ap.add_argument("--ssh", default=DEFAULT_SSH_TARGET, help="user@host Linux (default: %(default)s)")
     ap.add_argument("--limit", type=int, default=20, help="Jumlah alert (untuk 'alerts')")
+    ap.add_argument("--password", "-p", nargs="?", const="__ASK__", default=None,
+                    help="Password login SSH. '-p' tanpa nilai akan meminta ketik aman. "
+                         "Tanpa opsi ini, dipakai SSH key / ssh-agent.")
+    ap.add_argument("--sudo-password", nargs="?", const="__ASK__", default=None,
+                    help="Password sudo bila bukan NOPASSWD (default lab: kosong).")
     args = ap.parse_args()
+
+    import getpass
+    pw = args.password
+    if pw == "__ASK__":
+        pw = getpass.getpass(f"Password SSH untuk {args.ssh}: ")
+    sudo_pw = args.sudo_password
+    if sudo_pw == "__ASK__":
+        sudo_pw = getpass.getpass("Password sudo (kosongkan jika NOPASSWD): ")
+    # Hanya timpa default (env var) bila opsi benar-benar diberikan di CLI.
+    if pw is not None:
+        set_credentials(password=pw, sudo_password=sudo_pw)
+    elif sudo_pw is not None:
+        _CREDS["sudo_password"] = sudo_pw.strip() or None
 
     try:
         if args.action == "test":
-            rc, out, err = ssh_exec(args.ssh, "hostname && whoami && sudo -n true && echo SUDO_OK")
+            if get_sudo_password():
+                rc, out, err = ssh_exec(
+                    args.ssh, "hostname && whoami && sudo -S -p '' true && echo SUDO_OK",
+                    stdin_text=get_sudo_password() + "\n")
+            else:
+                rc, out, err = ssh_exec(args.ssh, "hostname && whoami && sudo -n true && echo SUDO_OK")
             if rc != 0:
                 print(f"[FAIL] SSH ke {args.ssh} gagal (rc={rc}):\n{(err or out).strip()}")
                 print("\nDi laptop Linux, jalankan:\n  git pull && bash scripts/start_lab.sh")

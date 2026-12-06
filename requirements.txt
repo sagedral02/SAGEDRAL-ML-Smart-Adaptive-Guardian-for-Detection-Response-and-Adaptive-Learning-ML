@@ -12,6 +12,7 @@
 # ── Core Network Capture ─────────────────────────────────────
 scapy>=2.5.0               # Packet sniffing (promiscuous mode, AsyncSniffer)
 dpkt>=1.9.8                # Packet parsing (PCAP replay / training data)
+paramiko>=3.0             # Attacker console SSH (login via password, no key needed)
 
 # ── Machine Learning ──────────────────────────────────────────
 # NOTE: Upper version caps are intentional for Python 3.8 compatibility.
