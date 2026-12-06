@@ -39,6 +39,7 @@ DEFAULT_CONFIG_DICT: Dict[str, Any] = {
         "backend": "scapy",
         "watchdog_idle_seconds": 30,
         "exclude_api_traffic": True,
+        "exclude_ssh_traffic": False,
         # F-006 fix: if `interface` above is set explicitly and later
         # disappears (e.g. a USB NIC re-enumerating), the sensor retries that
         # interface with backoff before doing anything else. Set this to
@@ -289,6 +290,7 @@ backend = "scapy"                       # scapy | libpcap | af_packet
 watchdog_idle_seconds = 30
 auto_fallback_interface = true          # F-006: false = refuse to switch away from an explicit `interface` that disappears
 exclude_api_traffic = true              # Do not analyse traffic to/from this host's own dashboard/API port
+exclude_ssh_traffic = false             # Lab/mgmt: true = do not analyse SSH (:22) to/from this sensor host itself
 
 [feature_extraction]
 flow_timeout = 60                       # Seconds before flow is considered completed

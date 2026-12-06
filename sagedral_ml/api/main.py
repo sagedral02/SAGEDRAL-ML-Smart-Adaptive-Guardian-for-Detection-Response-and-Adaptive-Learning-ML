@@ -512,6 +512,16 @@ def create_app() -> FastAPI:
         except Exception:
             logger.debug("Detailed status counters unavailable", exc_info=True)
         engine = global_container.ml_engine
+        pipe = global_container.pipeline
+        agg = global_container.aggregator
+        drift_psi = None
+        if engine is not None:
+            try:
+                drift_psi = engine.get_drift_status(
+                    float(config.get("ml", "drift_psi_threshold", 0.25) or 0.25)
+                ).get("psi")
+            except Exception:
+                drift_psi = None
         return {
             "status": "running",
             "uptime_seconds": int(time.time() - START_TIME),
@@ -519,6 +529,10 @@ def create_app() -> FastAPI:
             "interface": capture_stats.get("interface"),
             "capture_running": capture_stats.get("is_running", False),
             "packets_captured_total": capture_stats.get("packets_received", 0),
+            "flows_processed_total": int(getattr(pipe, "flows_processed", 0) or 0),
+            "flows_skipped_self": int(getattr(pipe, "flows_skipped_self", 0) or 0),
+            "active_flows_count": len(getattr(agg, "active_flows", {}) or {}),
+            "drift_psi": drift_psi,
             "blocked_ips_count": blocked_count,
             "alerts_total_count": alerts_count,
             "ml_model_loaded": (

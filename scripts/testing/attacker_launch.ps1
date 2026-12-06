@@ -100,6 +100,13 @@ route    add $VictimNet mask 255.255.255.0 $GwLab metric 1 2>$null | Out-Null
 route -p add $MgmtNet   mask 255.255.255.0 $GwLab metric 1 2>$null | Out-Null
 route    add $MgmtNet   mask 255.255.255.0 $GwLab metric 1 2>$null | Out-Null
 
+# Bersihkan host-key DSA lama MikroTik pada 192.168.88.1 bila ada (kini 88.1 = Linux ED25519)
+$kh = Join-Path $env:USERPROFILE ".ssh\known_hosts"
+if ((Test-Path $kh) -and (Select-String -Path $kh -Pattern "^192\.168\.88\.1\s+ssh-dss" -Quiet)) {
+    ssh-keygen -R 192.168.88.1 2>$null | Out-Null
+    Info "Host key lama MikroTik (192.168.88.1) dibersihkan dari known_hosts."
+}
+
 # ---- 4. Python + scapy + Npcap ----
 $py = $null
 foreach ($cand in @("python","py")) {

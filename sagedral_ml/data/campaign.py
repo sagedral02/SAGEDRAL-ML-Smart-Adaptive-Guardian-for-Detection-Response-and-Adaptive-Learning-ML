@@ -489,11 +489,18 @@ class CampaignManager:
 class CampaignRecorder(threading.Thread):
     """Drains the aggregator tap queue into the CampaignManager."""
 
-    def __init__(self, manager: CampaignManager, tap: "queue.Queue", stop_event: threading.Event) -> None:
+    def __init__(
+        self,
+        manager: CampaignManager,
+        tap: "queue.Queue",
+        stop_event: threading.Event,
+        skip_flow=None,
+    ) -> None:
         super().__init__(name="sagedral-campaign-recorder", daemon=True)
         self.manager = manager
         self.tap = tap
         self.stop_event = stop_event
+        self.skip_flow = skip_flow
 
     def run(self) -> None:
         last_save = time.time()
@@ -505,6 +512,8 @@ class CampaignRecorder(threading.Thread):
                     batch.append(self.tap.get_nowait())
             except queue.Empty:
                 pass
+            if batch and self.skip_flow is not None:
+                batch = [f for f in batch if not self.skip_flow(f)]
             if batch:
                 try:
                     self.manager.record_flows(batch)

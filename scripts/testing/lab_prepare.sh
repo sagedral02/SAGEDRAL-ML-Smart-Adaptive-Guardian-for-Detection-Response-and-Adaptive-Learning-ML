@@ -32,6 +32,23 @@ VICTIM_IP=192.168.20.50;   VICTIM_MAC_FILE=/etc/sagedral/lab-victim.mac
 ATTACKER_IP=192.168.88.10; ATTACKER_MAC_FILE=/etc/sagedral/lab-attacker.mac
 CHAIN=SAGEDRAL-LAB
 PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+PUBKEY_DEFAULT_FILE="${PROJECT_DIR}/deploy/lab_attacker_ed25519.pub"
+LAB_NOPASSWD_SUDO="${LAB_NOPASSWD_SUDO:-1}"
+
+detect_lab_user() {
+    local u="${SSH_LAB_USER:-}"
+    if [[ -z "$u" ]]; then
+        u="$(stat -c '%U' "${PROJECT_DIR}" 2>/dev/null || true)"
+    fi
+    if [[ -z "$u" || "$u" == "root" ]]; then
+        u="${SUDO_USER:-}"
+    fi
+    if [[ -z "$u" || "$u" == "root" ]]; then
+        u="$(awk -F: '$3>=1000 && $3<60000 {print $1; exit}' /etc/passwd 2>/dev/null || true)"
+    fi
+    echo "$u"
+}
+LAB_USER="$(detect_lab_user)"
 
 G='\033[0;32m'; Y='\033[1;33m'; R='\033[0;31m'; N='\033[0m'
 ok()   { echo -e "  ${G}[OK]${N}   $1"; }
@@ -179,6 +196,48 @@ EOF
     iptables -A "${CHAIN}" -i "${VIF20}" -o "${VIF88}" -j ACCEPT   # victim  -> attacker
     iptables -C FORWARD -j "${CHAIN}" 2>/dev/null || iptables -I FORWARD 1 -j "${CHAIN}"
     iptables -C INPUT -p tcp --dport 8000 -j ACCEPT 2>/dev/null || iptables -I INPUT -p tcp --dport 8000 -j ACCEPT
+    iptables -C INPUT -p tcp --dport 22 -j ACCEPT 2>/dev/null || iptables -I INPUT -p tcp --dport 22 -j ACCEPT
+
+    step "SSH server + kunci laptop Attacker (siap remote debug/konfirmasi)"
+    if ! command -v sshd >/dev/null 2>&1; then
+        DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends openssh-server \
+            || warn "Install openssh-server gagal (cek internet ${WAN})."
+    fi
+    systemctl enable --now ssh >/dev/null 2>&1 || systemctl enable --now sshd >/dev/null 2>&1 || warn "sshd gagal diaktifkan."
+    PUBKEY_LINE="${ATTACKER_SSH_PUBKEY:-}"
+    if [[ -z "${PUBKEY_LINE}" && -f "${ATTACKER_SSH_PUBKEY_FILE:-${PUBKEY_DEFAULT_FILE}}" ]]; then
+        PUBKEY_LINE="$(tr -d '\r' < "${ATTACKER_SSH_PUBKEY_FILE:-${PUBKEY_DEFAULT_FILE}}" | grep -m1 '^ssh-' || true)"
+    fi
+    if [[ -n "${LAB_USER}" ]] && id "${LAB_USER}" >/dev/null 2>&1; then
+        LAB_HOME="$(getent passwd "${LAB_USER}" | cut -d: -f6)"
+        LAB_GROUP="$(id -gn "${LAB_USER}")"
+        if [[ -n "${LAB_HOME}" && -d "${LAB_HOME}" && -n "${PUBKEY_LINE}" ]]; then
+            install -d -m 0700 -o "${LAB_USER}" -g "${LAB_GROUP}" "${LAB_HOME}/.ssh"
+            touch "${LAB_HOME}/.ssh/authorized_keys"
+            KEY_BLOB="$(awk '{print $2}' <<<"${PUBKEY_LINE}")"
+            if [[ -n "${KEY_BLOB}" ]] && ! grep -qF "${KEY_BLOB}" "${LAB_HOME}/.ssh/authorized_keys" 2>/dev/null; then
+                printf '%s\n' "${PUBKEY_LINE}" >> "${LAB_HOME}/.ssh/authorized_keys"
+            fi
+            chown "${LAB_USER}:${LAB_GROUP}" "${LAB_HOME}/.ssh/authorized_keys"
+            chmod 0600 "${LAB_HOME}/.ssh/authorized_keys"
+            ok "SSH key attacker dipasang ke ${LAB_USER}@${ATK_GW} (${LAB_HOME}/.ssh/authorized_keys)"
+        fi
+        if [[ "${LAB_NOPASSWD_SUDO}" == "1" ]] && command -v visudo >/dev/null 2>&1; then
+            SUDO_TMP="$(mktemp)"
+            printf '%s ALL=(ALL) NOPASSWD: ALL\n' "${LAB_USER}" > "${SUDO_TMP}"
+            chmod 0440 "${SUDO_TMP}"
+            if visudo -cf "${SUDO_TMP}" >/dev/null 2>&1; then
+                mv -f "${SUDO_TMP}" /etc/sudoers.d/sagedral-lab
+                chown root:root /etc/sudoers.d/sagedral-lab
+                chmod 0440 /etc/sudoers.d/sagedral-lab
+                ok "sudo tanpa-password aktif untuk ${LAB_USER} (remote diagnostik/update non-interaktif)"
+            else
+                rm -f "${SUDO_TMP}"
+            fi
+        fi
+    else
+        warn "User Linux non-root tidak ditemukan (set SSH_LAB_USER=<nama>)."
+    fi
 
     step "Konfigurasi MikroTik (VLAN) dari Linux"
     # Pakai '+x' agar password KOSONG (umum di MikroTik) tetap memicu langkah ini.
@@ -195,7 +254,47 @@ EOF
         warn "  Untuk ikutkan (password kosong): sudo MIKROTIK_PASSWORD= MIKROTIK_WIFI_PSK='<psk>' bash $0 up"
     fi
 
-    step "Service SAGEDRAL-ML + observer"
+    step "Sinkronisasi kode, config lab (whitelist + exclude SSH), service SAGEDRAL-ML + observer"
+    if [[ -d /opt/sagedral-ml/src && -f "${PROJECT_DIR}/scripts/sync_source.sh" ]]; then
+        if bash "${PROJECT_DIR}/scripts/sync_source.sh" "${PROJECT_DIR}" /opt/sagedral-ml/src >/dev/null; then
+            ok "Kode terbaru tersinkron ke /opt/sagedral-ml/src"
+        else
+            warn "sync_source.sh gagal."
+        fi
+    fi
+    PY_BIN="/opt/sagedral-ml/venv/bin/python"
+    [[ -x "${PY_BIN}" ]] || PY_BIN="$(command -v python3 || true)"
+    if [[ -n "${PY_BIN}" && -f /etc/sagedral/config.toml ]]; then
+        LAN_ENV="${LAN}" ATK_IP_ENV="${ATTACKER_IP}" "${PY_BIN}" - <<'PYEOF' && ok "config.toml diselaraskan (whitelist attacker ${ATTACKER_IP}, exclude_ssh_traffic=true, interface=${LAN:-tetap})" || warn "Gagal memperbarui /etc/sagedral/config.toml"
+import os, sys
+try:
+    import tomli, tomli_w
+except Exception:
+    sys.exit(0)
+cfg_path = "/etc/sagedral/config.toml"
+with open(cfg_path, "rb") as f:
+    data = tomli.load(f)
+cap = data.setdefault("capture", {})
+lan = os.environ.get("LAN_ENV", "").strip()
+if lan:
+    cap["interface"] = lan
+cap["exclude_api_traffic"] = True
+cap["exclude_ssh_traffic"] = True
+ips = data.setdefault("ips", {})
+wl = list(ips.get("whitelist") or [])
+atk_ip = os.environ.get("ATK_IP_ENV", "192.168.88.10").strip()
+for must in (atk_ip, "192.168.88.1", "192.168.20.1", "10.10.10.1", "10.10.10.2"):
+    if must and must not in wl:
+        wl.append(must)
+ips["whitelist"] = wl
+with open(cfg_path, "wb") as f:
+    tomli_w.dump(data, f)
+PYEOF
+    fi
+    if [[ -x /usr/local/bin/sagedral-ml ]]; then
+        SAGEDRAL_CONFIG_PATH=/etc/sagedral/config.toml /usr/local/bin/sagedral-ml unblock "${ATTACKER_IP}" >/dev/null 2>&1 || true
+    fi
+    nft delete element inet sagedral blocklist "{ ${ATTACKER_IP} }" >/dev/null 2>&1 || true
     if systemctl is-enabled --quiet sagedral-ml 2>/dev/null; then
         systemctl restart sagedral-ml || warn "sagedral-ml gagal restart (journalctl -u sagedral-ml)."
     else
@@ -236,6 +335,22 @@ iptables -C FORWARD -j "${CHAIN}" 2>/dev/null && ok "chain ${CHAIN} di FORWARD" 
 iptables -S "${CHAIN}" 2>/dev/null | grep -q -- "-i ${VIF88} -o ${VIF20}" && ok "forward ${VIF88}->${VIF20} (inspeksi)" || bad "forward antar-VLAN belum ada"
 iptables -S FORWARD 2>/dev/null | grep -q NFQUEUE && bad "Ada rule NFQUEUE di FORWARD — semua traffic ter-drop (SAGEDRAL tak pakai NFQUEUE)"
 systemctl is-active --quiet sagedral-ml && ok "service sagedral-ml aktif" || bad "service sagedral-ml tidak aktif"
+if systemctl is-active --quiet ssh 2>/dev/null || systemctl is-active --quiet sshd 2>/dev/null || ss -ltn 2>/dev/null | grep -q ':22 '; then
+    ok "SSH server aktif (:22)"
+else
+    bad "SSH server belum aktif (jalankan 'up')"
+fi
+iptables -C INPUT -p tcp --dport 22 -j ACCEPT 2>/dev/null && ok "firewall INPUT tcp/22 terbuka" || warn "aturan eksplisit INPUT tcp/22 belum ada (jalankan 'up')"
+if [[ -n "${LAB_USER}" ]] && id "${LAB_USER}" >/dev/null 2>&1; then
+    LH="$(getent passwd "${LAB_USER}" | cut -d: -f6)"
+    KB="$(tr -d '\r' < "${PUBKEY_DEFAULT_FILE}" 2>/dev/null | awk '/^ssh-/{print $2; exit}')"
+    if [[ -n "${KB}" ]] && grep -qF "${KB}" "${LH}/.ssh/authorized_keys" 2>/dev/null; then
+        ok "SSH key attacker siap -> ssh ${LAB_USER}@${ATK_GW} (atau @10.10.10.1)"
+    else
+        bad "SSH key attacker belum terpasang di ${LH}/.ssh/authorized_keys (jalankan 'up')"
+    fi
+fi
+grep -q "${ATTACKER_IP}" /etc/sagedral/config.toml 2>/dev/null && ok "Attacker ${ATTACKER_IP} di whitelist IPS" || warn "Attacker ${ATTACKER_IP} belum di whitelist IPS (jalankan 'up')"
 CAP_IF="$(sed -n 's/^[[:space:]]*interface *= *"\(.*\)".*/\1/p' /etc/sagedral/config.toml 2>/dev/null | head -1)"
 [[ -n "${LAN}" && "${CAP_IF}" == "${LAN}" ]] && ok "capture.interface=${CAP_IF} (trunk parent)" || warn "capture.interface='${CAP_IF}' (LAN='${LAN}' — set ke trunk parent agar lihat semua VLAN)"
 BL="$(nft list set inet sagedral blocklist 2>/dev/null | grep -oE '(10\.10\.10\.[12]|192\.168\.(88|20)\.1)\b' | sort -u | tr '\n' ' ')"
@@ -253,6 +368,11 @@ else
 fi
 
 echo ""
-if [[ ${FAILS} -eq 0 ]]; then echo -e "${G}Lab SIAP untuk testing (desain VLAN).${N}"
+if [[ -x /usr/local/bin/sagedral-ml && -f /etc/sagedral/config.toml ]]; then
+    CTOK="$(SAGEDRAL_CONFIG_PATH=/etc/sagedral/config.toml /usr/local/bin/sagedral-ml campaign token 2>/dev/null | tail -n1 || true)"
+    [[ -n "${CTOK}" ]] && echo -e "  ${G}[INFO]${N} Campaign Token aktif : ${CTOK}"
+fi
+[[ -n "${LAB_USER}" ]] && echo -e "  ${G}[INFO]${N} Koneksi SSH Attacker : ssh ${LAB_USER}@${ATK_GW}"
+if [[ ${FAILS} -eq 0 ]]; then echo -e "${G}Lab SIAP untuk testing & remote SSH debug (desain VLAN).${N}"
 else echo -e "${R}${FAILS} cek gagal.${N} Perbaiki lalu ulangi: sudo bash scripts/testing/lab_prepare.sh up"; fi
 exit $(( FAILS > 0 ))

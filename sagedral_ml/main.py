@@ -501,7 +501,12 @@ def run_app(enable_capture: bool = True):
             from sagedral_ml.data.campaign import CampaignRecorder, get_campaign_manager
 
             flow_aggregator.campaign_tap_queue = queue.Queue(maxsize=20000)
-            CampaignRecorder(get_campaign_manager(config), flow_aggregator.campaign_tap_queue, stop_event).start()
+            CampaignRecorder(
+                get_campaign_manager(config),
+                flow_aggregator.campaign_tap_queue,
+                stop_event,
+                skip_flow=pipeline.is_self_api_flow,
+            ).start()
             logger.info("Training campaign recorder ready (campaign data: %s)", get_campaign_manager(config).root)
         except Exception as exc:  # noqa: BLE001 - never block detection startup
             flow_aggregator.campaign_tap_queue = None

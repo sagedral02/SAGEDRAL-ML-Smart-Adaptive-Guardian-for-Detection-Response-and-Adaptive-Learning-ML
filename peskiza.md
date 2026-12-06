@@ -1634,3 +1634,18 @@ Urutan disarankan (Linux dulu, baru MikroTik, lalu attacker/victim):
   1. **Dari LINUX (API):** `sudo MIKROTIK_PASSWORD='' python3 scripts/testing/mikrotik_setup.py --host 10.10.10.2 --user admin --admin-pass '<psk-wifi>'` (reuse `mikrotik_api.py`, legacy MD5 ROS 6.30.4; coba `10.10.10.2` lalu fallback `192.168.88.1`).
   2. **Via Winbox (paste):** buka Winbox ke MikroTik (user `admin`/`root`, password kosong) → New Terminal → paste `scripts/testing/mikrotik_setup.rsc`. Melewati firewall API karena sesi Winbox sudah terautentikasi.
 - Password lab (Wi-Fi admin, API MikroTik) **tidak** disimpan di repo.
+
+### 20.6 Konfirmasi & Live Debug via SSH langsung dari Laptop Attacker (`192.168.88.10` → `192.168.88.1`)
+
+Agar pengembangan, testing, dan debugging berjalan **langsung pada environment real** tanpa bolak-balik manual lewat git snapshot:
+1. **Di Laptop Linux (cukup sekali jalan setelah `git pull`):**
+   ```bash
+   git pull
+   sudo bash scripts/testing/lab_prepare.sh up
+   # (atau: bash scripts/start_lab.sh)
+   ```
+   Otomatis memasang `openssh-server`, membuka `iptables INPUT tcp/22`, mendaftarkan kunci publik Attacker (`deploy/lab_attacker_ed25519.pub`) ke `~/.ssh/authorized_keys`, mengaktifkan `NOPASSWD` sudo diagnostik, menyinkronkan kode ke `/opt/sagedral-ml/src`, memastikan `192.168.88.10` masuk `[ips].whitelist` + `exclude_ssh_traffic = true` (agar sesi SSH debug & API kampanye tidak pernah memicu false-positive atau meracuni CSV training), lalu menampilkan **Campaign Token aktif**.
+2. **Di Laptop Attacker (`attacker_gui.py` & CLI `ssh_diag.py`):**
+   - Setiap skenario manual (`S1`..`S13`) di `attacker_gui.py` otomatis mengambil baseline sebelum serangan & memverifikasi sesudah serangan via SSH (`gaio@192.168.88.1`), lalu menampilkan **Verdict + Diagnosis Akar Masalah** apakah kegagalan disebabkan oleh **Kurang Data Training (ML/Drift)**, **Kesalahan Source Code (Rule/Extractor/L7/Decision)**, atau **Jaringan/Capture**.
+   - Tab **`🔍 Diagnostik SSH & Debug (Linux)`** & tombol **`🔑 Ambil Token otomatis via SSH`** mengambil token kampanye, mengaudit kecukupan sampel per kelas di model aktif, membaca 20 alert terakhir beserta skor ML vs Rule, dan menjalankan `git pull + update.sh` dari satu klik.
+   - Dari terminal/agent di Windows Attacker juga bisa langsung `ssh sagedral-linux` (`ssh gaio@192.168.88.1`) atau `python scripts\testing\ssh_diag.py health|model|alerts|token|unblock|sync`.

@@ -63,6 +63,11 @@ import urllib.request
 import tkinter as tk
 from tkinter import ttk, messagebox, scrolledtext
 
+_THIS_DIR = os.path.dirname(os.path.abspath(__file__))
+if _THIS_DIR not in sys.path:
+    sys.path.insert(0, _THIS_DIR)
+import ssh_diag  # noqa: E402
+
 APP_TITLE = "SAGEDRAL-ML — Attacker Console"
 DEFAULT_TARGET = "192.168.20.50"
 
@@ -1162,6 +1167,8 @@ class AttackerGUI(tk.Tk):
         self._camp_stop = threading.Event()
         self._camp_runner: CampaignRunner | None = None
         self._camp_server_active = False
+        self._diag_q: "queue.Queue[str]" = queue.Queue()
+        self._last_scn_run: dict | None = None
 
         self._build_style()
         self._build_header()
@@ -1169,13 +1176,17 @@ class AttackerGUI(tk.Tk):
         nb.pack(fill="both", expand=True, padx=8, pady=(0, 8))
         tab_scn = ttk.Frame(nb)
         tab_camp = ttk.Frame(nb)
+        tab_diag = ttk.Frame(nb)
         nb.add(tab_scn, text="  Skenario (manual)  ")
         nb.add(tab_camp, text="  Kampanye Training (otomatis)  ")
+        nb.add(tab_diag, text="  🔍 Diagnostik SSH & Debug (Linux)  ")
         self._build_body(tab_scn)
         self._build_campaign(tab_camp)
+        self._build_diag(tab_diag)
         self._select_scenario("S1")
         self._poll_log()
         self._refresh_preflight()
+        self.after(1200, self._auto_init_ssh_token)
         self.after(3000, self._camp_poll_status)
 
     # ---- styling ----
@@ -1209,9 +1220,15 @@ class AttackerGUI(tk.Tk):
         bar.pack(fill="x", padx=14, pady=(0, 8))
         ttk.Label(bar, text="Target (victim):").pack(side="left")
         self.target_var = tk.StringVar(value=DEFAULT_TARGET)
-        ttk.Entry(bar, textvariable=self.target_var, width=18).pack(side="left", padx=(6, 16))
+        ttk.Entry(bar, textvariable=self.target_var, width=16).pack(side="left", padx=(6, 12))
         ttk.Button(bar, text="Ping target", command=self._ping_target).pack(side="left")
         ttk.Button(bar, text="Cek Npcap/scapy", command=self._check_scapy).pack(side="left", padx=6)
+        ttk.Label(bar, text="SSH Linux:").pack(side="left", padx=(14, 4))
+        self.ssh_var = tk.StringVar(value=ssh_diag.DEFAULT_SSH_TARGET)
+        ttk.Entry(bar, textvariable=self.ssh_var, width=20).pack(side="left", padx=(0, 6))
+        ttk.Button(bar, text="Tes SSH", command=self._test_ssh_btn).pack(side="left")
+        self.auto_ssh_var = tk.BooleanVar(value=True)
+        ttk.Checkbutton(bar, text="Auto-konfirmasi SSH", variable=self.auto_ssh_var).pack(side="left", padx=(10, 0))
 
     # ---- body: left scenarios + params, right log ----
     def _build_body(self, parent):
@@ -1244,7 +1261,8 @@ class AttackerGUI(tk.Tk):
                                   command=self._start)
         self.run_btn.pack(side="left")
         self.stop_btn = ttk.Button(btns, text="■ Stop", command=self._stop, state="disabled")
-        self.stop_btn.pack(side="left", padx=8)
+        self.stop_btn.pack(side="left", padx=6)
+        ttk.Button(btns, text="🔍 Cek SSH", command=self._reverify_last).pack(side="left")
 
         # right column
         right = ttk.Frame(body)
@@ -1292,11 +1310,15 @@ class AttackerGUI(tk.Tk):
         ttk.Label(left, text="Koneksi ke SAGEDRAL-ML (Linux)", style="Card.TLabel",
                   font=("Segoe UI", 11, "bold")).pack(anchor="w", padx=12, pady=(10, 4))
         self.camp_url = tk.StringVar(value="http://192.168.88.1:8000")
-        self.camp_token = tk.StringVar(value="")
+        self.camp_token = tk.StringVar(value=os.environ.get("SAGEDRAL_CAMPAIGN_TOKEN", ""))
         row("URL API:", self.camp_url, 28)
         row("Token kampanye:", self.camp_token, 28)
-        ttk.Label(left, text="(di Linux: sudo sagedral-ml campaign token)", style="Card.TLabel",
-                  font=("Segoe UI", 8)).pack(anchor="w", padx=12)
+        tok_bar = ttk.Frame(left, style="Card.TFrame")
+        tok_bar.pack(fill="x", padx=12, pady=(2, 0))
+        ttk.Button(tok_bar, text="🔑 Ambil Token otomatis via SSH",
+                   command=self._fetch_token_ssh).pack(side="left")
+        ttk.Label(tok_bar, text=" (atau manual: sudo sagedral-ml campaign token)", style="Card.TLabel",
+                  font=("Segoe UI", 8)).pack(side="left")
 
         ttk.Separator(left).pack(fill="x", padx=10, pady=8)
         ttk.Label(left, text="Durasi & pola", style="Card.TLabel",
@@ -1583,6 +1605,19 @@ class AttackerGUI(tk.Tk):
 
         def worker():
             self._set_running(True, key)
+            before_snap = None
+            ssh_target = self.ssh_var.get().strip()
+            if self.auto_ssh_var.get() and ssh_target:
+                try:
+                    before_snap = ssh_diag.probe_linux(ssh_target, mode="snapshot", limit=1, victim_ip=target)
+                    self._log_q.put(
+                        f"[SSH] Baseline sensor terekam (pkts={before_snap.get('live', {}).get('packets_captured_total', 0)}, "
+                        f"flows={before_snap.get('live', {}).get('flows_processed_total', 0)}, "
+                        f"max_alert=#{before_snap.get('max_alert_id', 0)})\n"
+                    )
+                except Exception as exc:
+                    self._log_q.put(f"[SSH] Lewati baseline SSH ({str(exc).splitlines()[0]})\n")
+            self._last_scn_run = {"key": key, "target": target, "params": dict(params), "before": before_snap}
             start = time.time()
             try:
                 runner(ctx)
@@ -1591,9 +1626,22 @@ class AttackerGUI(tk.Tk):
             except Exception as exc:
                 self._log_q.put(f"\n[FATAL] {type(exc).__name__}: {exc}\n")
             finally:
-                self._log_q.put(f"[i] Selesai dalam {time.time() - start:.1f}s. "
-                                "Verifikasi: dashboard Alerts / sagedral-ml.log / "
-                                "nft list set inet sagedral blocklist\n")
+                elapsed = time.time() - start
+                self._log_q.put(f"[i] Selesai pengiriman dalam {elapsed:.1f}s.\n")
+                if self.auto_ssh_var.get() and ssh_target:
+                    self._log_q.put("[SSH] Menunggu 3.5 detik agar pipeline/DB Linux selesai memproses flow...\n")
+                    time.sleep(3.5)
+                    try:
+                        since_id = int((before_snap or {}).get("max_alert_id") or 0)
+                        after_snap = ssh_diag.probe_linux(
+                            ssh_target, mode="snapshot", since_id=since_id, limit=50, victim_ip=target
+                        )
+                        report = ssh_diag.diagnose_scenario(key, target, params, before_snap, after_snap)
+                        self._log_q.put(report + "\n")
+                    except Exception as exc:
+                        self._log_q.put(f"[SSH] Konfirmasi otomatis belum berhasil: {exc}\n")
+                else:
+                    self._log_q.put("Verifikasi manual: dashboard Alerts / klik '🔍 Cek SSH'\n")
                 self._set_running(False, key)
         self._worker = threading.Thread(target=worker, daemon=True)
         self._worker.start()
@@ -1623,7 +1671,208 @@ class AttackerGUI(tk.Tk):
                 self._append(self._log_q.get_nowait())
         except queue.Empty:
             pass
+        try:
+            while True:
+                self.diag_log.insert("end", self._diag_q.get_nowait())
+                self.diag_log.see("end")
+        except queue.Empty:
+            pass
         self.after(80, self._poll_log)
+
+    # ---- SSH diagnostics & live confirmation ----
+    def _build_diag(self, parent):
+        wrap = ttk.Frame(parent)
+        wrap.pack(fill="both", expand=True, padx=6, pady=6)
+        left = ttk.Frame(wrap, style="Card.TFrame")
+        left.pack(side="left", fill="y", padx=(0, 10))
+
+        ttk.Label(left, text="Diagnostik SSH -> Linux", style="Card.TLabel",
+                  font=("Segoe UI", 11, "bold")).pack(anchor="w", padx=12, pady=(10, 4))
+        ttk.Message(
+            left, width=290, bg="#161c2c", fg="#8fd19e", font=("Segoe UI", 8),
+            text="Sekali jalan di laptop Linux:\n  git pull && bash scripts/start_lab.sh\n\n"
+                 "Setelah itu tombol di bawah membaca DB, model, PSI drift, dan log langsung "
+                 "lewat SSH untuk memisahkan masalah Training Data vs Source Code."
+        ).pack(anchor="w", padx=12, pady=(0, 8))
+
+        actions = [
+            ("🩺  Cek Kesehatan Full-Stack", self._diag_health),
+            ("📊  Audit Model & Data Training", self._diag_model),
+            ("🚨  20 Alert Terakhir (ML vs Rule)", self._diag_alerts),
+            ("🔓  Unblock Lab & Ambil Token", self._diag_unblock_and_token),
+            ("🔄  Git Pull + Sync & Restart Linux", self._diag_sync_linux),
+        ]
+        for label, fn in actions:
+            ttk.Button(left, text=label, command=fn, width=32).pack(fill="x", padx=12, pady=3)
+
+        ttk.Separator(left).pack(fill="x", padx=10, pady=8)
+        ttk.Label(left, text="Perintah SSH kustom (opsional):", style="Card.TLabel",
+                  font=("Segoe UI", 9, "bold")).pack(anchor="w", padx=12)
+        self.custom_ssh_cmd = tk.StringVar(value="sudo journalctl -u sagedral-ml -n 30 --no-pager")
+        ttk.Entry(left, textvariable=self.custom_ssh_cmd, width=34).pack(fill="x", padx=12, pady=4)
+        ttk.Button(left, text="▶ Jalankan Perintah SSH", command=self._diag_custom_cmd).pack(
+            fill="x", padx=12, pady=(0, 10)
+        )
+
+        right = ttk.Frame(wrap, style="Card.TFrame")
+        right.pack(side="left", fill="both", expand=True)
+        head = ttk.Frame(right, style="Card.TFrame")
+        head.pack(fill="x")
+        ttk.Label(head, text="Output Diagnostik Live (Linux via SSH)", style="Card.TLabel",
+                  font=("Segoe UI", 10, "bold")).pack(side="left", padx=12, pady=6)
+        ttk.Button(head, text="Bersihkan",
+                   command=lambda: self.diag_log.delete("1.0", "end")).pack(side="right", padx=10)
+        self.diag_log = scrolledtext.ScrolledText(
+            right, bg="#0b0f17", fg="#d6e2f0", insertbackground="#d6e2f0",
+            font=("Consolas", 9), relief="flat", wrap="word"
+        )
+        self.diag_log.pack(fill="both", expand=True, padx=8, pady=(0, 8))
+        self.diag_log.insert(
+            "end",
+            "Siap mendiagnosis laptop Linux lewat SSH.\n"
+            "Jika baru pertama kali: di laptop Linux jalankan `git pull && bash scripts/start_lab.sh`,\n"
+            "lalu klik 'Tes SSH' di atas atau salah satu tombol di kiri.\n"
+        )
+
+    def _dlog(self, text: str):
+        self._diag_q.put(f"\n[{time.strftime('%H:%M:%S')}]\n{text}\n")
+
+    def _auto_init_ssh_token(self):
+        if self.camp_token.get().strip():
+            return
+
+        def worker():
+            try:
+                tok = ssh_diag.fetch_campaign_token(self.ssh_var.get().strip())
+                if tok:
+                    self.after(0, lambda: self.camp_token.set(tok))
+                    self._camp_log("[SSH] Token kampanye berhasil diambil otomatis dari Linux.")
+            except Exception:
+                pass
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _fetch_token_ssh(self):
+        def worker():
+            try:
+                tok = ssh_diag.fetch_campaign_token(self.ssh_var.get().strip())
+                self.after(0, lambda: self.camp_token.set(tok))
+                self._camp_log(f"[SSH] Token kampanye aktif diambil: {tok[:8]}...")
+            except Exception as exc:
+                self._camp_log(f"[!] Gagal ambil token via SSH: {exc}")
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _test_ssh_btn(self):
+        ssh_target = self.ssh_var.get().strip()
+
+        def worker():
+            rc, out, err = ssh_diag.ssh_exec(
+                ssh_target, "hostname && whoami && sudo -n true && echo SUDO_OK"
+            )
+            if rc == 0:
+                try:
+                    tok = ssh_diag.fetch_campaign_token(ssh_target)
+                    if tok and not self.camp_token.get().strip():
+                        self.after(0, lambda: self.camp_token.set(tok))
+                except Exception:
+                    pass
+                msg = f"SSH & passwordless sudo TERHUBUNG ke {ssh_target}!\n\n{out.strip()}"
+                self.after(0, lambda: messagebox.showinfo("SSH Siap", msg))
+            else:
+                msg = (
+                    f"Belum bisa SSH tanpa password ke {ssh_target} (rc={rc}):\n{(err or out).strip()}\n\n"
+                    "Di laptop Linux cukup jalankan sekali:\n"
+                    "  git pull\n"
+                    "  bash scripts/start_lab.sh"
+                )
+                self.after(0, lambda: messagebox.showwarning("SSH Belum Siap", msg))
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _reverify_last(self):
+        ssh_target = self.ssh_var.get().strip()
+        last = self._last_scn_run or {
+            "key": self._current,
+            "target": self.target_var.get().strip(),
+            "params": {k: v.get().strip() for k, v in self._param_vars.items()},
+            "before": None,
+        }
+        self._log_q.put(f"\n[SSH] Mengecek ulang hasil {last['key']} di Linux ({ssh_target})...\n")
+
+        def worker():
+            try:
+                since_id = int((last.get("before") or {}).get("max_alert_id") or 0)
+                after = ssh_diag.probe_linux(
+                    ssh_target, mode="snapshot", since_id=since_id, limit=50, victim_ip=last["target"]
+                )
+                self._log_q.put(
+                    ssh_diag.diagnose_scenario(
+                        last["key"], last["target"], last["params"], last.get("before"), after
+                    ) + "\n"
+                )
+            except Exception as exc:
+                self._log_q.put(f"[SSH] Gagal cek ulang: {exc}\n")
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _diag_health(self):
+        ssh_target = self.ssh_var.get().strip()
+        threading.Thread(
+            target=lambda: self._run_diag_fn(
+                lambda: ssh_diag.format_health_report(ssh_diag.probe_linux(ssh_target, mode="health"))
+            ),
+            daemon=True,
+        ).start()
+
+    def _diag_model(self):
+        ssh_target = self.ssh_var.get().strip()
+        threading.Thread(
+            target=lambda: self._run_diag_fn(
+                lambda: ssh_diag.format_model_audit(ssh_diag.probe_linux(ssh_target, mode="snapshot"))
+            ),
+            daemon=True,
+        ).start()
+
+    def _diag_alerts(self):
+        ssh_target = self.ssh_var.get().strip()
+        threading.Thread(
+            target=lambda: self._run_diag_fn(
+                lambda: ssh_diag.format_recent_alerts(ssh_diag.probe_linux(ssh_target, mode="snapshot", limit=20))
+            ),
+            daemon=True,
+        ).start()
+
+    def _diag_unblock_and_token(self):
+        ssh_target = self.ssh_var.get().strip()
+
+        def job():
+            ub = ssh_diag.unblock_lab_hosts(ssh_target, victim_ip=self.target_var.get().strip())
+            tok = ssh_diag.fetch_campaign_token(ssh_target)
+            self.after(0, lambda: self.camp_token.set(tok))
+            return f"Host lab di-unblock & Token Kampanye disalin ke tab Kampanye!\nToken: {tok}\n\n{ub}"
+        threading.Thread(target=lambda: self._run_diag_fn(job), daemon=True).start()
+
+    def _diag_sync_linux(self):
+        ssh_target = self.ssh_var.get().strip()
+        self._dlog(f"Menjalankan git pull + update.sh di {ssh_target} (tunggu ~10-30 detik)...")
+        threading.Thread(
+            target=lambda: self._run_diag_fn(lambda: ssh_diag.sync_and_restart_linux(ssh_target)),
+            daemon=True,
+        ).start()
+
+    def _diag_custom_cmd(self):
+        ssh_target = self.ssh_var.get().strip()
+        cmd = self.custom_ssh_cmd.get().strip()
+        if not cmd:
+            return
+
+        def job():
+            rc, out, err = ssh_diag.ssh_exec(ssh_target, cmd, timeout=30.0)
+            return f"$ ssh {ssh_target} \"{cmd}\"  (rc={rc})\n{out}{err}".strip()
+        threading.Thread(target=lambda: self._run_diag_fn(job), daemon=True).start()
+
+    def _run_diag_fn(self, fn):
+        try:
+            self._dlog(fn())
+        except Exception as exc:
+            self._dlog(f"[ERROR] {exc}")
 
 
 def main():

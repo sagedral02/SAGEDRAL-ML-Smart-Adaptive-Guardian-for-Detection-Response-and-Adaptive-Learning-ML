@@ -32,6 +32,8 @@ if [[ ${EUID:-$(id -u)} -ne 0 ]]; then
         ATTACKER_MAC="${ATTACKER_MAC-}" \
         VICTIM_MAC="${VICTIM_MAC-}" \
         NO_MIKROTIK="${NO_MIKROTIK-}" \
+        SSH_LAB_USER="${SSH_LAB_USER-}" \
+        ATTACKER_SSH_PUBKEY="${ATTACKER_SSH_PUBKEY-}" \
         bash "$0" "$@"
 fi
 

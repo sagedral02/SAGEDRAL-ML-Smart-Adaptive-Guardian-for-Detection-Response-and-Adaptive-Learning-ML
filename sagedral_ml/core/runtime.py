@@ -20,6 +20,7 @@ RUNTIME_KEYS = (
     "ips.protected_networks",
     "ips.rate_limit_enabled",
     "capture.exclude_api_traffic",
+    "capture.exclude_ssh_traffic",
 )
 
 

@@ -517,3 +517,16 @@ def test_l7_critical_severity_blocks():
     config = _config(**{"l7.severity": "CRITICAL"})
     alerts = _run(_pipeline(config=config), _http_session(ATTACKER, SERVER, 41002, attack, 1.0))
     assert alerts and alerts[0]["action_taken"] == "BLOCKED"
+
+
+def test_exclude_ssh_traffic_skips_sensor_ssh_but_detects_victim_ssh():
+    config = _config(**{"capture.exclude_ssh_traffic": True})
+    pipeline = _pipeline(config=config)
+    # 20 SSH attempts to the sensor itself (management debug) -> skipped, 0 alerts
+    mgmt_pkts = [_tcp(CLIENT, SENSOR, 50000 + i, 22, "S", 10.0 + i * 0.01) for i in range(20)]
+    assert _run(pipeline, mgmt_pkts, now=100.0) == []
+    assert pipeline.flows_skipped_self == 20
+    # 20 SSH brute-force attempts to the victim SERVER -> still detected & blocked
+    atk_pkts = [_tcp(ATTACKER, SERVER, 51000 + i, 22, "S", 200.0 + i * 0.01) for i in range(20)]
+    alerts = _run(pipeline, atk_pkts, now=300.0)
+    assert any(a["attack_type"] == "BruteForce" and a["action_taken"] == "BLOCKED" for a in alerts)

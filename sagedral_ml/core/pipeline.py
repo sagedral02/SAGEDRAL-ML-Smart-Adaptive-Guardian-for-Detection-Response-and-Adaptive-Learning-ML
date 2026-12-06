@@ -90,7 +90,11 @@ class DetectionPipeline:
             self.exclude_api_traffic = bool(
                 config.get("capture", "exclude_api_traffic", True)
             )
+            self.exclude_ssh_traffic = bool(
+                config.get("capture", "exclude_ssh_traffic", False)
+            )
             self.api_port = int(config.get("api", "port", 8000) or 8000)
+            self.ssh_port = int(config.get("capture", "ssh_port", 22) or 22)
             if getattr(self, "_payload_from_config", False):
                 self.payload_inspector = PayloadInspector.from_config(config)
 
@@ -99,13 +103,20 @@ class DetectionPipeline:
         return set(getattr(self.ips_module, "local_ips", set()) or set())
 
     def is_self_api_flow(self, flow) -> bool:
-        """Flow between a client and this host's own dashboard/API port."""
-        if not self.exclude_api_traffic:
+        """Flow between a client and this host's own dashboard/API (or mgmt SSH) port."""
+        if not (self.exclude_api_traffic or self.exclude_ssh_traffic):
             return False
         local = self._local_ips()
-        if flow.dst_port == self.api_port and flow.dst_ip in local:
+        if not local:
+            return False
+        ports = set()
+        if self.exclude_api_traffic:
+            ports.add(self.api_port)
+        if self.exclude_ssh_traffic:
+            ports.add(self.ssh_port)
+        if flow.dst_port in ports and flow.dst_ip in local:
             return True
-        if flow.src_port == self.api_port and flow.src_ip in local:
+        if flow.src_port in ports and flow.src_ip in local:
             return True
         return False
 
