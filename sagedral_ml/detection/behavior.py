@@ -80,6 +80,7 @@ class BehaviorTracker:
         exfil_min_ratio: float = 3.0,
         lateral_ports: Optional[Iterable[int]] = None,
         infiltration_distinct_hosts: int = 10,
+        http_brute_attempts: int = 15,
         ignored_sources: Optional[Iterable[str]] = None,
         max_tracked_sources: int = 20000,
         enabled: bool = True,
@@ -156,6 +157,10 @@ class BehaviorTracker:
             int(p) for p in (lateral_ports or (445, 139, 135, 3389, 22, 5985, 5986, 1433, 3306, 23, 21))
         )
         self.infiltration_distinct_hosts = max(2, int(infiltration_distinct_hosts))
+        # RC5 (BEH-011): HTTP login brute force — many credential POSTs (flagged
+        # by the L7 inspector) to one web endpoint. One login is normal; many to
+        # the same target is the attack. Counted per (dst, port).
+        self.http_brute_attempts = max(2, int(http_brute_attempts))
         self.max_tracked_sources = max(100, int(max_tracked_sources))
         self._sources = {}  # type: Dict[str, _SourceState]
         self._targets = defaultdict(deque)  # type: Dict[str, Deque[float]]
@@ -176,6 +181,10 @@ class BehaviorTracker:
         # used by BEH-006 (Slowloris).
         self._slow_conns = defaultdict(deque)  # type: Dict[Tuple[str, int], Deque[float]]
         self._slow_alerted = {}  # type: Dict[Tuple[str, int], float]
+        # (dst_ip, dst_port) -> deque[timestamp] of HTTP credential POSTs,
+        # used by BEH-011 (HTTP login brute force).
+        self._http_auth = defaultdict(deque)  # type: Dict[Tuple[str, int], Deque[float]]
+        self._http_auth_alerted = {}  # type: Dict[Tuple[str, int], float]
         self._lock = threading.Lock()
 
     @classmethod
@@ -214,6 +223,7 @@ class BehaviorTracker:
             exfil_min_ratio=section.get("exfil_min_ratio", 3.0),
             lateral_ports=section.get("lateral_ports"),
             infiltration_distinct_hosts=section.get("infiltration_distinct_hosts", 10),
+            http_brute_attempts=section.get("http_brute_attempts", 15),
             ignored_sources=config.get("ips", "ignored_addresses", []) or [],
             max_tracked_sources=section.get("max_tracked_sources", 20000),
         )
@@ -264,8 +274,13 @@ class BehaviorTracker:
         dst_ip: str,
         vector: Dict[str, Any],
         now: float,
+        http_auth: bool = False,
     ) -> BehaviorResult:
-        """Record one completed flow and return findings for its source."""
+        """Record one completed flow and return findings for its source.
+
+        ``http_auth`` is set by the L7 inspector when the flow carried an HTTP
+        credential submission (login POST), so BEH-011 can count brute force.
+        """
         result = BehaviorResult()
         if not self.enabled or not src_ip:
             return result
@@ -436,6 +451,24 @@ class BehaviorTracker:
             bwd_bytes = int(vector.get("total_bwd_bytes", 0))
             if fwd_bytes >= self.exfil_min_fwd_bytes and fwd_bytes >= self.exfil_min_ratio * max(bwd_bytes, 1):
                 result.add("BEH-008", "Exfiltration", "HIGH")
+
+            # BEH-011 (RC5): HTTP login brute force. The L7 inspector flagged
+            # this flow as a credential POST; many to one web endpoint within
+            # the window is a brute force (one login is normal). Real source, so
+            # blockable.
+            if http_auth and dst_ip:
+                key = (dst_ip, dst_port)
+                auth = self._http_auth[key]
+                auth.append(now)
+                while auth and auth[0] < cutoff:
+                    auth.popleft()
+                if len(auth) >= self.http_brute_attempts:
+                    last_auth = self._http_auth_alerted.get(key, 0.0)
+                    if now - last_auth >= self.window:
+                        self._http_auth_alerted[key] = now
+                        result.add("BEH-011", "BruteForce", "HIGH")
+                if len(self._http_auth) > self.max_tracked_sources:
+                    self._prune_targets(cutoff)
         return result
 
     def _evict(self, now: float) -> None:
@@ -465,6 +498,9 @@ class BehaviorTracker:
         for key in [k for k, v in self._slow_conns.items() if not v or v[-1] < cutoff]:
             self._slow_conns.pop(key, None)
             self._slow_alerted.pop(key, None)
+        for key in [k for k, v in self._http_auth.items() if not v or v[-1] < cutoff]:
+            self._http_auth.pop(key, None)
+            self._http_auth_alerted.pop(key, None)
 
     def tracked_sources(self) -> int:
         with self._lock:
@@ -485,6 +521,8 @@ class BehaviorTracker:
                 self._auth_alerted.clear()
                 self._slow_conns.clear()
                 self._slow_alerted.clear()
+                self._http_auth.clear()
+                self._http_auth_alerted.clear()
             else:
                 for ip in ips:
                     self._sources.pop(ip, None)

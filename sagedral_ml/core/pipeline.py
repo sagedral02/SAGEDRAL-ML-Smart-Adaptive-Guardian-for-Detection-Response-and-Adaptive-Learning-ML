@@ -154,10 +154,14 @@ class DetectionPipeline:
                 self.metrics.inc("sagedral_flows_total")
             ml_result = ml_results.get(id(flow)) or MLResult(model_version="skipped")
             sig_result = self.signature_engine.evaluate(vector)
-            behaviour = self.behavior.observe(flow.src_ip, flow.dst_ip, vector, current_time)
-            merge_behavior(sig_result, behaviour)
             # F-016/F-018: content-based web attacks the flow statistics miss.
+            # Inspect L7 first so the credential-POST hint reaches the behaviour
+            # tracker (BEH-011 HTTP login brute force).
             payload = self.payload_inspector.inspect(getattr(flow, "payload_head", b"") or b"")
+            behaviour = self.behavior.observe(
+                flow.src_ip, flow.dst_ip, vector, current_time, http_auth=payload.auth_attempt
+            )
+            merge_behavior(sig_result, behaviour)
             if payload.matched:
                 merge_payload(sig_result, payload, self.payload_inspector.severity)
                 if self.metrics is not None:

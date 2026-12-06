@@ -54,11 +54,22 @@ _RULES: Tuple[Tuple[str, str, str, str], ...] = (
 )
 
 
+# HTTP credential submission: a POST to a login endpoint, or a body/query that
+# carries BOTH a user field and a password field. One of these is a normal
+# login; MANY to one target is a brute force (counted by behaviour BEH-011).
+_AUTH_PATH = re.compile(
+    r"^\s*post\s+/\S*(?:login|signin|sign-in|logon|auth(?:enticate)?|sessions?|wp-login\.php|j_security_check)\b"
+)
+_AUTH_USER = re.compile(r"(?:^|[?&])(?:user(?:name)?|login|email|j_username|user_login)=")
+_AUTH_PASS = re.compile(r"(?:^|[?&])(?:pass(?:word|wd)?|passwd|pwd|j_password)=")
+
+
 @dataclass
 class PayloadResult:
     matched_rules: List[str] = field(default_factory=list)
     names: List[str] = field(default_factory=list)
     attack_types: List[str] = field(default_factory=list)
+    auth_attempt: bool = False
 
     @property
     def matched(self) -> bool:
@@ -108,6 +119,11 @@ class PayloadInspector:
                 result.names.append(name)
                 if attack_type not in result.attack_types:
                     result.attack_types.append(attack_type)
+        # Flag (do not alert on) an HTTP credential submission; repetition to one
+        # target is what the behaviour layer turns into a BruteForce finding.
+        result.auth_attempt = bool(
+            _AUTH_PATH.search(text) or (_AUTH_USER.search(text) and _AUTH_PASS.search(text))
+        )
         return result
 
 
