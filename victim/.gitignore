@@ -1,0 +1,5 @@
+# Artefak build PyInstaller (dihasilkan oleh build.ps1)
+build/
+dist/
+*.spec
+__pycache__/
