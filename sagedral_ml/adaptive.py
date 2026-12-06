@@ -27,8 +27,18 @@ class AdaptiveLearningManager:
 
     def __init__(self, config=None) -> None:
         self._config = config
-        self._lock = asyncio.Lock()
+        # Created lazily: on Python < 3.10 asyncio.Lock() binds to
+        # get_event_loop() at construction, which raises "There is no current
+        # event loop" when the manager is built outside a running loop (e.g.
+        # in a sync unit test). The lock is only ever used inside run_once(),
+        # where a loop is running.
+        self._lock: Optional[asyncio.Lock] = None
         self.skipped_feedback_ids: List[int] = []
+
+    def _get_lock(self) -> asyncio.Lock:
+        if self._lock is None:
+            self._lock = asyncio.Lock()
+        return self._lock
 
     @property
     def config(self):
@@ -108,9 +118,10 @@ class AdaptiveLearningManager:
                 )
 
     async def run_once(self) -> Dict[str, Any]:
-        if self._lock.locked():
+        lock = self._get_lock()
+        if lock.locked():
             return {"trained": False, "reason": "already_running"}
-        async with self._lock:
+        async with lock:
             minimum = max(
                 2,
                 int(self.config.get("ml", "feedback_retrain_minimum", 20) or 20),
