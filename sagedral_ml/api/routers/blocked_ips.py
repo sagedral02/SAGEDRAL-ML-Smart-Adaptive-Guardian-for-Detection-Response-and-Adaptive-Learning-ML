@@ -50,6 +50,7 @@ class NetworkBlockRequest(BaseModel):
 
 router = APIRouter(prefix="/api/v1/blocked-ips", tags=["Blocked IPs"])
 whitelist_router = APIRouter(prefix="/api/v1/whitelist", tags=["Whitelist"])
+ignored_router = APIRouter(prefix="/api/v1/ignored-addresses", tags=["Whitelist"])
 
 
 def _get_ips_module():
@@ -516,3 +517,148 @@ whitelist_router.add_api_route(
     methods=["DELETE"],
     response_model=ActionResponse,
 )
+
+
+@ignored_router.get("", response_model=WhitelistListResponse, dependencies=[Depends(get_current_user)])
+async def get_ignored_addresses(_user=Depends(get_current_user)):
+    config = get_config()
+    ignored_data = config.get("ips", "ignored_addresses", [])
+    ignored_notes = config.get("ips", "ignored_notes", {})
+    if not isinstance(ignored_notes, dict):
+        ignored_notes = {}
+    items: List[WhitelistItem] = []
+    if isinstance(ignored_data, list):
+        for entry in ignored_data:
+            if isinstance(entry, dict):
+                items.append(WhitelistItem(**{k: v for k, v in entry.items() if k in ("ip", "note")}))
+            else:
+                key = str(entry)
+                items.append(WhitelistItem(ip=key, note=str(ignored_notes.get(key, "") or "")))
+    return WhitelistListResponse(total=len(items), data=items)
+
+
+@ignored_router.post("", response_model=ActionResponse, dependencies=[Depends(require_roles(ROLE_ADMIN))])
+@limiter.limit("10/minute")
+async def add_ignored_address(
+    request: Request,
+    item: WhitelistItem,
+    db: AsyncSession = Depends(get_db),
+    _user=Depends(require_roles(ROLE_ADMIN)),
+):
+    try:
+        clean_entry = validate_ip_or_network(item.ip)
+    except ValueError as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+
+    config = get_config()
+    ips_section = config._data.setdefault("ips", {})
+    ignored = ips_section.setdefault("ignored_addresses", [])
+    if not isinstance(ignored, list):
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Ignored addresses configuration is not in expected format.",
+        )
+
+    existing = {
+        str(entry.get("ip", "")) if isinstance(entry, dict) else str(entry)
+        for entry in ignored
+    }
+    if clean_entry in existing:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Entry '{clean_entry}' is already in ignored infrastructure addresses.",
+        )
+
+    ignored.append(clean_entry)
+    notes = ips_section.setdefault("ignored_notes", {})
+    if isinstance(notes, dict) and item.note:
+        notes[clean_entry] = item.note
+
+    try:
+        _persist_whitelist_config(config)
+    except Exception:
+        ignored[:] = [
+            value
+            for value in ignored
+            if (str(value.get("ip", "")) if isinstance(value, dict) else str(value)) != clean_entry
+        ]
+        if isinstance(notes, dict):
+            notes.pop(clean_entry, None)
+        raise
+
+    from sagedral_ml.core.runtime import apply_runtime_config
+
+    apply_runtime_config(config, global_container)
+    released = await _release_blocks_covered_by(db, clean_entry, _get_ips_module())
+    await crud.create_audit_log(
+        db,
+        "ADD_IGNORED_ADDRESS",
+        user=_user,
+        target_entity="ignored_addresses",
+        target_id=clean_entry,
+        ip_address=request.client.host if request.client else None,
+        detail={"note": item.note},
+    )
+    message = f"Entry {clean_entry} added to ignored infrastructure addresses."
+    if released:
+        message += f" Unblocked: {', '.join(released)}."
+    return ActionResponse(success=True, message=message)
+
+
+@ignored_router.delete("/{ip:path}", response_model=ActionResponse, dependencies=[Depends(require_roles(ROLE_ADMIN))])
+async def remove_ignored_address(
+    ip: str,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    _user=Depends(require_roles(ROLE_ADMIN)),
+):
+    try:
+        clean_ip = validate_ip_or_network(ip)
+    except ValueError as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+
+    config = get_config()
+    ips_section = config._data.setdefault("ips", {})
+    ignored = ips_section.setdefault("ignored_addresses", [])
+    if not isinstance(ignored, list):
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Ignored addresses configuration is not in expected format.",
+        )
+
+    found_idx = -1
+    for i, entry in enumerate(ignored):
+        val = entry.get("ip") if isinstance(entry, dict) else str(entry)
+        if val == clean_ip:
+            found_idx = i
+            break
+
+    if found_idx == -1:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"IP address '{clean_ip}' was not found in ignored infrastructure addresses.",
+        )
+
+    removed_value = ignored.pop(found_idx)
+    notes = ips_section.setdefault("ignored_notes", {})
+    removed_note = notes.pop(clean_ip, None) if isinstance(notes, dict) else None
+    try:
+        _persist_whitelist_config(config)
+    except Exception:
+        ignored.insert(found_idx, removed_value)
+        if isinstance(notes, dict) and removed_note is not None:
+            notes[clean_ip] = removed_note
+        raise
+
+    from sagedral_ml.core.runtime import apply_runtime_config
+
+    apply_runtime_config(config, global_container)
+    await crud.create_audit_log(
+        db,
+        "REMOVE_IGNORED_ADDRESS",
+        user=_user,
+        target_entity="ignored_addresses",
+        target_id=clean_ip,
+        ip_address=request.client.host if request.client else None,
+    )
+    return ActionResponse(success=True, message=f"Entry {clean_ip} removed from ignored infrastructure addresses.")

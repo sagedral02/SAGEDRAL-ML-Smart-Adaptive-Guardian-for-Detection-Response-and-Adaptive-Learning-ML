@@ -92,8 +92,11 @@ class DecisionEngine:
         self.weight_ml = weight_ml
         self.dedup_window = dedup_window
         self.require_corroboration = require_corroboration
-        # Directed-broadcast addresses of local subnets (e.g. 192.168.88.255).
-        self.ignored_addresses: Set[str] = set(ignored_addresses or [])
+        # Directed-broadcast and infrastructure addresses suppressed from alerts/blocks.
+        self._broadcast_ignored: Set[str] = set()
+        self.ignored_addresses: Set[str] = set()
+        self._ignored_networks: List[ipaddress._BaseNetwork] = []
+        self.add_ignored_addresses(ignored_addresses or [])
         self._protected: List[ipaddress._BaseNetwork] = []
         self.set_protected_networks(protected_networks or [])
 
@@ -113,14 +116,41 @@ class DecisionEngine:
         self._protected = parsed
 
     def add_ignored_addresses(self, entries: Optional[List[str]]) -> None:
-        """Add infrastructure IPs (gateways, router, mgmt) that are never
+        """Add infrastructure IPs or CIDRs (gateways, router, mgmt) that are never
         alerted or blocked, as source or destination. Unlike protected
         networks (block-only), these are suppressed entirely so the gateway or
         router is never reported as an attack source."""
         for entry in entries or []:
             cleaned = str(entry).strip().strip("'\"[]")
-            if cleaned:
-                self.ignored_addresses.add(cleaned)
+            if not cleaned:
+                continue
+            self.ignored_addresses.add(cleaned)
+            if "/" in cleaned:
+                try:
+                    net = ipaddress.ip_network(cleaned, strict=False)
+                    if net not in self._ignored_networks:
+                        self._ignored_networks.append(net)
+                except ValueError:
+                    logger.warning("Ignoring invalid ignored network: %r", entry)
+
+    def set_ignored_addresses(self, entries: Optional[List[str]]) -> None:
+        """Replace configured infrastructure IPs/CIDRs while preserving host broadcasts."""
+        self.ignored_addresses = set(self._broadcast_ignored)
+        self._ignored_networks = []
+        self.add_ignored_addresses(entries or [])
+
+    def is_ignored(self, ip_str: str) -> bool:
+        if not ip_str:
+            return False
+        if ip_str in self.ignored_addresses:
+            return True
+        if not self._ignored_networks:
+            return False
+        try:
+            address = ipaddress.ip_address(ip_str.strip().strip("[]"))
+        except ValueError:
+            return False
+        return any(address in net for net in self._ignored_networks)
 
     def is_protected(self, ip_str: str) -> bool:
         try:
@@ -199,8 +229,8 @@ class DecisionEngine:
         if (
             is_ignorable_address(src_ip)
             or (dst_ip and is_ignorable_address(dst_ip))
-            or src_ip in self.ignored_addresses
-            or (dst_ip and dst_ip in self.ignored_addresses)
+            or self.is_ignored(src_ip)
+            or (dst_ip and self.is_ignored(dst_ip))
         ):
             return DecisionResult(
                 is_threat=False,

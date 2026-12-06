@@ -260,6 +260,7 @@ class TrainRequest(BaseModel):
     include_base: bool = True
     include_lab: bool = True  # own-network campaign data (data/campaign.py)
     max_rows_per_class: int = Field(default=100000, ge=1000, le=1000000)
+    description: str = Field(default="", max_length=280)
 
 
 def _lab_weight_fraction() -> float:
@@ -323,7 +324,15 @@ async def train_from_datasets(body: TrainRequest, _user=Depends(require_roles(RO
     if not _train_lock.acquire(blocking=False):
         raise HTTPException(status_code=409, detail="A training job is already running")
     _train_state.clear()
-    _train_state.update(state="running", started_at=time.time(), datasets=names, max_rows_per_class=body.max_rows_per_class)
+    clean_desc = str(body.description or "").strip()
+    _train_state.update(
+        state="running",
+        mode="dataset",
+        started_at=time.time(),
+        datasets=names,
+        max_rows_per_class=body.max_rows_per_class,
+        description=clean_desc,
+    )
     try:
         from sagedral_ml.api.websocket import ws_manager
         broadcast = ws_manager.broadcast

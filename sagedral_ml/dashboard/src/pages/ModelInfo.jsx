@@ -8,6 +8,7 @@ import { useAuth } from '../auth/AuthContext';
 import {
   Badge, Banner, Button, Card, ConfirmDialog, EmptyState, ErrorState, KeyValue, LoadingState, Meter, PageHeader, Segmented,
 } from '../components/ui';
+import { useRealtimeEvent } from '../realtime/RealtimeContext';
 import { useTranslation } from '../i18n/hook';
 import { useChartTheme } from '../lib/chartTheme';
 import { apiErrorMessage } from '../lib/errors';
@@ -165,15 +166,28 @@ function TrainingHistory({ status, onOpen }) {
       </EmptyState>
     );
   }
+  const isCampaign = status.mode === 'campaign';
+  const datasetSummary = isCampaign
+    ? [T.model_history_campaign_source, ...(status.datasets || [])].join(' + ')
+    : (status.datasets || []).length
+      ? status.datasets.join(', ')
+      : T.model_history_base_only;
+
   return (
     <>
+      {status.description && (
+        <p className="text-xs text-ink bg-raised border border-line rounded px-2.5 py-2 mb-2 break-words">
+          {status.description}
+        </p>
+      )}
       <KeyValue
         items={[
           [T.col_status, <Badge tone={TRAIN_TONES[status.state] || 'neutral'} dot>{T[`model_train_${status.state}`] || status.state}</Badge>],
           status.started_at && [T.model_history_started, formatDateTime(status.started_at)],
           status.finished_at && [T.model_history_finished, formatDateTime(status.finished_at)],
           status.duration_s != null && [T.model_history_duration, <span className="tabular-nums">{status.duration_s}s</span>],
-          [T.model_history_datasets, (status.datasets || []).length ? <span className="mono">{status.datasets.join(', ')}</span> : T.model_history_base_only],
+          [T.model_history_datasets, <span className="mono">{datasetSummary}</span>],
+          status.lab_rows != null && [T.campaign_rows_label, <span className="tabular-nums">{formatNumber(status.lab_rows)}</span>],
           status.max_rows_per_class && [T.training_per_class, <span className="tabular-nums">{formatNumber(status.max_rows_per_class)}</span>],
           status.state === 'done' && [T.model_history_reloaded, status.reloaded ? T.yes : T.no],
           status.result?.version && [T.model_version, <span className="mono">{status.result.version}</span>],
@@ -212,6 +226,8 @@ export function ModelInfo() {
   useEffect(() => {
     load();
   }, [load]);
+
+  useRealtimeEvent('model_retrained', () => load());
 
   const distribution = useMemo(
     () => Object.entries(info?.class_distribution || {})

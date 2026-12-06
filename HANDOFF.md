@@ -94,28 +94,15 @@ dashboard in `sagedral_ml/dashboard/` (React/Vite). CLI entry
   and set `_last_loaded_path` if you need `save()`.
 - `gh run watch <id> --exit-status` to confirm green.
 
-## 6. Remaining backlog (owner-requested, NOT yet done)
+## 6. Web dashboard backlog (implemented, ready for commit / sensor patch)
 
-Do these in the **web dashboard** (`sagedral_ml/dashboard/`) + API routers, not
-the attacker/victim consoles:
+Completed in `sagedral_ml/dashboard/` + API routers (`sagedral_ml/static/` rebuilt):
 
-1. **Whitelist two sections (web GUI)**: a section for block-immune IPs
-   (`ips.whitelist`) and a separate section for alert-immune infrastructure
-   (`ips.ignored_addresses`, backend already exists — see `api/routers/config.py`
-   or wherever whitelist is edited). e.g. router `10.10.10.2`.
-2. **ML tab retrain-from-campaign**: the "ba dadus treinu" (training data) menu —
-   when the model is still synthetic/untrained keep it as the dataset-upload
-   menu; once trained on a dataset, that same menu becomes a retrain menu that
-   can ALSO retrain from the collected campaign data (no new menu, no separate
-   "treinu fale" button). Log the run to "servisu treinu / treinu ikus" with a
-   description. API: `POST /api/v1/campaign/retrain` already exists.
-3. **Overview card**: shorten the long model name in "iha vizaun jerál" so it
-   fits the card.
-4. **Config menu**: add sliders / two text boxes for detection + alert
-   thresholds (`decision.alert_threshold`, `decision.block_threshold` — settable
-   via `config set` now, and runtime-reloadable via `core/runtime.py`).
-5. **Notification bell**: the count is not synced with the real alerts — fix it
-   (dashboard notification state vs the alerts API/websocket).
+1. **Whitelist two sections (web GUI)** (`BlockedIPs.jsx`, `api/routers/blocked_ips.py` `/api/v1/ignored-addresses`): separate card for block-immune IPs (`ips.whitelist` + `ips.protected_networks`) and a live-reloadable card for alert-immune infrastructure (`ips.ignored_addresses` + `ips.ignored_notes`, e.g. router `10.10.10.2`), including CIDR support and live removal in `DecisionEngine` / `BehaviorTracker` / `IPSModule`.
+2. **ML tab retrain-from-campaign** (`TrainingData.jsx`, `ModelInfo.jsx`, `api/routers/campaign.py`, `api/routers/model.py`): when the model is synthetic/untrained, `/training` ("Ba Dadus treinu") stays as the dataset-upload + initial training menu; once trained on a real dataset, that same menu becomes the retrain menu supporting both collected campaign data (`POST /api/v1/campaign/retrain`) and CSV datasets without adding a new menu or separate button, logging every run + operator description into "Servisu treinu" and "Treinu ikus".
+3. **Overview card** (`Overview.jsx`, `lib/format.js`, `KpiTile.jsx`): `formatModelShort` compacts long model versions (e.g. `1.0.1733503219-adaptive` → `v1.0-adapt`) so they fit the Overview KPI tile while preserving the full version string in the tooltip and Model Info page.
+4. **Config menu** (`Settings.jsx`): synced range sliders + numeric inputs (with a live ALLOW / ALERT / BLOCK zone bar) for `decision.alert_threshold`, `decision.block_threshold`, and `ml.anomaly_threshold`.
+5. **Notification bell** (`NotificationBell.jsx`, `lib/notifRead.js`, `Alerts.jsx`, `api/routers/alerts.py` `GET /api/v1/alerts/notifications`): keyed on monotonic DB `AlertModel.id` + `alerts_changed` WebSocket broadcasts so unread counts stay synced with real open alerts across clock skews, >30 alert bursts, alert closes/deletes, and DB resets.
 
 Owner's framing: the system should be portable — install → train → adaptive
 train on any network. Keep config modular (installer + web GUI), don't hardcode

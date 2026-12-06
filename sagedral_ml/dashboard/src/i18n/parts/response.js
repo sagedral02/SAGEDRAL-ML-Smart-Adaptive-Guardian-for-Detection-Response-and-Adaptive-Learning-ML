@@ -29,9 +29,22 @@ const STRINGS = {
   history_time_unknown: 'Manuál',
   history_manual_time_hint: 'Operadór liberta molok tempu planu; oras loos la rejista.',
 
-  // Whitelist
+  // Whitelist & ignored infrastructure (two sections)
   whitelist_kind_config: 'Konfigurasaun',
   whitelist_kind_manual: 'Manuál',
+  whitelist_kind_infra: 'Infraestrutura',
+  whitelist_section_block_title: 'Lista branka — Imune ba blokeiu',
+  whitelist_section_block_hint: 'Sistema kontinua halo alerta bainhira deteta ameasa, maibé nunka bloke enderesu sira-ne’e (ez.: servidór krítiku, estasaun jestaun ka host teste).',
+  ignored_section_title: 'Infraestrutura rede — Imune ba alerta no blokeiu',
+  ignored_section_hint: 'Gateway, router no interface jestaun (ez.: 10.10.10.2, 192.168.20.1) ne’ebé sistema nunka halo alerta no nunka bloke, hanesan orijen ka destinu.',
+  ignored_add: 'Aumenta infraestrutura',
+  ignored_entry_ph: 'Ez.: 10.10.10.2 ka 192.168.20.1',
+  ignored_note_ph: 'Ez.: Router MikroTik / Gateway VLAN',
+  ignored_empty: 'Seidauk iha enderesu infraestrutura.',
+  ignored_added: '{ip} aumenta ona ba infraestrutura imune alerta.',
+  ignored_removed: '{ip} hasai ona husi infraestrutura imune alerta.',
+  confirm_ignored_remove_title: 'Hasai {ip} husi infraestrutura?',
+  confirm_ignored_remove_body: 'Depois ne’e tráfiku husi ka ba enderesu ne’e bele hamosu alerta no blokeiu hanesan host baibain.',
 };
 
 export default STRINGS;

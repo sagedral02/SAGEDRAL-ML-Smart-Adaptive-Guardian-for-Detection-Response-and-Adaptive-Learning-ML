@@ -190,6 +190,7 @@ DEFAULT_CONFIG_DICT: Dict[str, Any] = {
         "whitelist_notes": {},
         "protected_networks": [],
         "ignored_addresses": [],
+        "ignored_notes": {},
         "strike_escalation_enabled": True,
         "rate_limit_enabled": False,
         "rate_limit_connections": 100,
@@ -386,6 +387,7 @@ whitelist = [
 whitelist_notes = {}
 protected_networks = []                 # Never blocked (gateway, management, servers), e.g. ["192.168.88.1", "192.168.88.20", "10.10.10.0/24"]
 ignored_addresses = []                  # Infrastructure never alerted OR blocked, as src or dst (gateways, router, mgmt), e.g. ["10.10.10.1", "10.10.10.2", "192.168.88.1", "192.168.20.1"]. Unlike whitelist (only prevents blocking), these never raise alerts, so the gateway/router cannot be mislabelled as an attack source.
+ignored_notes = {}
 strike_escalation_enabled = true
 rate_limit_enabled = false
 rate_limit_connections = 100
@@ -753,6 +755,20 @@ class Config:
                 except ValueError:
                     errors.append(
                         "ips.protected_networks contains invalid entry: %s" % entry
+                    )
+
+        ignored = self.get("ips", "ignored_addresses", []) or []
+        if not isinstance(ignored, list):
+            errors.append("ips.ignored_addresses must be a list")
+        else:
+            import ipaddress
+
+            for entry in ignored:
+                try:
+                    ipaddress.ip_network(str(entry).strip(), strict=False)
+                except ValueError:
+                    errors.append(
+                        "ips.ignored_addresses contains invalid entry: %s" % entry
                     )
 
         try:

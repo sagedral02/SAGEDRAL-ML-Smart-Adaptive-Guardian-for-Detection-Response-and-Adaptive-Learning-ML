@@ -1,9 +1,10 @@
-// Shared "already seen" state for alert notifications. The header bell, the
-// Alerts page and the alert drawer all write here, so viewing or closing an
-// alert anywhere clears it from the bell badge (and other open tabs follow
-// via the storage event).
+// Shared "already seen" state for alert notifications, keyed by monotonic DB
+// alert `id` (immune to sensor/browser wall-clock skew) plus per-alert UUIDs.
+// The header bell, the Alerts page and the alert drawer all write here, so
+// viewing or closing an alert anywhere clears it from the bell badge (and
+// other open tabs follow via the storage event).
 
-const SEEN_KEY = 'sagedral.notif.lastSeen';
+const SEEN_ID_KEY = 'sagedral.notif.lastSeenId';
 const IDS_KEY = 'sagedral.notif.readIds';
 const EVENT = 'sagedral:notif-read';
 const MAX_IDS = 500;
@@ -24,10 +25,12 @@ function safeSet(key, value) {
   }
 }
 
-export function getLastSeen() {
-  const stored = Number(safeGet(SEEN_KEY));
-  // First use: only the last 24h count as unread.
-  return Number.isFinite(stored) && stored > 0 ? stored : Date.now() / 1000 - 86400;
+/** Monotonic DB row id watermark, or null when not yet initialized from server. */
+export function getLastSeenId() {
+  const raw = safeGet(SEEN_ID_KEY);
+  if (raw === null || raw === '') return null;
+  const parsed = Number(raw);
+  return Number.isInteger(parsed) && parsed >= 0 ? parsed : null;
 }
 
 export function getReadIds() {
@@ -43,13 +46,29 @@ function notify() {
   window.dispatchEvent(new Event(EVENT));
 }
 
-/** Mark specific alerts as seen (opened in the drawer, listed on a page). */
+/** Initialize or clamp watermark from server response (handles first visit & DB resets). */
+export function syncSeenWatermark(afterId, maxServerId) {
+  const current = getLastSeenId();
+  if (current === null) {
+    safeSet(SEEN_ID_KEY, String(Math.max(0, Number(afterId) || 0)));
+    notify();
+    return;
+  }
+  if (typeof maxServerId === 'number' && maxServerId < current) {
+    safeSet(SEEN_ID_KEY, String(Math.max(0, maxServerId)));
+    safeSet(IDS_KEY, '[]');
+    notify();
+  }
+}
+
+/** Mark specific alerts as seen (opened in the drawer, listed on a filtered page). */
 export function markAlertsRead(alerts) {
   const ids = getReadIds();
-  const watermark = getLastSeen();
+  const watermark = getLastSeenId() ?? 0;
   let changed = false;
   (alerts || []).forEach((a) => {
-    if (a?.alert_id && a.timestamp > watermark && !ids.has(a.alert_id)) {
+    if (!a?.alert_id) return;
+    if ((a.id == null || a.id > watermark) && !ids.has(a.alert_id)) {
       ids.add(a.alert_id);
       changed = true;
     }
@@ -59,10 +78,13 @@ export function markAlertsRead(alerts) {
   notify();
 }
 
-/** Everything up to `timestamp` (server clock) counts as seen. */
-export function markAllReadUpTo(timestamp) {
-  const next = Math.max(getLastSeen(), Number(timestamp) || 0);
-  safeSet(SEEN_KEY, String(next));
+/** Everything up to monotonic DB `id` counts as seen. */
+export function markAllReadUpToId(maxId) {
+  const target = Math.max(0, Math.floor(Number(maxId) || 0));
+  const current = getLastSeenId() ?? 0;
+  const next = Math.max(current, target);
+  if (next === current && getReadIds().size === 0) return;
+  safeSet(SEEN_ID_KEY, String(next));
   safeSet(IDS_KEY, '[]');
   notify();
 }
@@ -70,7 +92,7 @@ export function markAllReadUpTo(timestamp) {
 /** Subscribe to changes from this tab or other tabs; returns unsubscribe. */
 export function subscribeRead(callback) {
   const onStorage = (event) => {
-    if (!event.key || event.key === SEEN_KEY || event.key === IDS_KEY) callback();
+    if (!event.key || event.key === SEEN_ID_KEY || event.key === IDS_KEY) callback();
   };
   window.addEventListener(EVENT, callback);
   window.addEventListener('storage', onStorage);

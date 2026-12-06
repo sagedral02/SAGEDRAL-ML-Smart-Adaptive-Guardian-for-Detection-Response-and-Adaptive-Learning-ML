@@ -7,6 +7,7 @@ tracker keeps a short sliding window of recent flow outcomes per source IP and
 raises findings when the pattern across flows crosses a threshold.
 """
 
+import ipaddress
 import threading
 from collections import defaultdict, deque
 from dataclasses import dataclass, field
@@ -89,9 +90,9 @@ class BehaviorTracker:
         # Infrastructure IPs (gateways, router, loopback) never originate an
         # attack in this topology; their forwarded/health-check flows must not
         # pollute per-destination counters or be mislabelled as scanners/floods.
-        self.ignored_sources = set(
-            str(x).strip().strip("'\"[]") for x in (ignored_sources or []) if str(x).strip()
-        )
+        self.ignored_sources: Set[str] = set()
+        self._ignored_source_nets: List[ipaddress._BaseNetwork] = []
+        self._apply_ignored_sources(ignored_sources)
         self.window = max(1.0, float(window_seconds))
         self.port_scan_distinct_ports = max(2, int(port_scan_distinct_ports))
         self.syn_unanswered_threshold = max(2, int(syn_unanswered_threshold))
@@ -228,12 +229,37 @@ class BehaviorTracker:
             max_tracked_sources=section.get("max_tracked_sources", 20000),
         )
 
+    def _apply_ignored_sources(self, entries: Optional[Iterable[str]]) -> None:
+        exact: Set[str] = set()
+        nets: List[ipaddress._BaseNetwork] = []
+        for raw in entries or []:
+            cleaned = str(raw).strip().strip("'\"[]")
+            if not cleaned:
+                continue
+            exact.add(cleaned)
+            if "/" in cleaned:
+                try:
+                    nets.append(ipaddress.ip_network(cleaned, strict=False))
+                except ValueError:
+                    pass
+        self.ignored_sources = exact
+        self._ignored_source_nets = nets
+
     def set_ignored_sources(self, entries: Optional[Iterable[str]]) -> None:
         """Replace the infrastructure source set (live config reload)."""
         with self._lock:
-            self.ignored_sources = set(
-                str(x).strip().strip("'\"[]") for x in (entries or []) if str(x).strip()
-            )
+            self._apply_ignored_sources(entries)
+
+    def _is_ignored_source(self, src_ip: str) -> bool:
+        if src_ip in self.ignored_sources:
+            return True
+        if not self._ignored_source_nets:
+            return False
+        try:
+            addr = ipaddress.ip_address(src_ip.strip().strip("[]"))
+        except ValueError:
+            return False
+        return any(addr in net for net in self._ignored_source_nets)
 
     @staticmethod
     def _is_failed_probe(vector: Dict[str, Any]) -> bool:
@@ -287,7 +313,7 @@ class BehaviorTracker:
         # Infrastructure sources are trusted: do not track or attribute any
         # behaviour finding to them (RC: the gateway 192.168.20.1 and router
         # 10.10.10.2 were mislabelled as DDoS/PortScan sources).
-        if src_ip in self.ignored_sources:
+        if self._is_ignored_source(src_ip):
             return result
         dst_port = int(vector.get("dst_port", 0))
         protocol = int(vector.get("protocol", 0))

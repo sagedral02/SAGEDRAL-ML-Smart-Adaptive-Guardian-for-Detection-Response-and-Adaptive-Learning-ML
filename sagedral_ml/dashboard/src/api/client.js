@@ -46,6 +46,7 @@ export const getTrafficStats = (params) => data(api.get('/traffic/stats', { para
 
 // Alerts
 export const getAlerts = (params) => data(api.get('/alerts', { params }));
+export const getAlertNotifications = (params) => data(api.get('/alerts/notifications', { params }));
 export const submitAlertFeedback = (alertId, payload) => data(api.post(`/alerts/${encodeURIComponent(alertId)}/feedback`, payload));
 export const closeAlert = (alertId) => data(api.post(`/alerts/${encodeURIComponent(alertId)}/close`));
 export const downloadAlertsCSV = async (params = {}) => {
@@ -69,7 +70,12 @@ export const unblockIP = (ip) =>
     : data(api.delete(`/blocked-ips/${encodeURIComponent(ip)}`));
 export const getWhitelist = () => data(api.get('/whitelist'));
 export const addWhitelist = (payload) => data(api.post('/whitelist', payload));
-export const removeWhitelist = (entry) => data(api.delete(`/whitelist/${encodeURIComponent(entry)}`));
+export const removeWhitelist = (entry) =>
+  data(api.delete(`/whitelist/${String(entry).split('/').map(encodeURIComponent).join('/')}`));
+export const getIgnoredAddresses = () => data(api.get('/ignored-addresses'));
+export const addIgnoredAddress = (payload) => data(api.post('/ignored-addresses', payload));
+export const removeIgnoredAddress = (entry) =>
+  data(api.delete(`/ignored-addresses/${String(entry).split('/').map(encodeURIComponent).join('/')}`));
 
 // Configuration
 export const getConfig = () => data(api.get('/config'));
@@ -97,6 +103,8 @@ export const uploadDataset = (file, onProgress) => {
 export const deleteDataset = (name) => data(api.delete(`/model/datasets/${encodeURIComponent(name)}`));
 export const startTraining = (payload) => data(api.post('/model/train', payload));
 export const getTrainingStatus = () => data(api.get('/model/train/status'));
+export const getCampaignStatus = () => data(api.get('/campaign/status'));
+export const startCampaignRetrain = (payload = {}) => data(api.post('/campaign/retrain', payload));
 
 // Users and audit
 export const getUsers = (params) => data(api.get('/users', { params }));

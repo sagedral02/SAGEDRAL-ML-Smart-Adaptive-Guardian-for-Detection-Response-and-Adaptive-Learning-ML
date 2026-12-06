@@ -1,8 +1,19 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import toast from 'react-hot-toast';
-import { Ban, Clock, History, Plus, RefreshCw, Search, ShieldCheck, Trash2, UserRound, Zap } from 'lucide-react';
-import { addWhitelist, blockIP, getBlockedIPs, getConfig, getWhitelist, removeWhitelist, unblockIP } from '../api/client';
+import { Ban, Clock, History, Plus, RefreshCw, Router, Search, ShieldCheck, Trash2, UserRound, Zap } from 'lucide-react';
+import {
+  addIgnoredAddress,
+  addWhitelist,
+  blockIP,
+  getBlockedIPs,
+  getConfig,
+  getIgnoredAddresses,
+  getWhitelist,
+  removeIgnoredAddress,
+  removeWhitelist,
+  unblockIP,
+} from '../api/client';
 import { useAuth } from '../auth/AuthContext';
 import {
   Badge, Button, Card, ConfirmDialog, DataTable, EmptyState, Field, Input, Modal, PageHeader, Select, Stat, Tabs, Toolbar,
@@ -176,7 +187,7 @@ function BlockModal({ open, onClose, onDone }) {
   );
 }
 
-function WhitelistModal({ open, onClose, onDone }) {
+function AddressEntryModal({ open, title, submitLabel, entryPlaceholder, notePlaceholder, onSave, successKey, onClose, onDone }) {
   const { t, T } = useTranslation();
   const [entry, setEntry] = useState('');
   const [note, setNote] = useState('');
@@ -198,8 +209,8 @@ function WhitelistModal({ open, onClose, onDone }) {
     if (invalid) return;
     setBusy(true);
     try {
-      await addWhitelist({ ip: entry.trim(), note: note.trim() });
-      toast.success(t('whitelist_added', { ip: entry.trim() }));
+      await onSave({ ip: entry.trim(), note: note.trim() });
+      toast.success(t(successKey, { ip: entry.trim() }));
       onDone();
       onClose();
     } catch (err) {
@@ -212,21 +223,21 @@ function WhitelistModal({ open, onClose, onDone }) {
   return (
     <Modal
       open={open}
-      title={T.whitelist_add}
+      title={title}
       onClose={onClose}
       footer={
         <>
           <Button onClick={onClose}>{T.cancel}</Button>
-          <Button variant="primary" icon={Plus} loading={busy} onClick={submit}>{T.whitelist_add}</Button>
+          <Button variant="primary" icon={Plus} loading={busy} onClick={submit}>{submitLabel}</Button>
         </>
       }
     >
       <form onSubmit={submit} className="space-y-4">
         <Field label={T.whitelist_entry} required error={submitted && invalid ? T.err_invalid_ip : null}>
-          <Input value={entry} onChange={(e) => setEntry(e.target.value)} placeholder={T.whitelist_entry_ph} className="font-mono" />
+          <Input value={entry} onChange={(e) => setEntry(e.target.value)} placeholder={entryPlaceholder} className="font-mono" />
         </Field>
         <Field label={T.whitelist_note}>
-          <Input value={note} onChange={(e) => setNote(e.target.value)} placeholder={T.whitelist_note_ph} maxLength={500} />
+          <Input value={note} onChange={(e) => setNote(e.target.value)} placeholder={notePlaceholder} maxLength={500} />
         </Field>
       </form>
     </Modal>
@@ -242,24 +253,32 @@ export function BlockedIPs() {
   const [blocked, setBlocked] = useState([]);
   const [history, setHistory] = useState([]);
   const [whitelist, setWhitelist] = useState([]);
+  const [ignored, setIgnored] = useState([]);
   const [protectedNets, setProtectedNets] = useState([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
   const [query, setQuery] = useState('');
   const [blockOpen, setBlockOpen] = useState(false);
   const [whitelistOpen, setWhitelistOpen] = useState(false);
+  const [ignoredOpen, setIgnoredOpen] = useState(false);
   const [pendingUnblock, setPendingUnblock] = useState(null);
   const [pendingRemove, setPendingRemove] = useState(null);
+  const [pendingRemoveIgnored, setPendingRemoveIgnored] = useState(null);
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const [b, w] = await Promise.all([getBlockedIPs({ include_inactive: true }), getWhitelist()]);
+      const [b, w, ig] = await Promise.all([
+        getBlockedIPs({ include_inactive: true }),
+        getWhitelist(),
+        getIgnoredAddresses().catch(() => ({ data: [] })),
+      ]);
       const all = b.data || [];
       setBlocked(all.filter((row) => row.is_active !== false));
       setHistory(all.filter((row) => row.is_active === false).sort((x, y) => (y.blocked_at || 0) - (x.blocked_at || 0)));
       setWhitelist(w.data || []);
+      setIgnored(ig.data || []);
       setError(null);
       getConfig()
         .then((config) => setProtectedNets(config?.ips?.protected_networks || []))
@@ -413,6 +432,26 @@ export function BlockedIPs() {
       : []),
   ];
 
+  const ignoredColumns = [
+    { key: 'ip', header: T.whitelist_entry, render: (r) => <span className="mono">{r.ip}</span> },
+    { key: 'note', header: T.whitelist_note, render: (r) => <span className="text-muted">{r.note || T.empty_dash}</span> },
+    {
+      key: 'kind',
+      header: T.col_block_source,
+      render: () => <Badge tone="ok">{T.whitelist_kind_infra}</Badge>,
+    },
+    ...(isAdmin
+      ? [{
+          key: 'actions',
+          header: '',
+          className: 'text-right',
+          render: (r) => (
+            <Button size="sm" variant="ghost" icon={Trash2} onClick={() => setPendingRemoveIgnored(r.ip)} aria-label={T.delete} />
+          ),
+        }]
+      : []),
+  ];
+
   const search = (
     <div className="relative w-full max-w-xs">
       <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-4 h-4 text-muted pointer-events-none" aria-hidden />
@@ -429,7 +468,6 @@ export function BlockedIPs() {
           <>
             <Button icon={RefreshCw} onClick={load} loading={loading} aria-label={T.refresh} />
             {tab === 'blocked' && canRespond && <Button variant="primary" icon={Ban} onClick={() => setBlockOpen(true)}>{T.blocked_add}</Button>}
-            {tab === 'whitelist' && isAdmin && <Button variant="primary" icon={Plus} onClick={() => setWhitelistOpen(true)}>{T.whitelist_add}</Button>}
           </>
         }
       />
@@ -453,7 +491,7 @@ export function BlockedIPs() {
         tabs={[
           { value: 'blocked', label: T.tab_blocked, count: blocked.length },
           { value: 'history', label: T.tab_history, count: history.length },
-          { value: 'whitelist', label: T.tab_whitelist, count: whitelistRows.length },
+          { value: 'whitelist', label: T.tab_whitelist, count: whitelistRows.length + ignored.length },
         ]}
       />
 
@@ -492,24 +530,71 @@ export function BlockedIPs() {
           />
         </Card>
       ) : (
-        <Card flush>
-          <Toolbar>
-            <p className="text-sm text-muted">{T.whitelist_hint}</p>
-          </Toolbar>
-          <DataTable
-            columns={whitelistColumns}
-            rows={whitelistRows}
-            rowKey={(r) => `${r.kind}:${r.ip}`}
-            loading={loading}
-            error={error}
-            onRetry={load}
-            empty={<EmptyState icon={ShieldCheck} title={T.whitelist_empty} />}
-          />
-        </Card>
+        <div className="space-y-4">
+          <Card
+            flush
+            title={T.whitelist_section_block_title}
+            subtitle={T.whitelist_section_block_hint}
+            actions={isAdmin && <Button size="sm" variant="primary" icon={Plus} onClick={() => setWhitelistOpen(true)}>{T.whitelist_add}</Button>}
+          >
+            <DataTable
+              columns={whitelistColumns}
+              rows={whitelistRows}
+              rowKey={(r) => `${r.kind}:${r.ip}`}
+              loading={loading}
+              error={error}
+              onRetry={load}
+              empty={<EmptyState icon={ShieldCheck} title={T.whitelist_empty} />}
+            />
+          </Card>
+
+          <Card
+            flush
+            title={T.ignored_section_title}
+            subtitle={T.ignored_section_hint}
+            actions={
+              <>
+                <Badge tone="ok">{T.applies_live}</Badge>
+                {isAdmin && <Button size="sm" variant="primary" icon={Plus} onClick={() => setIgnoredOpen(true)}>{T.ignored_add}</Button>}
+              </>
+            }
+          >
+            <DataTable
+              columns={ignoredColumns}
+              rows={ignored}
+              rowKey={(r) => `ig:${r.ip}`}
+              loading={loading}
+              error={error}
+              onRetry={load}
+              empty={<EmptyState icon={Router} title={T.ignored_empty} />}
+            />
+          </Card>
+        </div>
       )}
 
       <BlockModal open={blockOpen} onClose={() => setBlockOpen(false)} onDone={load} />
-      <WhitelistModal open={whitelistOpen} onClose={() => setWhitelistOpen(false)} onDone={load} />
+      <AddressEntryModal
+        open={whitelistOpen}
+        title={T.whitelist_add}
+        submitLabel={T.whitelist_add}
+        entryPlaceholder={T.whitelist_entry_ph}
+        notePlaceholder={T.whitelist_note_ph}
+        onSave={addWhitelist}
+        successKey="whitelist_added"
+        onClose={() => setWhitelistOpen(false)}
+        onDone={load}
+      />
+      <AddressEntryModal
+        open={ignoredOpen}
+        title={T.ignored_add}
+        submitLabel={T.ignored_add}
+        entryPlaceholder={T.ignored_entry_ph}
+        notePlaceholder={T.ignored_note_ph}
+        onSave={addIgnoredAddress}
+        successKey="ignored_added"
+        onClose={() => setIgnoredOpen(false)}
+        onDone={load}
+      />
 
       <ConfirmDialog
         open={Boolean(pendingUnblock)}
@@ -529,6 +614,15 @@ export function BlockedIPs() {
         loading={busy}
         onCancel={() => setPendingRemove(null)}
         onConfirm={() => act(() => removeWhitelist(pendingRemove), t('whitelist_removed', { ip: pendingRemove }), () => setPendingRemove(null))}
+      />
+      <ConfirmDialog
+        open={Boolean(pendingRemoveIgnored)}
+        title={t('confirm_ignored_remove_title', { ip: pendingRemoveIgnored || '' })}
+        body={T.confirm_ignored_remove_body}
+        confirmLabel={T.delete}
+        loading={busy}
+        onCancel={() => setPendingRemoveIgnored(null)}
+        onConfirm={() => act(() => removeIgnoredAddress(pendingRemoveIgnored), t('ignored_removed', { ip: pendingRemoveIgnored }), () => setPendingRemoveIgnored(null))}
       />
     </>
   );

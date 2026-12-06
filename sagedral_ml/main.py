@@ -441,12 +441,14 @@ def run_app(enable_capture: bool = True):
             }
         ),
     )
+    decision_engine._broadcast_ignored = set(get_local_broadcast_addresses())
     ips_module = IPSModule(
         enabled=config.get("ips", "enabled", True),
         preferred_backend=config.get("ips", "preferred_backend", "nftables"),
         whitelist=config.get("ips", "whitelist", []),
         auto_unblock_after=config.get("ips", "auto_unblock_after", 3600),
-        protected_networks=protected_networks,
+        protected_networks=list(protected_networks)
+        + list(config.get("ips", "ignored_addresses", []) or []),
     )
 
     bridge = AsyncBridge()

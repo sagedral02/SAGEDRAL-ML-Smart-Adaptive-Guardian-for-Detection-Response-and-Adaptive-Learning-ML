@@ -258,7 +258,9 @@ class DetectionPipeline:
             factory = bridge.session_factory
             if factory is not None:
                 async with factory() as db:
-                    await crud.create_alert(db, alert)
+                    saved = await crud.create_alert(db, alert)
+                    alert["id"] = saved.id
+                    alert["status"] = saved.status or "open"
                     if alert["action_taken"] == "BLOCKED":
                         block_for = duration
                         if escalate:

@@ -39,7 +39,10 @@ def apply_runtime_config(config, container) -> List[str]:
             config.get("decision", "require_corroboration", True)
         )
         decision.set_protected_networks(config.get("ips", "protected_networks", []) or [])
-        decision.add_ignored_addresses(config.get("ips", "ignored_addresses", []) or [])
+        if hasattr(decision, "set_ignored_addresses"):
+            decision.set_ignored_addresses(config.get("ips", "ignored_addresses", []) or [])
+        else:
+            decision.add_ignored_addresses(config.get("ips", "ignored_addresses", []) or [])
         applied.append("decision")
 
     ml = getattr(container, "ml_engine", None)
@@ -50,7 +53,9 @@ def apply_runtime_config(config, container) -> List[str]:
 
     ips = getattr(container, "ips_module", None)
     if ips is not None and hasattr(ips, "set_protected_networks"):
-        ips.set_protected_networks(config.get("ips", "protected_networks", []) or [])
+        protected = list(config.get("ips", "protected_networks", []) or [])
+        ignored = list(config.get("ips", "ignored_addresses", []) or [])
+        ips.set_protected_networks(protected + ignored)
         applied.append("ips")
 
     pipeline = getattr(container, "pipeline", None)

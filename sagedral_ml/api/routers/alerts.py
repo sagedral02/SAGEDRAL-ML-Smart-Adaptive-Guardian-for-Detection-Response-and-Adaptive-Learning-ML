@@ -4,15 +4,19 @@ API Router for Security Alerts endpoints.
 
 import csv
 import io
+import time
 from typing import List, Optional, Literal
 from fastapi import APIRouter, Depends, Query, HTTPException, status, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
+from sqlalchemy import and_, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from sagedral_ml.database.connection import get_db
 from sagedral_ml.database import crud
+from sagedral_ml.database.models import AlertModel
 from sagedral_ml.api.schemas.alert import AlertListResponse, AlertItem
+from sagedral_ml.api.websocket import ws_manager
 
 from sagedral_ml.api.auth import get_current_user, require_roles, ROLE_ANALYST, ROLE_ADMIN
 
@@ -57,6 +61,60 @@ async def list_alerts(
     )
     items = [AlertItem(**a.to_dict()) for a in alerts]
     return AlertListResponse(total=total, page=page, limit=limit, data=items)
+
+
+@router.get("/notifications", dependencies=[Depends(get_current_user)])
+async def alert_notifications(
+    after_id: Optional[int] = Query(None, ge=0),
+    limit: int = Query(30, ge=1, le=100),
+    db: AsyncSession = Depends(get_db),
+    _user=Depends(get_current_user),
+):
+    """Authoritative alert feed + unread count keyed by monotonic DB id (immune to clock skew)."""
+    server_now = time.time()
+    max_id = int((await db.execute(select(func.max(AlertModel.id)))).scalar() or 0)
+    if after_id is None:
+        cutoff = server_now - 86400
+        effective_after = int(
+            (
+                await db.execute(
+                    select(func.max(AlertModel.id)).where(AlertModel.timestamp <= cutoff)
+                )
+            ).scalar()
+            or 0
+        )
+    elif after_id > max_id:
+        effective_after = 0
+    else:
+        effective_after = int(after_id)
+
+    unread_filter = and_(
+        AlertModel.id > effective_after,
+        AlertModel.status == "open",
+    )
+    unread_count = int(
+        (await db.execute(select(func.count(AlertModel.id)).where(unread_filter))).scalar() or 0
+    )
+    unread_id_rows = await db.execute(
+        select(AlertModel.alert_id)
+        .where(unread_filter)
+        .order_by(AlertModel.id.desc())
+        .limit(500)
+    )
+    unread_ids = [str(row[0]) for row in unread_id_rows.all()]
+
+    latest_rows = await db.execute(
+        select(AlertModel).order_by(AlertModel.id.desc()).limit(limit)
+    )
+    items = [AlertItem(**a.to_dict()) for a in latest_rows.scalars().all()]
+    return {
+        "max_id": max_id,
+        "after_id": effective_after,
+        "unread_count": unread_count,
+        "unread_ids": unread_ids,
+        "server_time": server_now,
+        "data": items,
+    }
 
 
 @router.get("/export.csv", dependencies=[Depends(get_current_user)])
@@ -177,6 +235,7 @@ async def close_alert(
         target_id=alert_id,
         ip_address=request.client.host if request.client else None,
     )
+    await ws_manager.broadcast("alerts_changed", {"action": "closed", "alert_id": alert_id})
     return {"success": True, "alert_id": alert_id, "status": "closed"}
 
 
@@ -200,6 +259,7 @@ async def remove_alert(
         target_id=alert_id,
         ip_address=request.client.host if request.client else None,
     )
+    await ws_manager.broadcast("alerts_changed", {"action": "deleted", "alert_id": alert_id})
     return {"success": True, "alert_id": alert_id}
 
 
@@ -227,4 +287,5 @@ async def bulk_remove_alerts(
         ip_address=request.client.host if request.client else None,
         detail={"requested": len(payload.alert_ids), "deleted": deleted},
     )
+    await ws_manager.broadcast("alerts_changed", {"action": "bulk_deleted", "deleted": deleted})
     return {"success": True, "deleted": deleted}

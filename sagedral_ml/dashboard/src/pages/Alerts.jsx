@@ -4,7 +4,7 @@ import toast from 'react-hot-toast';
 import { AlertTriangle, Download, RefreshCw, Search, ShieldCheck, X } from 'lucide-react';
 import { downloadAlertsCSV, getAlerts } from '../api/client';
 import { AlertDetail } from '../components/AlertDetail';
-import { markAlertsRead } from '../lib/notifRead';
+import { markAlertsRead, markAllReadUpToId } from '../lib/notifRead';
 import { AlertsTable } from '../components/alerts/AlertsTable';
 import { Button, Card, EmptyState, ErrorState, Input, PageHeader, Pagination, Select } from '../components/ui';
 import { useTranslation } from '../i18n/hook';
@@ -71,7 +71,14 @@ export function Alerts() {
       const result = await getAlerts({ page, limit: LIMIT, ...filters });
       const data = result.data || [];
       setRows(data);
-      markAlertsRead(data); // alerts listed on screen count as seen (header bell)
+      const unfiltered = !severity && !attackType && !srcIp && !status && !action;
+      if (unfiltered && page === 1 && data.length > 0) {
+        const topId = data.reduce((m, a) => Math.max(m, a.id || 0), 0);
+        if (topId > 0) markAllReadUpToId(topId);
+        else markAlertsRead(data);
+      } else {
+        markAlertsRead(data);
+      }
       setTotal(result.total || 0);
       setError(null);
       setNow(Date.now() / 1000);
@@ -117,7 +124,11 @@ export function Alerts() {
     setTotal((n) => n + 1);
     setNow(Date.now() / 1000);
     setFresh((cur) => new Set(cur).add(alert.alert_id));
-    if (document.visibilityState === 'visible') markAlertsRead([alert]); // seen live on screen
+    if (document.visibilityState === 'visible') {
+      const unfiltered = !severity && !attackType && !srcIp && !status && !action;
+      if (unfiltered && typeof alert.id === 'number') markAllReadUpToId(alert.id);
+      else markAlertsRead([alert]);
+    }
     timers.current.push(
       setTimeout(() => {
         setFresh((cur) => {

@@ -95,3 +95,32 @@ export function initials(name) {
   const parts = String(name || '?').trim().split(/[\s._-]+/).filter(Boolean);
   return (parts.length > 1 ? parts[0][0] + parts[1][0] : (parts[0] || '?').slice(0, 2)).toUpperCase();
 }
+
+/**
+ * Compact model version for narrow KPI cards ("1.0.1733503219-adaptive" -> "v1.0-adapt").
+ * Full version stays available via tooltip and on the Model Info page.
+ */
+export function formatModelShort(version, fallback = '—') {
+  const raw = String(version || '').trim();
+  if (!raw || ['none', 'unattached', 'unknown'].includes(raw.toLowerCase())) return fallback;
+  const clean = raw.replace(/^v/i, '');
+  const epochMatch = /^(\d+\.\d+)\.(\d{6,})(?:-(.+))?$/i.exec(clean);
+  if (epochMatch) {
+    const [, majMin, epoch, suffix] = epochMatch;
+    if (suffix) {
+      const tag = suffix.toLowerCase();
+      if (tag.startsWith('adapt')) return `v${majMin}-adapt`;
+      if (tag.startsWith('feedback')) return `v${majMin}-fb`;
+      if (tag.startsWith('drift')) return `v${majMin}-drift`;
+      return `v${majMin}-${suffix.slice(0, 5)}`;
+    }
+    return `v${majMin}.${epoch.slice(-4)}`;
+  }
+  const fallbackMatch = /^(\d+\.\d+)(?:\.\d+)?-(rulebased|synthetic|fallback|production)/i.exec(clean);
+  if (fallbackMatch) {
+    const [, majMin, kind] = fallbackMatch;
+    return kind.toLowerCase() === 'rulebased' ? `v${majMin}-rule` : `v${majMin}-synth`;
+  }
+  if (/^\d+\.\d+(\.\d+)?$/.test(clean)) return `v${clean}`;
+  return raw.length <= 12 ? raw : `${raw.slice(0, 11)}…`;
+}

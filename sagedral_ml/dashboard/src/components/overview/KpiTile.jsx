@@ -15,7 +15,7 @@ export function KpiTile({ label, value, footer, tone, to, mono, title }) {
       <p
         className={clsx(
           'leading-none font-semibold truncate',
-          mono ? 'font-mono text-xl' : 'text-[28px] tracking-tight',
+          mono ? 'font-mono text-lg tracking-tight' : 'text-[28px] tracking-tight',
           TONES[tone] || 'text-ink'
         )}
         title={title}

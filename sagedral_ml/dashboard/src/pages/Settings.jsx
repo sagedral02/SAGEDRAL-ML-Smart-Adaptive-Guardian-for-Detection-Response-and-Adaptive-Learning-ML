@@ -83,9 +83,16 @@ export function Settings() {
   const restartBadge = (key) =>
     schema.requires_restart.includes(key) ? <Badge tone="warn">{T.requires_restart}</Badge> : schema.runtime.includes(key) ? <Badge tone="ok">{T.applies_live}</Badge> : null;
 
-  const alertTh = Number(values?.['decision.alert_threshold']);
-  const blockTh = Number(values?.['decision.block_threshold']);
-  const thresholdError = values && alertTh > blockTh ? T.settings_threshold_help : null;
+  const rawAlert = values?.['decision.alert_threshold'];
+  const rawBlock = values?.['decision.block_threshold'];
+  const rawMl = values?.['ml.anomaly_threshold'];
+  const alertTh = Number(rawAlert);
+  const blockTh = Number(rawBlock);
+  const invalidRange = (v) => v === '' || v === null || v === undefined || Number.isNaN(Number(v)) || Number(v) < 0 || Number(v) > 1;
+  const thresholdError = values && (invalidRange(rawAlert) || invalidRange(rawBlock) || alertTh > blockTh)
+    ? T.settings_threshold_help
+    : null;
+  const mlThresholdError = values && invalidRange(rawMl) ? '0.00 – 1.00' : null;
 
   const save = async () => {
     setSaving(true);
@@ -116,6 +123,38 @@ export function Settings() {
     <Input type="number" step={step} min={min} max={max} value={values[key] ?? ''} onChange={(e) => set(key)(e.target.value === '' ? '' : Number(e.target.value))} className="tabular-nums" />
   );
 
+  const thresholdSlider = (key) => {
+    const current = values[key];
+    const sliderVal = current === '' || Number.isNaN(Number(current)) ? 0 : Math.min(1, Math.max(0, Number(current)));
+    return (
+      <div className="flex items-center gap-3">
+        <input
+          type="range"
+          min={0}
+          max={1}
+          step={0.01}
+          value={sliderVal}
+          aria-label={key}
+          onChange={(e) => set(key)(Number(e.target.value))}
+          className="flex-1 h-2 rounded-lg bg-raised accent-accent cursor-pointer"
+        />
+        <Input
+          type="number"
+          step={0.01}
+          min={0}
+          max={1}
+          value={current ?? ''}
+          onChange={(e) => set(key)(e.target.value === '' ? '' : Number(e.target.value))}
+          className="w-24 tabular-nums font-mono text-right shrink-0"
+        />
+      </div>
+    );
+  };
+
+  const clampPct = (v) => Math.min(100, Math.max(0, (Number(v) || 0) * 100));
+  const alertPct = clampPct(alertTh);
+  const blockPct = Math.max(alertPct, clampPct(blockTh));
+
   return (
     <>
       <PageHeader
@@ -124,7 +163,7 @@ export function Settings() {
         actions={
           <>
             {dirty && <Button onClick={() => setValues(original)}>{T.settings_discard}</Button>}
-            <Button variant="primary" icon={Save} disabled={!dirty || Boolean(thresholdError)} onClick={() => setConfirmOpen(true)}>
+            <Button variant="primary" icon={Save} disabled={!dirty || Boolean(thresholdError) || Boolean(mlThresholdError)} onClick={() => setConfirmOpen(true)}>
               {T.save}
             </Button>
           </>
@@ -139,19 +178,36 @@ export function Settings() {
 
       <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
         <Card title={<h2 className="card-title flex items-center gap-2"><Radar className="w-4 h-4 text-muted" aria-hidden />{T.settings_section_detection}</h2>} subtitle={T.settings_section_detection_hint}>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <Field label={T.settings_alert_threshold} aside={restartBadge('decision.alert_threshold')} error={thresholdError}>
-              {number('decision.alert_threshold')}
-            </Field>
-            <Field label={T.settings_block_threshold} aside={restartBadge('decision.block_threshold')}>
-              {number('decision.block_threshold')}
-            </Field>
-            <Field label={T.settings_ml_threshold} aside={restartBadge('ml.anomaly_threshold')}>
-              {number('ml.anomaly_threshold')}
-            </Field>
-            <Field label={T.settings_min_packets} help={T.settings_min_packets_help} aside={restartBadge('ml.min_packets')}>
-              {number('ml.min_packets', 1, 0, 1000)}
-            </Field>
+          <div className="space-y-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <Field label={T.settings_alert_threshold} aside={restartBadge('decision.alert_threshold')} error={thresholdError}>
+                {thresholdSlider('decision.alert_threshold')}
+              </Field>
+              <Field label={T.settings_block_threshold} aside={restartBadge('decision.block_threshold')}>
+                {thresholdSlider('decision.block_threshold')}
+              </Field>
+            </div>
+            <div>
+              <div className="h-2 w-full rounded-full overflow-hidden flex border border-line bg-raised" aria-hidden>
+                <div className="bg-ok/50 transition-all" style={{ width: `${alertPct}%` }} />
+                <div className="bg-warn/70 transition-all" style={{ width: `${Math.max(0, blockPct - alertPct)}%` }} />
+                <div className="bg-bad/75 transition-all flex-1" />
+              </div>
+              <div className="flex justify-between text-[11px] text-muted mt-1 tabular-nums font-mono">
+                <span>0.00 ALLOW</span>
+                <span>{Number.isFinite(alertTh) ? alertTh.toFixed(2) : '—'} {T.al_threshold_alert}</span>
+                <span>{Number.isFinite(blockTh) ? blockTh.toFixed(2) : '—'} {T.al_threshold_block}</span>
+                <span>1.00</span>
+              </div>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1">
+              <Field label={T.settings_ml_threshold} aside={restartBadge('ml.anomaly_threshold')} error={mlThresholdError}>
+                {thresholdSlider('ml.anomaly_threshold')}
+              </Field>
+              <Field label={T.settings_min_packets} help={T.settings_min_packets_help} aside={restartBadge('ml.min_packets')}>
+                {number('ml.min_packets', 1, 0, 1000)}
+              </Field>
+            </div>
           </div>
           <p className="help mt-3 mb-4 pb-4 border-b border-line">{T.settings_threshold_help}</p>
           <Toggle

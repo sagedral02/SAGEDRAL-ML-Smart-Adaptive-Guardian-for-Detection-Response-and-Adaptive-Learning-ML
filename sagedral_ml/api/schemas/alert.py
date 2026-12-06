@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field
 
 
 class AlertItem(BaseModel):
+    id: Optional[int] = None
     alert_id: str
     timestamp: float
     src_ip: str

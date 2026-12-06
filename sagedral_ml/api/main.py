@@ -465,6 +465,7 @@ def create_app() -> FastAPI:
     app.include_router(alerts.router)
     app.include_router(blocked_ips.router)
     app.include_router(blocked_ips.whitelist_router)
+    app.include_router(blocked_ips.ignored_router)
     app.include_router(traffic.router)
     app.include_router(config_router.router)
     app.include_router(model_router.router)

@@ -43,7 +43,7 @@ const STRINGS = {
   model_train_done: 'Remata',
   model_train_failed: 'Falla',
 
-  // Training data (sec17.J)
+  // Training data & campaign retrain (sec17.J)
   training_drop_title: 'Dada file ZIP mai iha ne’e ka',
   training_drop_browse: 'hili file',
   training_zip_only: 'File ZIP de’it mak simu.',
@@ -58,6 +58,27 @@ const STRINGS = {
   training_job_running: 'Treina daudaun',
   training_job_done: 'Remata',
   training_job_failed: 'Falla',
+  training_description: 'Deskrisaun',
+  training_description_ph: 'Ez.: Treinu inisiál ho dataset CICIDS2017',
+  retrain_title: 'Treina fali modelu ML',
+  retrain_subtitle: 'Hafoun modelu ativu ho dadus kampaña rede rasik ka dataset CSV',
+  retrain_card_title: 'Treina fali modelu',
+  retrain_action: 'Treina fali agora',
+  retrain_mode_label: 'Fonte treinu fali',
+  retrain_mode_campaign: 'Dadus kampaña',
+  retrain_mode_dataset: 'Dataset CSV',
+  retrain_desc_campaign_ph: 'Ez.: Treinu adaptivu ho tráfiku kampaña rede rasik',
+  retrain_desc_dataset_ph: 'Ez.: Treina fali ho dataset CSV no kampaña',
+  retrain_include_lab: 'Inklui dadus kampaña rede ({rows} liña)',
+  campaign_card_title: 'Dadus kampaña (rede rasik)',
+  campaign_card_subtitle: 'Fluxu ho rétulu ne’ebé sensór kolesiona ba treinu adaptivu',
+  campaign_active_badge: 'Kampaña ativu',
+  campaign_idle_badge: 'Para',
+  campaign_rows_label: 'Liña kampaña kolesiona',
+  campaign_files_label: 'File CSV kampaña',
+  campaign_empty_hint: 'Seidauk iha dadus kampaña kolesiona. Hahú kampaña ida atu kolesiona fluxu ho rétulu molok treina fali husi kampaña.',
+  campaign_retrain_hint: 'Kombina dataset públiku ho dadus kampaña rede rasik no valida ho quality gate molok troka modelu ativu.',
+  model_history_campaign_source: 'Kampaña adaptivu',
 
   // Users / audit / profile / settings
   users_total: '{total} uzuáriu',

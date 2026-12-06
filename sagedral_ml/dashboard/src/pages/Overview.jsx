@@ -12,7 +12,7 @@ import { ThreatFeed } from '../components/overview/ThreatFeed';
 import { useRealtime, useRealtimeEvent } from '../realtime/RealtimeContext';
 import { useTranslation } from '../i18n/hook';
 import { useChartTheme } from '../lib/chartTheme';
-import { formatAgo, formatCompact, formatDuration, formatHour, formatNumber, formatRelative, formatTime } from '../lib/format';
+import { formatAgo, formatCompact, formatDuration, formatHour, formatModelShort, formatNumber, formatRelative, formatTime } from '../lib/format';
 
 const SEVERITIES = ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW'];
 const FEED_SIZE = 30;
@@ -82,6 +82,7 @@ export function Overview() {
     clearTimeout(summaryTimer.current);
     summaryTimer.current = setTimeout(() => getSummary({ hours: 24 }).then(setSummary).catch(() => {}), 2000);
   });
+  useRealtimeEvent('alerts_changed', () => load());
   useEffect(() => () => clearTimeout(summaryTimer.current), []);
 
   const sev = summary?.by_severity || {};
@@ -204,7 +205,7 @@ export function Overview() {
           to="/model"
           label={T.ov_kpi_model}
           mono
-          value={status ? status.ml_model_version || T.not_available : '—'}
+          value={status ? formatModelShort(status.ml_model_version, T.not_available) : '—'}
           title={status?.ml_model_version}
           footer={modelBadge}
         />
