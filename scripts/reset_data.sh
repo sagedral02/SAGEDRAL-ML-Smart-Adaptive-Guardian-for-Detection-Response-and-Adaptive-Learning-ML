@@ -4,6 +4,8 @@
 #
 #   sudo bash scripts/reset_data.sh            # tanya konfirmasi, lalu hapus
 #   sudo bash scripts/reset_data.sh --dry-run  # hanya tampilkan yang akan dihapus
+#   sudo bash scripts/reset_data.sh --alerts-only  # HANYA hapus alert (+feedback); model,
+#                                                  # dataset, kampanye, blokir, akun tetap
 #
 # DIHAPUS : semua isi DB (alert, blocked IP, event, audit, statistik, feedback,
 #           rule kustom, riwayat config), SEMUA versi model, semua dataset
@@ -12,13 +14,14 @@
 #           nftables blocklist.
 # DIPERTAHANKAN : akun login dashboard (tabel users), /etc/sagedral/*.
 #
-# Setelah reset: service berjalan dengan model fallback sampai Anda upload
-# CICIDS2017 + CICIDS2018 di dashboard (Model -> Dataset) dan klik Train.
+# Setelah reset: tahap ML NONAKTIF (tanpa model sintetis; signature + behaviour
+# tetap jalan) sampai Anda upload CICIDS2017 + CICIDS2018 di dashboard dan Train.
 # ==============================================================================
 set -uo pipefail
 
 [[ $EUID -eq 0 ]] || { echo "Jalankan dengan sudo."; exit 1; }
 DRY=0; [[ "${1:-}" == "--dry-run" ]] && DRY=1
+ALERTS_ONLY=0; [[ "${1:-}" == "--alerts-only" ]] && ALERTS_ONLY=1
 
 SVC=sagedral-ml
 SVC_USER="$(systemctl show -p User --value "$SVC" 2>/dev/null)"; SVC_USER="${SVC_USER:-sagedral}"
@@ -35,6 +38,15 @@ run_reset() {  # sebagai user service agar kepemilikan berkas tetap benar
 if [[ $DRY -eq 1 ]]; then
     run_reset --dry-run
     exit $?
+fi
+
+if [[ $ALERTS_ONLY -eq 1 ]]; then
+    run_reset --alerts-only --dry-run || exit 1
+    read -r -p "Hapus SEMUA alert di atas? Ketik HAPUS: " ans
+    [[ "$ans" == "HAPUS" ]] || { echo "Dibatalkan."; exit 1; }
+    run_reset --alerts-only --yes; rc=$?
+    [[ $rc -eq 0 ]] && echo "Selesai. Muat ulang dashboard (Ctrl+F5); lonceng notifikasi ikut kosong."
+    exit $rc
 fi
 
 echo "== Pratinjau =="
@@ -55,7 +67,7 @@ nft flush set inet sagedral blocklist 2>/dev/null && echo "  blocklist dikosongk
 
 echo "== Start service =="
 systemctl start "$SVC" && sleep 3
-systemctl is-active --quiet "$SVC" && echo "  $SVC aktif (model fallback sampai training pertama)" \
+systemctl is-active --quiet "$SVC" && echo "  $SVC aktif (ML nonaktif sampai training pertama)" \
     || echo "  [!] $SVC gagal start — cek: journalctl -u $SVC -n 50"
 
 cat <<'EOF'

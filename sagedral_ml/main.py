@@ -429,6 +429,8 @@ def run_app(enable_capture: bool = True):
         alert_only_behavior_rules=list(
             config.get("decision", "alert_only_behavior_rules", ["BEH-004"]) or []
         ),
+        adaptive_severity=bool(config.get("decision", "adaptive_severity", True)),
+        ml_disagree_score=float(config.get("decision", "ml_disagree_score", 0.3) or 0.3),
         protected_networks=protected_networks,
         ignored_addresses=sorted(get_local_broadcast_addresses()),
     )

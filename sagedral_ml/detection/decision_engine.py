@@ -76,7 +76,13 @@ class DecisionEngine:
         protected_networks: Optional[List[str]] = None,
         ignored_addresses: Optional[List[str]] = None,
         alert_only_behavior_rules: Optional[List[str]] = None,
+        adaptive_severity: bool = True,
+        ml_disagree_score: float = 0.3,
     ):
+        # Severity weighs the signature finding against a trusted ML model
+        # (see _adaptive_severity) instead of copying the rule's severity.
+        self.adaptive_severity = bool(adaptive_severity)
+        self.ml_disagree_score = float(ml_disagree_score)
         self.alert_only_behavior_rules: Set[str] = set(
             ["BEH-004"] if alert_only_behavior_rules is None else alert_only_behavior_rules
         )
@@ -119,6 +125,47 @@ class DecisionEngine:
 
     def is_blocked(self, ip: str) -> bool:
         return ip in self._blocked_ips_cache
+
+    _LEVELS = ("LOW", "MEDIUM", "HIGH", "CRITICAL")
+
+    def _shift(self, severity: str, steps: int) -> str:
+        if severity not in self._LEVELS:
+            return severity
+        index = min(max(self._LEVELS.index(severity) + steps, 0), len(self._LEVELS) - 1)
+        return self._LEVELS[index]
+
+    def _adaptive_severity(self, sig_result, ml_result, final_score: float, volume_only: bool, ml_corroborates: bool) -> str:
+        """Severity from the signature finding, adjusted by the ML verdict.
+
+        A rule's own severity (e.g. BEH-004 "HIGH") used to win outright, so a
+        flow the trained model scored NORMAL 0.00 was still stored as HIGH.
+        With a trusted model (real training data):
+          * ML agrees (attack class, score >= alert_threshold): keep; raise to
+            CRITICAL when the ML score also crosses block_threshold.
+          * ML denies (NORMAL, score < ml_disagree_score): one level down;
+            generic-volume-only findings (alert_only_behavior_rules) -> LOW.
+          * ML undecided: keep.
+        Without a trusted ML opinion the rule severity stands, except generic
+        volume alone which is capped at MEDIUM (weak evidence, see F-008).
+        Payload/specific signatures never drop more than one level.
+        """
+        base = self._score_to_severity(final_score)
+        sig_sev = sig_result.max_severity if sig_result.max_severity in self._LEVELS else None
+        if not sig_sev or self._LEVELS.index(sig_sev) <= self._LEVELS.index(base):
+            return base
+        if not self.adaptive_severity:
+            return sig_sev
+        trusted = _ml_model_trusted(ml_result)
+        if not trusted:
+            return min(sig_sev, "MEDIUM", key=self._LEVELS.index) if volume_only else sig_sev
+        if ml_corroborates:
+            return "CRITICAL" if ml_result.anomaly_score >= self.block_threshold else sig_sev
+        ml_denies = (ml_result.attack_class in (None, "", "NORMAL")) and ml_result.anomaly_score < self.ml_disagree_score
+        if ml_denies:
+            # No floor from final_score here: that score is mostly the same
+            # signature again, so flooring would count the rule twice.
+            return "LOW" if volume_only else self._shift(sig_sev, -1)
+        return sig_sev
 
     def _score_to_severity(self, score: float) -> str:
         if score >= 0.75:
@@ -286,9 +333,7 @@ class DecisionEngine:
                         k: v for k, v in self._dedup_cache.items() if v >= cutoff
                     }
 
-        severity = self._score_to_severity(final_score)
-        if sig_result.max_severity in ("HIGH", "CRITICAL"):
-            severity = sig_result.max_severity
+        severity = self._adaptive_severity(sig_result, ml_result, final_score, volume_only, ml_corroborates)
 
         return DecisionResult(
             is_threat=is_threat,

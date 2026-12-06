@@ -44,3 +44,17 @@ def test_clear_dir_removes_contents_only(tmp_path):
     assert (root / "active_model.json").exists()
     reset_data._clear_dir(str(root), dry_run=False)
     assert root.is_dir() and not os.listdir(root)
+
+
+def test_alerts_only_keeps_other_tables(tmp_path):
+    async def seed():
+        await init_db()
+        async with db_connection.AsyncSessionLocal() as db:
+            await seed_default_admin(db)
+            await crud.create_system_event(db, "KEEP", "INFO", "pytest", "x")
+    asyncio.run(seed())
+    events_before = _count("system_events")
+    deleted = asyncio.run(reset_data.wipe_database(dry_run=False, only=reset_data.ALERT_TABLES))
+    assert set(deleted) <= set(reset_data.ALERT_TABLES)
+    assert _count("alerts") == 0
+    assert _count("system_events") == events_before >= 1

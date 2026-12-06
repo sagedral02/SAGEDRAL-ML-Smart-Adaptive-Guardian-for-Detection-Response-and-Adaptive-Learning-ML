@@ -176,6 +176,11 @@ DEFAULT_CONFIG_DICT: Dict[str, Any] = {
         # F-008: behaviour rules that may alert but never block on their own
         # (generic per-source flow volume trips on busy legitimate hosts).
         "alert_only_behavior_rules": ["BEH-004"],
+        # Severity = signature finding weighed against a trusted ML model:
+        # ML denies (NORMAL, score < ml_disagree_score) -> one level down
+        # (generic volume only -> LOW); ML agrees -> keep / CRITICAL.
+        "adaptive_severity": True,
+        "ml_disagree_score": 0.3,
     },
     "ips": {
         "enabled": True,

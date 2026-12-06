@@ -10,7 +10,8 @@
 # dan (bila ada) restart service sagedral-ml + observer => LANGSUNG SIAP UJI.
 #
 # Variabel (override via env):
-#   WAN=enp1s0                 uplink ke modem
+#   WAN=auto                   uplink internet = interface rute default aktif
+#                              (modem enp1s0, atau hotspot wlp2s0 bila modem mati); WAN=enp1s0 untuk memaksa
 #   LAN=<auto enx*>            dongle USB = trunk ke MikroTik ether1
 #   VIF88=vlan88 VIF20=vlan20  nama sub-interface VLAN (id 88 / id 20)
 #   VICTIM_MAC=aa:bb:..        reservasi DHCP victim -> 192.168.20.50
@@ -21,7 +22,12 @@
 set -uo pipefail
 
 ACTION="${1:-check}"
-WAN="${WAN:-enp1s0}"
+detect_wan() {  # interface rute default aktif (metric terkecil), bukan interface lab/docker
+    ip -4 route show default 2>/dev/null | awk '{d="";m=0;for(i=1;i<=NF;i++){if($i=="dev")d=$(i+1);if($i=="metric")m=$(i+1)}; if(d!="")print m, d}' \
+        | grep -Ev ' (vlan[0-9]+|enx[0-9a-f]+|br-[0-9a-f]+|docker[0-9]*|veth.*)$' | sort -n | awk 'NR==1{print $2}'
+}
+WAN="${WAN:-auto}"
+if [[ "${WAN}" == "auto" ]]; then WAN="$(detect_wan)"; WAN="${WAN:-enp1s0}"; fi
 LAN="${LAN:-$(ls /sys/class/net | grep -m1 '^enx' || true)}"
 VIF88="${VIF88:-vlan88}"; VIF20="${VIF20:-vlan20}"
 VLAN88_ID=88; VLAN20_ID=20
@@ -192,6 +198,10 @@ EOF
     iptables -A "${CHAIN}" -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
     iptables -A "${CHAIN}" -i "${VIF88}" -o "${WAN}" -j ACCEPT
     iptables -A "${CHAIN}" -i "${VIF20}" -o "${WAN}" -j ACCEPT
+    # Segmen manajemen (MikroTik 10.10.10.2 + Wi-Fi admin yang di-NAT ke situ) -> internet.
+    # Tanpa ini DNS/NTP MikroTik di-DROP (policy FORWARD=DROP) -> MikroTik mengulang
+    # query tanpa balasan -> BEH-002/BEH-004 membaca sebagai "DDoS" (2026-12-06).
+    [[ -n "${LAN}" ]] && iptables -A "${CHAIN}" -i "${LAN}" -o "${WAN}" -j ACCEPT
     iptables -A "${CHAIN}" -i "${VIF88}" -o "${VIF20}" -j ACCEPT   # attacker -> victim (DIINSPEKSI)
     iptables -A "${CHAIN}" -i "${VIF20}" -o "${VIF88}" -j ACCEPT   # victim  -> attacker
     iptables -C FORWARD -j "${CHAIN}" 2>/dev/null || iptables -I FORWARD 1 -j "${CHAIN}"
@@ -333,6 +343,9 @@ done
 iptables -t nat -C POSTROUTING -o "${WAN}" -j MASQUERADE 2>/dev/null && ok "MASQUERADE -o ${WAN}" || bad "MASQUERADE -o ${WAN} tidak ada (internet mati)"
 iptables -C FORWARD -j "${CHAIN}" 2>/dev/null && ok "chain ${CHAIN} di FORWARD" || bad "chain ${CHAIN} belum terpasang"
 iptables -S "${CHAIN}" 2>/dev/null | grep -q -- "-i ${VIF88} -o ${VIF20}" && ok "forward ${VIF88}->${VIF20} (inspeksi)" || bad "forward antar-VLAN belum ada"
+[[ -n "${LAN}" ]] && { iptables -S "${CHAIN}" 2>/dev/null | grep -q -- "-i ${LAN} -o ${WAN}" \
+    && ok "forward mgmt ${LAN}->${WAN} (DNS/NTP MikroTik + Wi-Fi admin)" \
+    || bad "forward mgmt ${LAN}->${WAN} belum ada: DNS MikroTik di-drop -> retry -> alert DDoS palsu"; }
 iptables -S FORWARD 2>/dev/null | grep -q NFQUEUE && bad "Ada rule NFQUEUE di FORWARD — semua traffic ter-drop (SAGEDRAL tak pakai NFQUEUE)"
 systemctl is-active --quiet sagedral-ml && ok "service sagedral-ml aktif" || bad "service sagedral-ml tidak aktif"
 if systemctl is-active --quiet ssh 2>/dev/null || systemctl is-active --quiet sshd 2>/dev/null || ss -ltn 2>/dev/null | grep -q ':22 '; then

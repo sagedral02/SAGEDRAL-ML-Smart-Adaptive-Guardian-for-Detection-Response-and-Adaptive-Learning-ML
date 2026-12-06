@@ -33,7 +33,13 @@ set -u
 [[ -f /etc/sagedral/observer.env ]] && set -a && . /etc/sagedral/observer.env && set +a
 
 INTERVAL="${INTERVAL:-15}"
-WAN="${WAN:-enp1s0}"
+detect_wan() {  # interface rute default aktif (metric terkecil), bukan interface lab/docker
+    ip -4 route show default 2>/dev/null | awk '{d="";m=0;for(i=1;i<=NF;i++){if($i=="dev")d=$(i+1);if($i=="metric")m=$(i+1)}; if(d!="")print m, d}' \
+        | grep -Ev ' (vlan[0-9]+|enx[0-9a-f]+|br-[0-9a-f]+|docker[0-9]*|veth.*)$' | sort -n | awk 'NR==1{print $2}'
+}
+WAN="${WAN:-auto}"
+WAN_SETTING="${WAN}"
+if [[ "${WAN_SETTING}" == "auto" ]]; then WAN="$(detect_wan)"; WAN="${WAN:-enp1s0}"; fi
 VICTIM_IP="${VICTIM_IP:-192.168.20.50}"
 VICTIM_PORT="${VICTIM_PORT:-80}"
 ROUTER_IP="${ROUTER_IP:-10.10.10.2}"
@@ -119,6 +125,8 @@ is_root() { [[ $EUID -eq 0 ]]; }
 # One full probe cycle
 # ----------------------------------------------------------------------------
 run_cycle() {
+    # WAN=auto: re-detect each cycle (modem down -> phone hotspot, and back).
+    if [[ "${WAN_SETTING}" == "auto" ]]; then WAN="$(detect_wan)"; WAN="${WAN:-enp1s0}"; fi
     CYCLE=$((CYCLE+1))
     OK=0; FAIL=0; SKIP=0; FAULTS=(); RESULTS=()
     rotate_if_big "$LOG"
@@ -188,6 +196,13 @@ run_cycle() {
         else
             check LINUX "nat-wan-masq" FAIL "MASQUERADE -o ${WAN} tidak ditemukan" \
                   "iptables -t nat -A POSTROUTING -o ${WAN} -j MASQUERADE (internet attacker/victim mati tanpa ini)"
+        fi
+        if iptables -S FORWARD 2>/dev/null | grep -q -- "-P FORWARD ACCEPT" \
+           || iptables -S 2>/dev/null | grep -q -- "-i ${LAN} -o ${WAN} .*ACCEPT"; then
+            check LINUX "mgmt-forward" OK "forward ${LAN}->${WAN} diizinkan (DNS/NTP MikroTik)"
+        else
+            check LINUX "mgmt-forward" FAIL "forward ${LAN}->${WAN} di-DROP" \
+                  "sudo bash scripts/testing/lab_prepare.sh up (DNS MikroTik tanpa balasan -> retry -> alert DDoS palsu)"
         fi
         if iptables -t nat -S POSTROUTING 2>/dev/null | grep -Eq -- "-o (${VIF88}|${VIF20}).*MASQUERADE"; then
             check LINUX "no-intervlan-nat" FAIL "ADA MASQUERADE ke VLAN internal" \
