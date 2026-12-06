@@ -84,19 +84,22 @@ ENV/
 # Local dashboard preview data
 .devdata/
 
-# Log sesi testing untuk dianalisis agent lain (scripts/testing/capture_session.sh)
-!/sagedral-ml.log
-
-# Laporan autotest (scripts/autotest) - di-commit agar bisa di-pull dari mesin/VM lain
-!/testing-reports/
-!/testing-reports/*.log
+# Session/service logs stay on the sensor (journalctl + /var/log) and are read
+# over SSH; they are NOT committed (keeps the repo clean / CI green).
+# sagedral-ml.log, testing-reports autotest reports and rolling logs are ignored.
 /testing-reports/.autotest.pid
 /testing-reports/daemon.out
 /testing-reports/daemon.err
 /testing-reports/pytest.txt
+/testing-reports/GAPS.log
+/testing-reports/history.jsonl
+/testing-reports/latest.json
+/testing-reports/latest.md
 
-# Observer service (scripts/sagedral_observer.sh): commit HANYA snapshot ringkas
-# (latest.md / latest.json) supaya diff bersih; log bergulir diabaikan.
+# Observer service (scripts/sagedral_observer.sh) still runs in the lab; keep
+# its compact snapshots tracked (read over SSH / pulled on other machines),
+# ignore only the rolling logs.
+!/testing-reports/
 /testing-reports/observer/observer.log
 /testing-reports/observer/observer.jsonl
 !/testing-reports/observer/latest.md
