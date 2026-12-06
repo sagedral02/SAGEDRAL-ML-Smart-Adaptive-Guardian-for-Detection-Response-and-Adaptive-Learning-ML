@@ -78,6 +78,8 @@ class BehaviorTracker:
         single_flow_flood_pps: float = 100.0,
         exfil_min_fwd_bytes: int = 50000,
         exfil_min_ratio: float = 3.0,
+        lateral_ports: Optional[Iterable[int]] = None,
+        infiltration_distinct_hosts: int = 10,
         ignored_sources: Optional[Iterable[str]] = None,
         max_tracked_sources: int = 20000,
         enabled: bool = True,
@@ -148,6 +150,12 @@ class BehaviorTracker:
         # exfil uploads/DNS-tunnels from ordinary browsing and downloads.
         self.exfil_min_fwd_bytes = max(1024, int(exfil_min_fwd_bytes))
         self.exfil_min_ratio = max(1.0, float(exfil_min_ratio))
+        # RC5 (BEH-010): lateral movement / Infiltration — a foothold probing
+        # many distinct internal HOSTS on admin/SMB/RDP/DB ports.
+        self.lateral_ports = set(
+            int(p) for p in (lateral_ports or (445, 139, 135, 3389, 22, 5985, 5986, 1433, 3306, 23, 21))
+        )
+        self.infiltration_distinct_hosts = max(2, int(infiltration_distinct_hosts))
         self.max_tracked_sources = max(100, int(max_tracked_sources))
         self._sources = {}  # type: Dict[str, _SourceState]
         self._targets = defaultdict(deque)  # type: Dict[str, Deque[float]]
@@ -204,6 +212,8 @@ class BehaviorTracker:
             single_flow_flood_pps=section.get("single_flow_flood_pps", 100.0),
             exfil_min_fwd_bytes=section.get("exfil_min_fwd_bytes", 50000),
             exfil_min_ratio=section.get("exfil_min_ratio", 3.0),
+            lateral_ports=section.get("lateral_ports"),
+            infiltration_distinct_hosts=section.get("infiltration_distinct_hosts", 10),
             ignored_sources=config.get("ips", "ignored_addresses", []) or [],
             max_tracked_sources=section.get("max_tracked_sources", 20000),
         )
@@ -284,7 +294,15 @@ class BehaviorTracker:
                 events.popleft()
 
             failed_targets = {(e[1], e[2]) for e in events if e[4]}
-            if len(failed_targets) >= self.port_scan_distinct_ports:
+            # BEH-010 (RC5): Infiltration / lateral movement. A port scan hits
+            # ONE host on many ports; lateral movement hits MANY distinct hosts
+            # on admin/SMB/RDP ports (445/139/135/3389/22/...). Distinguishing
+            # by the number of distinct destination HOSTS on lateral ports makes
+            # S9 read as Infiltration instead of PortScan.
+            lateral_hosts = {e[1] for e in events if e[4] and e[2] in self.lateral_ports}
+            if len(lateral_hosts) >= self.infiltration_distinct_hosts:
+                result.add("BEH-010", "Infiltration", "HIGH")
+            elif len(failed_targets) >= self.port_scan_distinct_ports:
                 result.add("BEH-001", "PortScan", "HIGH")
             elif len(failed_targets) >= self.port_scan_distinct_ports // 2:
                 result.add("BEH-001", "PortScan", "MEDIUM")
