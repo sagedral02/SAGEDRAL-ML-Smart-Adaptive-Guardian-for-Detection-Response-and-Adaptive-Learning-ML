@@ -1,1 +1,1 @@
-{"ts":"2026-12-06T00:59:13Z","cycle":45,"verdict":"DEGRADED","ok":18,"fail":1,"skip":0,"faults":["SAGEDRAL:api-status"],"host":"gaio-Aspire-A515-56","lan":"enxc817f57cadc8","victim_ip":"192.168.20.50","router_ip":"10.10.10.2"}
+{"ts":"2026-12-06T01:20:28Z","cycle":70,"verdict":"DEGRADED","ok":17,"fail":2,"skip":0,"faults":["LINUX:nat-wan-masq","LINUX:mgmt-forward"],"host":"gaio-Aspire-A515-56","lan":"enxc817f57cadc8","victim_ip":"192.168.20.50","router_ip":"10.10.10.2"}
