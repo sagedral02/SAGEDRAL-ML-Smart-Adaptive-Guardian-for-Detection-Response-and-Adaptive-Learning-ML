@@ -76,10 +76,17 @@ class BehaviorTracker:
         slowloris_min_connections: int = 20,
         single_flow_flood_packets: int = 300,
         single_flow_flood_pps: float = 100.0,
+        ignored_sources: Optional[Iterable[str]] = None,
         max_tracked_sources: int = 20000,
         enabled: bool = True,
     ) -> None:
         self.enabled = enabled
+        # Infrastructure IPs (gateways, router, loopback) never originate an
+        # attack in this topology; their forwarded/health-check flows must not
+        # pollute per-destination counters or be mislabelled as scanners/floods.
+        self.ignored_sources = set(
+            str(x).strip().strip("'\"[]") for x in (ignored_sources or []) if str(x).strip()
+        )
         self.window = max(1.0, float(window_seconds))
         self.port_scan_distinct_ports = max(2, int(port_scan_distinct_ports))
         self.syn_unanswered_threshold = max(2, int(syn_unanswered_threshold))
@@ -187,8 +194,16 @@ class BehaviorTracker:
             slowloris_min_connections=section.get("slowloris_min_connections", 20),
             single_flow_flood_packets=section.get("single_flow_flood_packets", 300),
             single_flow_flood_pps=section.get("single_flow_flood_pps", 100.0),
+            ignored_sources=config.get("ips", "ignored_addresses", []) or [],
             max_tracked_sources=section.get("max_tracked_sources", 20000),
         )
+
+    def set_ignored_sources(self, entries: Optional[Iterable[str]]) -> None:
+        """Replace the infrastructure source set (live config reload)."""
+        with self._lock:
+            self.ignored_sources = set(
+                str(x).strip().strip("'\"[]") for x in (entries or []) if str(x).strip()
+            )
 
     @staticmethod
     def _is_failed_probe(vector: Dict[str, Any]) -> bool:
@@ -233,6 +248,11 @@ class BehaviorTracker:
         """Record one completed flow and return findings for its source."""
         result = BehaviorResult()
         if not self.enabled or not src_ip:
+            return result
+        # Infrastructure sources are trusted: do not track or attribute any
+        # behaviour finding to them (RC: the gateway 192.168.20.1 and router
+        # 10.10.10.2 were mislabelled as DDoS/PortScan sources).
+        if src_ip in self.ignored_sources:
             return result
         dst_port = int(vector.get("dst_port", 0))
         protocol = int(vector.get("protocol", 0))

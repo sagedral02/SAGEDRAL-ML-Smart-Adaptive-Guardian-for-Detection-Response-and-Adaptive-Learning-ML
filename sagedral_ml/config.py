@@ -189,6 +189,7 @@ DEFAULT_CONFIG_DICT: Dict[str, Any] = {
         "whitelist": ["127.0.0.1", "::1"],
         "whitelist_notes": {},
         "protected_networks": [],
+        "ignored_addresses": [],
         "strike_escalation_enabled": True,
         "rate_limit_enabled": False,
         "rate_limit_connections": 100,
@@ -384,6 +385,7 @@ whitelist = [
 ]
 whitelist_notes = {}
 protected_networks = []                 # Never blocked (gateway, management, servers), e.g. ["192.168.88.1", "192.168.88.20", "10.10.10.0/24"]
+ignored_addresses = []                  # Infrastructure never alerted OR blocked, as src or dst (gateways, router, mgmt) — e.g. ["10.10.10.1", "10.10.10.2", "192.168.88.1", "192.168.20.1"]. Unlike whitelist (which only prevents blocking), these never raise alerts, so the gateway/router cannot be mislabelled as an attack source.
 strike_escalation_enabled = true
 rate_limit_enabled = false
 rate_limit_connections = 100

@@ -112,6 +112,16 @@ class DecisionEngine:
                 logger.warning("Ignoring invalid protected network: %r", entry)
         self._protected = parsed
 
+    def add_ignored_addresses(self, entries: Optional[List[str]]) -> None:
+        """Add infrastructure IPs (gateways, router, mgmt) that are never
+        alerted or blocked, as source or destination. Unlike protected
+        networks (block-only), these are suppressed entirely so the gateway or
+        router is never reported as an attack source."""
+        for entry in entries or []:
+            cleaned = str(entry).strip().strip("'\"[]")
+            if cleaned:
+                self.ignored_addresses.add(cleaned)
+
     def is_protected(self, ip_str: str) -> bool:
         try:
             address = ipaddress.ip_address(ip_str.strip().strip("[]"))

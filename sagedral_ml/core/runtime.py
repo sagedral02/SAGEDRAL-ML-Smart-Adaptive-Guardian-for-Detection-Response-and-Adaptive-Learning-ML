@@ -18,6 +18,7 @@ RUNTIME_KEYS = (
     "ml.min_packets",
     "ml.batch_size",
     "ips.protected_networks",
+    "ips.ignored_addresses",
     "ips.rate_limit_enabled",
     "capture.exclude_api_traffic",
     "capture.exclude_ssh_traffic",
@@ -38,6 +39,7 @@ def apply_runtime_config(config, container) -> List[str]:
             config.get("decision", "require_corroboration", True)
         )
         decision.set_protected_networks(config.get("ips", "protected_networks", []) or [])
+        decision.add_ignored_addresses(config.get("ips", "ignored_addresses", []) or [])
         applied.append("decision")
 
     ml = getattr(container, "ml_engine", None)
@@ -54,6 +56,9 @@ def apply_runtime_config(config, container) -> List[str]:
     pipeline = getattr(container, "pipeline", None)
     if pipeline is not None:
         pipeline.apply_config(config)
+        behavior = getattr(pipeline, "behavior", None)
+        if behavior is not None and hasattr(behavior, "set_ignored_sources"):
+            behavior.set_ignored_sources(config.get("ips", "ignored_addresses", []) or [])
         applied.append("pipeline")
 
     if applied:

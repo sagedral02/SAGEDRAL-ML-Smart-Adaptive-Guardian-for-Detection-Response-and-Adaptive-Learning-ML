@@ -432,7 +432,14 @@ def run_app(enable_capture: bool = True):
         adaptive_severity=bool(config.get("decision", "adaptive_severity", True)),
         ml_disagree_score=float(config.get("decision", "ml_disagree_score", 0.3) or 0.3),
         protected_networks=protected_networks,
-        ignored_addresses=sorted(get_local_broadcast_addresses()),
+        ignored_addresses=sorted(
+            set(get_local_broadcast_addresses())
+            | {
+                str(a).strip().strip("'\"[]")
+                for a in (config.get("ips", "ignored_addresses", []) or [])
+                if str(a).strip()
+            }
+        ),
     )
     ips_module = IPSModule(
         enabled=config.get("ips", "enabled", True),
