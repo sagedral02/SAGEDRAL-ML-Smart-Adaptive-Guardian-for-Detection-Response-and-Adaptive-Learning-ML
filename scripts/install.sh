@@ -18,7 +18,16 @@ umask 022
 trap 'rc=$?; echo -e "${RED}[ERROR]${NC} install.sh aborted (exit ${rc}) at line ${LINENO}: ${BASH_COMMAND}" >&2' ERR
 
 # --db postgres (default, production) | --db sqlite (dev, zero-setup)
+#
+# Modular network config (so the same build drops onto any network: install ->
+# train -> adaptive train). All optional; interface auto-detects at runtime when
+# left blank, and a fresh interactive install also prompts for it:
+#   --interface=eth1                         capture interface
+#   --whitelist=127.0.0.1,::1,10.0.0.5       never BLOCKED (still alerts)
+#   --ignored=10.0.0.1,10.0.0.254            infrastructure never alerted/blocked
+#   --alert-threshold=0.5  --block-threshold=0.7
 DB_BACKEND="postgres"
+CAP_INTERFACE=""; WHITELIST=""; IGNORED=""; ALERT_TH=""; BLOCK_TH=""
 ARGS=("$@")
 for ((i = 0; i < ${#ARGS[@]}; i++)); do
     case "${ARGS[$i]}" in
@@ -28,6 +37,11 @@ for ((i = 0; i < ${#ARGS[@]}; i++)); do
                 DB_BACKEND="${ARGS[$((i + 1))]}"
             fi
             ;;
+        --interface=*) CAP_INTERFACE="${ARGS[$i]#--interface=}" ;;
+        --whitelist=*) WHITELIST="${ARGS[$i]#--whitelist=}" ;;
+        --ignored=*)   IGNORED="${ARGS[$i]#--ignored=}" ;;
+        --alert-threshold=*) ALERT_TH="${ARGS[$i]#--alert-threshold=}" ;;
+        --block-threshold=*) BLOCK_TH="${ARGS[$i]#--block-threshold=}" ;;
     esac
 done
 case "$DB_BACKEND" in
@@ -287,15 +301,48 @@ chown sagedral:sagedral /var/log/sagedral-ml.log
 chmod 0660 /var/log/sagedral-ml.log
 
 # 9. Config template
+FRESH_CONFIG=0
 if [[ ! -f /etc/sagedral/config.toml ]]; then
     "${SAG_CLI}" config template > /etc/sagedral/config.toml
     chown root:sagedral /etc/sagedral/config.toml
     chmod 0640 /etc/sagedral/config.toml
+    FRESH_CONFIG=1
     info "Created default config at /etc/sagedral/config.toml"
 else
     chown root:sagedral /etc/sagedral/config.toml
     chmod 0640 /etc/sagedral/config.toml
 fi
+
+# 9b. Modular network config (portable to any network). Values come from flags;
+# on a fresh interactive install we also offer to pick the capture interface.
+configure_network() {
+    local assigns=()
+    if [[ -z "$CAP_INTERFACE" && "$FRESH_CONFIG" == "1" && -t 0 ]]; then
+        info "Network interfaces detected on this host:"
+        ip -o -4 addr show scope global 2>/dev/null | awk '{printf "   %-14s %s\n", $2, $4}' || true
+        read -r -p "Capture interface [blank = auto-detect at runtime]: " CAP_INTERFACE || CAP_INTERFACE=""
+        if [[ -z "$IGNORED" ]]; then
+            read -r -p "Infrastructure IPs to never alert on (gateways/router, comma-separated) [blank]: " IGNORED || IGNORED=""
+        fi
+    fi
+    [[ -n "$CAP_INTERFACE" ]] && assigns+=("capture.interface=${CAP_INTERFACE}")
+    [[ -n "$WHITELIST" ]]     && assigns+=("ips.whitelist=${WHITELIST}")
+    [[ -n "$IGNORED" ]]       && assigns+=("ips.ignored_addresses=${IGNORED}")
+    [[ -n "$ALERT_TH" ]]      && assigns+=("decision.alert_threshold=${ALERT_TH}")
+    [[ -n "$BLOCK_TH" ]]      && assigns+=("decision.block_threshold=${BLOCK_TH}")
+    if [[ ${#assigns[@]} -gt 0 ]]; then
+        info "Applying network config: ${assigns[*]}"
+        if "${SAG_CLI}" config set "${assigns[@]}"; then
+            chown root:sagedral /etc/sagedral/config.toml
+            chmod 0640 /etc/sagedral/config.toml
+        else
+            warn "config set failed; edit /etc/sagedral/config.toml by hand."
+        fi
+    else
+        info "No network config flags given; capture.interface auto-detects at runtime."
+    fi
+}
+configure_network
 
 if [[ "$DB_BACKEND" == "postgresql" ]]; then
     info "Pointing /etc/sagedral/config.toml at the native PostgreSQL database..."
@@ -471,5 +518,11 @@ echo "Model details : sagedral-ml model info"
 echo "Re-init model : sagedral-ml model init --force"
 echo "Web Dashboard : http://localhost:8000"
 echo ""
-echo -e "${YELLOW}👉 NEXT STEP:${NC} Edit /etc/sagedral/config.toml and set capture.interface to your"
-echo "   active Bridged/monitor interface (e.g. eth1), then restart service: systemctl restart sagedral-ml"
+echo -e "${YELLOW}👉 NEXT STEPS (portable to any network):${NC}"
+echo "   1. Network config (if not already passed as flags):"
+echo "      sagedral-ml config set capture.interface=<iface> ips.ignored_addresses=<gw,router>"
+echo "      (capture.interface auto-detects at runtime when left blank)"
+echo "   2. Train a model on this network, then enable adaptive training so it"
+echo "      keeps learning this network's own traffic:"
+echo "      sagedral-ml model train ... (see docs/RUNBOOK.md)  ·  campaign + retrain"
+echo "   3. Restart: systemctl restart sagedral-ml"

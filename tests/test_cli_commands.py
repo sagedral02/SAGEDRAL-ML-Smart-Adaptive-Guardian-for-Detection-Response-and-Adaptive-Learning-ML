@@ -160,6 +160,39 @@ def test_config_commands(monkeypatch):
     assert result.exit_code == 1 and "anomaly_threshold" in result.output
 
 
+def test_config_set_writes_typed_values(tmp_path, monkeypatch):
+    from sagedral_ml.config import generate_default_toml_string, load_config
+    p = tmp_path / "config.toml"
+    p.write_text(generate_default_toml_string(), encoding="utf-8")
+    cfg = load_config(str(p))  # sets _last_loaded_path so save() targets tmp
+    monkeypatch.setattr(cli, "get_config", lambda: cfg)
+
+    result = run("config", "set", "capture.interface=eth9",
+                 "ips.ignored_addresses=10.0.0.1,10.0.0.2",
+                 "ips.whitelist=127.0.0.1,::1",
+                 "decision.alert_threshold=0.42")
+    assert result.exit_code == 0, result.output
+    saved = load_config(str(p))
+    assert saved.get("capture", "interface") == "eth9"
+    assert saved.get("ips", "ignored_addresses") == ["10.0.0.1", "10.0.0.2"]
+    assert saved.get("ips", "whitelist") == ["127.0.0.1", "::1"]
+    assert saved.get("decision", "alert_threshold") == 0.42
+
+    # An invalid value is refused (validation fails) and not saved.
+    bad = run("config", "set", "ml.anomaly_threshold=5")
+    assert bad.exit_code == 1
+
+
+def test_config_set_value_coercion():
+    c = cli._coerce_config_value
+    assert c("ips.ignored_addresses", "10.0.0.1") == ["10.0.0.1"]  # list key
+    assert c("x.y", "a,b,c") == ["a", "b", "c"]                    # comma -> list
+    assert c("decision.alert_threshold", "0.5") == 0.5            # float
+    assert c("api.port", "8000") == 8000                          # int
+    assert c("ips.rate_limit_enabled", "true") is True            # bool
+    assert c("capture.interface", "eth1") == "eth1"              # str
+
+
 def test_model_info_offline(http, tmp_path, monkeypatch):
     data = copy.deepcopy(get_config().to_dict())
     data["ml"]["model_dir"] = str(tmp_path / "models")

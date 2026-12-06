@@ -385,7 +385,7 @@ whitelist = [
 ]
 whitelist_notes = {}
 protected_networks = []                 # Never blocked (gateway, management, servers), e.g. ["192.168.88.1", "192.168.88.20", "10.10.10.0/24"]
-ignored_addresses = []                  # Infrastructure never alerted OR blocked, as src or dst (gateways, router, mgmt) — e.g. ["10.10.10.1", "10.10.10.2", "192.168.88.1", "192.168.20.1"]. Unlike whitelist (which only prevents blocking), these never raise alerts, so the gateway/router cannot be mislabelled as an attack source.
+ignored_addresses = []                  # Infrastructure never alerted OR blocked, as src or dst (gateways, router, mgmt), e.g. ["10.10.10.1", "10.10.10.2", "192.168.88.1", "192.168.20.1"]. Unlike whitelist (only prevents blocking), these never raise alerts, so the gateway/router cannot be mislabelled as an attack source.
 strike_escalation_enabled = true
 rate_limit_enabled = false
 rate_limit_connections = 100
@@ -598,6 +598,17 @@ class Config:
         if isinstance(sec_data, dict):
             return sec_data.get(key, default)
         return default
+
+    def set(self, section: str, key: str, value: Any) -> None:
+        """Set one config value (used by ``sagedral-ml config set`` / installer).
+
+        Creates the section table if needed. Does not persist by itself; call
+        ``save()`` afterwards.
+        """
+        sec = self._data.setdefault(section, {})
+        if not isinstance(sec, dict):
+            raise ConfigError("[%s] is not a configuration table" % section)
+        sec[key] = value
 
     def to_dict(self) -> Dict[str, Any]:
         return self._data

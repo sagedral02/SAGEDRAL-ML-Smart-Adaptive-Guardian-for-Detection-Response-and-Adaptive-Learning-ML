@@ -282,6 +282,69 @@ def config_template():
         _cli_error(f"Failed to generate template: {e}")
 
 
+# Keys whose value is a list of items (comma-separated on the CLI).
+_LIST_CONFIG_KEYS = {
+    "ips.whitelist", "ips.ignored_addresses", "ips.protected_networks",
+}
+
+
+def _coerce_config_value(dotted: str, raw: str):
+    """Turn a CLI string into a typed config value (list/bool/int/float/str)."""
+    if dotted in _LIST_CONFIG_KEYS or "," in raw:
+        return [item.strip() for item in raw.split(",") if item.strip()]
+    low = raw.strip().lower()
+    if low in ("true", "false"):
+        return low == "true"
+    try:
+        return int(raw)
+    except ValueError:
+        pass
+    try:
+        return float(raw)
+    except ValueError:
+        pass
+    return raw
+
+
+@config.command("set")
+@click.argument("assignments", nargs=-1, required=True)
+def config_set(assignments):
+    """Set config values, e.g.:
+
+      sagedral-ml config set capture.interface=eth1 \
+          ips.ignored_addresses=10.10.10.2,192.168.20.1 decision.alert_threshold=0.5
+
+    Writes /etc/sagedral/config.toml (TOML-aware), validates, keeps a backup.
+    List keys (whitelist, ignored_addresses, protected_networks) take a
+    comma-separated value.
+    """
+    try:
+        cfg = get_config()
+    except Exception as e:
+        _cli_error(f"Failed to load config: {e}")
+        return
+    changed = []
+    for assignment in assignments:
+        if "=" not in assignment:
+            _cli_error(f"Bad assignment '{assignment}', expected section.key=value")
+        dotted, raw = assignment.split("=", 1)
+        if "." not in dotted:
+            _cli_error(f"Bad key '{dotted}', expected section.key")
+        section, key = dotted.split(".", 1)
+        value = _coerce_config_value(dotted, raw)
+        cfg.set(section, key, value)
+        changed.append(f"{dotted}={value}")
+    errors = cfg.validate()
+    if errors:
+        click.secho("Refusing to save: configuration is INVALID:", fg="red", bold=True)
+        for err in errors:
+            click.echo(f"  - {err}")
+        sys.exit(1)
+    if not cfg.save():
+        _cli_error("Failed to write config.toml (check permissions on /etc/sagedral/config.toml)")
+    click.secho("Updated: " + ", ".join(changed), fg="green", bold=True)
+
+
 @config.command("validate")
 def config_validate():
     """Validate configuration file."""
@@ -1294,3 +1357,7 @@ def selftest_sniffer_status():
         raise
     except Exception as e:
         _cli_error(f"Gagal query API: {e}. Jalankan service dulu: sagedral-ml start")
+
+
+if __name__ == "__main__":
+    main()
