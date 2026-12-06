@@ -1,6 +1,6 @@
 # SAGEDRAL Observer — snapshot
 
-- **Waktu:** 2026-12-05T15:35:24Z · host `gaio-Aspire-A515-56` · cycle 61
+- **Waktu:** 2026-12-06T00:31:51Z · host `gaio-Aspire-A515-56` · cycle 1862
 - **Verdict:** HEALTHY  (ok=18 fail=0 skip=0)
 - **Topologi:** LAN=`enxc817f57cadc8` trunk · VIF88=`vlan88` · VIF20=`vlan20` · victim=`192.168.20.50` · router=`10.10.10.2`
 - **Layer-fault:** _tidak ada — semua jalur sehat_ ✅
@@ -20,8 +20,8 @@
 | ✅ OK | SAGEDRAL | service | sagedral-ml active |
 | ✅ OK | SAGEDRAL | api-status | http://127.0.0.1:8000/api/v1/status -> 200 |
 | ✅ OK | SAGEDRAL | capture-iface | config capture='enxc817f57cadc8' (ada di host) |
-| ✅ OK | SAGEDRAL | nft-blocklist | tabel inet sagedral ada; blocklist=44 IP |
+| ✅ OK | SAGEDRAL | nft-blocklist | tabel inet sagedral ada; blocklist=0 IP |
 | ✅ OK | SAGEDRAL | infra-not-blocked | IP infrastruktur aman (tak terblok) |
-| ✅ OK | SAGEDRAL | database | db ok; alerts=72 active_blocked=44 |
+| ✅ OK | SAGEDRAL | database | db ok; alerts=2334 active_blocked=0 |
 | ✅ OK | SAGEDRAL | model | direktori model ada (2 berkas) |
 | ✅ OK | ATTACKER | attacker-gw | 192.168.88.1 (gateway attacker) hidup di Linux |
