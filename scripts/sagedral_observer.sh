@@ -189,6 +189,13 @@ run_cycle() {
             check LINUX "nat-wan-masq" FAIL "MASQUERADE -o ${WAN} tidak ditemukan" \
                   "iptables -t nat -A POSTROUTING -o ${WAN} -j MASQUERADE (internet attacker/victim mati tanpa ini)"
         fi
+        if iptables -S FORWARD 2>/dev/null | grep -q -- "-P FORWARD ACCEPT" \
+           || iptables -S 2>/dev/null | grep -q -- "-i ${LAN} -o ${WAN} .*ACCEPT"; then
+            check LINUX "mgmt-forward" OK "forward ${LAN}->${WAN} diizinkan (DNS/NTP MikroTik)"
+        else
+            check LINUX "mgmt-forward" FAIL "forward ${LAN}->${WAN} di-DROP" \
+                  "sudo bash scripts/testing/lab_prepare.sh up (DNS MikroTik tanpa balasan -> retry -> alert DDoS palsu)"
+        fi
         if iptables -t nat -S POSTROUTING 2>/dev/null | grep -Eq -- "-o (${VIF88}|${VIF20}).*MASQUERADE"; then
             check LINUX "no-intervlan-nat" FAIL "ADA MASQUERADE ke VLAN internal" \
                   "HAPUS NAT antar-VLAN: sensor akan melihat IP ter-NAT, bukan IP asli attacker (F-003)"

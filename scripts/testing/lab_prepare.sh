@@ -175,6 +175,10 @@ EOF
     iptables -A "${CHAIN}" -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
     iptables -A "${CHAIN}" -i "${VIF88}" -o "${WAN}" -j ACCEPT
     iptables -A "${CHAIN}" -i "${VIF20}" -o "${WAN}" -j ACCEPT
+    # Segmen manajemen (MikroTik 10.10.10.2 + Wi-Fi admin yang di-NAT ke situ) -> internet.
+    # Tanpa ini DNS/NTP MikroTik di-DROP (policy FORWARD=DROP) -> MikroTik mengulang
+    # query tanpa balasan -> BEH-002/BEH-004 membaca sebagai "DDoS" (2026-12-06).
+    [[ -n "${LAN}" ]] && iptables -A "${CHAIN}" -i "${LAN}" -o "${WAN}" -j ACCEPT
     iptables -A "${CHAIN}" -i "${VIF88}" -o "${VIF20}" -j ACCEPT   # attacker -> victim (DIINSPEKSI)
     iptables -A "${CHAIN}" -i "${VIF20}" -o "${VIF88}" -j ACCEPT   # victim  -> attacker
     iptables -C FORWARD -j "${CHAIN}" 2>/dev/null || iptables -I FORWARD 1 -j "${CHAIN}"
@@ -234,6 +238,9 @@ done
 iptables -t nat -C POSTROUTING -o "${WAN}" -j MASQUERADE 2>/dev/null && ok "MASQUERADE -o ${WAN}" || bad "MASQUERADE -o ${WAN} tidak ada (internet mati)"
 iptables -C FORWARD -j "${CHAIN}" 2>/dev/null && ok "chain ${CHAIN} di FORWARD" || bad "chain ${CHAIN} belum terpasang"
 iptables -S "${CHAIN}" 2>/dev/null | grep -q -- "-i ${VIF88} -o ${VIF20}" && ok "forward ${VIF88}->${VIF20} (inspeksi)" || bad "forward antar-VLAN belum ada"
+[[ -n "${LAN}" ]] && { iptables -S "${CHAIN}" 2>/dev/null | grep -q -- "-i ${LAN} -o ${WAN}" \
+    && ok "forward mgmt ${LAN}->${WAN} (DNS/NTP MikroTik + Wi-Fi admin)" \
+    || bad "forward mgmt ${LAN}->${WAN} belum ada: DNS MikroTik di-drop -> retry -> alert DDoS palsu"; }
 iptables -S FORWARD 2>/dev/null | grep -q NFQUEUE && bad "Ada rule NFQUEUE di FORWARD — semua traffic ter-drop (SAGEDRAL tak pakai NFQUEUE)"
 systemctl is-active --quiet sagedral-ml && ok "service sagedral-ml aktif" || bad "service sagedral-ml tidak aktif"
 CAP_IF="$(sed -n 's/^[[:space:]]*interface *= *"\(.*\)".*/\1/p' /etc/sagedral/config.toml 2>/dev/null | head -1)"
