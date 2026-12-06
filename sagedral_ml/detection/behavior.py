@@ -76,6 +76,8 @@ class BehaviorTracker:
         slowloris_min_connections: int = 20,
         single_flow_flood_packets: int = 300,
         single_flow_flood_pps: float = 100.0,
+        exfil_min_fwd_bytes: int = 50000,
+        exfil_min_ratio: float = 3.0,
         ignored_sources: Optional[Iterable[str]] = None,
         max_tracked_sources: int = 20000,
         enabled: bool = True,
@@ -140,6 +142,12 @@ class BehaviorTracker:
         # rules (they count flows, not packets) never see.
         self.single_flow_flood_packets = max(2, int(single_flow_flood_packets))
         self.single_flow_flood_pps = max(1.0, float(single_flow_flood_pps))
+        # RC5 (BEH-008): data exfiltration — a flow that pushes a large amount
+        # OUT (client->server upload) while receiving little back. A normal
+        # download has bwd >> fwd, so the outbound-dominant ratio separates
+        # exfil uploads/DNS-tunnels from ordinary browsing and downloads.
+        self.exfil_min_fwd_bytes = max(1024, int(exfil_min_fwd_bytes))
+        self.exfil_min_ratio = max(1.0, float(exfil_min_ratio))
         self.max_tracked_sources = max(100, int(max_tracked_sources))
         self._sources = {}  # type: Dict[str, _SourceState]
         self._targets = defaultdict(deque)  # type: Dict[str, Deque[float]]
@@ -194,6 +202,8 @@ class BehaviorTracker:
             slowloris_min_connections=section.get("slowloris_min_connections", 20),
             single_flow_flood_packets=section.get("single_flow_flood_packets", 300),
             single_flow_flood_pps=section.get("single_flow_flood_pps", 100.0),
+            exfil_min_fwd_bytes=section.get("exfil_min_fwd_bytes", 50000),
+            exfil_min_ratio=section.get("exfil_min_ratio", 3.0),
             ignored_sources=config.get("ips", "ignored_addresses", []) or [],
             max_tracked_sources=section.get("max_tracked_sources", 20000),
         )
@@ -400,6 +410,14 @@ class BehaviorTracker:
                 and float(vector.get("flow_packets_per_sec", 0.0)) >= self.single_flow_flood_pps
             ):
                 result.add("BEH-007", "DDoS", "HIGH")
+
+            # BEH-008 (RC5): data exfiltration. A flow that uploaded a large
+            # amount while receiving little back (POST of a big body, DNS tunnel
+            # payload). Outbound-dominant ratio distinguishes it from downloads.
+            fwd_bytes = int(vector.get("total_fwd_bytes", 0))
+            bwd_bytes = int(vector.get("total_bwd_bytes", 0))
+            if fwd_bytes >= self.exfil_min_fwd_bytes and fwd_bytes >= self.exfil_min_ratio * max(bwd_bytes, 1):
+                result.add("BEH-008", "Exfiltration", "HIGH")
         return result
 
     def _evict(self, now: float) -> None:

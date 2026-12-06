@@ -23,27 +23,34 @@ logger = logging.getLogger("sagedral_ml.detection.payload")
 
 HTTP_METHODS = (b"GET ", b"POST ", b"PUT ", b"DELETE ", b"PATCH ", b"HEAD ", b"OPTIONS ")
 
-# (rule_id, name, pattern) - patterns run on the lower-cased, URL-decoded text.
-_RULES: Tuple[Tuple[str, str, str], ...] = (
+# (rule_id, name, pattern, attack_type) - patterns run on the lower-cased,
+# URL-decoded text. attack_type names the finding (WebAttack for content
+# injection; Botnet for C2 beacon URIs).
+_RULES: Tuple[Tuple[str, str, str, str], ...] = (
     ("L7-SQLI-001", "SQL injection: UNION SELECT",
-     r"\bunion\b[\s/*+]+(?:all[\s/*+]+)?select\b"),
+     r"\bunion\b[\s/*+]+(?:all[\s/*+]+)?select\b", "WebAttack"),
     ("L7-SQLI-002", "SQL injection: tautology",
-     r"['\"`)]\s*(?:or|and)\s+['\"`]?\w+['\"`]?\s*(?:=|like)\s*['\"`]?\w+"),
+     r"['\"`)]\s*(?:or|and)\s+['\"`]?\w+['\"`]?\s*(?:=|like)\s*['\"`]?\w+", "WebAttack"),
     ("L7-SQLI-003", "SQL injection: time/stacked query",
-     r"(?:\bsleep\s*\(\s*\d|\bbenchmark\s*\(|\bwaitfor\s+delay\b|\bpg_sleep\s*\(|;\s*(?:drop|insert|update|delete)\s+\w)"),
+     r"(?:\bsleep\s*\(\s*\d|\bbenchmark\s*\(|\bwaitfor\s+delay\b|\bpg_sleep\s*\(|;\s*(?:drop|insert|update|delete)\s+\w)", "WebAttack"),
     ("L7-SQLI-004", "SQL injection: schema probing / comment terminator",
-     r"(?:information_schema|\bsysobjects\b|@@version|['\"]\s*(?:--|#|/\*))"),
+     r"(?:information_schema|\bsysobjects\b|@@version|['\"]\s*(?:--|#|/\*))", "WebAttack"),
     ("L7-XSS-001", "Cross-site scripting: script/event handler",
-     r"(?:<\s*script\b|javascript\s*:|\bon(?:error|load|mouseover|focus|click)\s*=|<\s*(?:img|svg|iframe)\b[^>]*\bsrc\s*=)"),
+     r"(?:<\s*script\b|javascript\s*:|\bon(?:error|load|mouseover|focus|click)\s*=|<\s*(?:img|svg|iframe)\b[^>]*\bsrc\s*=)", "WebAttack"),
     ("L7-TRAV-001", "Path traversal / local file read",
-     r"(?:\.\./\.\./|\.\.\\\.\.\\|/etc/(?:passwd|shadow)\b|\bwin\.ini\b|/proc/self/environ)"),
+     r"(?:\.\./\.\./|\.\.\\\.\.\\|/etc/(?:passwd|shadow)\b|\bwin\.ini\b|/proc/self/environ)", "WebAttack"),
     ("L7-CMDI-001", "Command injection",
      # Single "&" is a query-string separator and "; name=" a cookie
      # separator, so neither counts; a command word followed by "=" is a
      # parameter name (?id=5), not a command.
-     r"(?:(?:;|\||&&|`)\s*(?:cat|wget|curl|nc|bash|sh|id|whoami|uname)\b(?!\s*=)|\$\(\s*(?:id|whoami|cat|curl|wget)\b)"),
+     r"(?:(?:;|\||&&|`)\s*(?:cat|wget|curl|nc|bash|sh|id|whoami|uname)\b(?!\s*=)|\$\(\s*(?:id|whoami|cat|curl|wget)\b)", "WebAttack"),
     ("L7-LOG4J-001", "Log4Shell JNDI lookup",
-     r"\$\{\s*jndi\s*:"),
+     r"\$\{\s*jndi\s*:", "WebAttack"),
+    # Botnet C2 beacon: classic malware C2 panel URIs (gate.php/panel.php with a
+    # cmd= action is a long-standing IOC for Zeus/Pony/Andromeda-style bots).
+    # Legitimate sites virtually never serve ``gate.php?...cmd=poll``.
+    ("L7-C2-001", "Botnet C2 beacon (gate/panel cmd=)",
+     r"/(?:gate|panel|cmd|bot)\.php\?[^\s]*\bcmd=(?:poll|result|ping|beacon|cmd|task)\b", "Botnet"),
 )
 
 
@@ -51,6 +58,7 @@ _RULES: Tuple[Tuple[str, str, str], ...] = (
 class PayloadResult:
     matched_rules: List[str] = field(default_factory=list)
     names: List[str] = field(default_factory=list)
+    attack_types: List[str] = field(default_factory=list)
 
     @property
     def matched(self) -> bool:
@@ -78,7 +86,7 @@ class PayloadInspector:
         severity = str(severity or "HIGH").upper()
         self.severity = severity if severity in ("MEDIUM", "HIGH", "CRITICAL") else "HIGH"
         disabled = set(disabled_rules or [])
-        self._rules = [(rid, name, re.compile(pat)) for rid, name, pat in _RULES if rid not in disabled]
+        self._rules = [(rid, name, re.compile(pat), atk) for rid, name, pat, atk in _RULES if rid not in disabled]
 
     @classmethod
     def from_config(cls, config) -> "PayloadInspector":
@@ -94,10 +102,12 @@ class PayloadInspector:
         if not self.enabled or not head or not looks_like_http_request(head):
             return result
         text = _decode(head)
-        for rule_id, name, pattern in self._rules:
+        for rule_id, name, pattern, attack_type in self._rules:
             if pattern.search(text):
                 result.matched_rules.append(rule_id)
                 result.names.append(name)
+                if attack_type not in result.attack_types:
+                    result.attack_types.append(attack_type)
         return result
 
 
@@ -112,8 +122,11 @@ def merge_payload(signature_result, payload: PayloadResult, severity: str = "HIG
         if rule_id not in signature_result.matched_rules:
             signature_result.matched_rules.append(rule_id)
     # Content evidence is more specific than flow statistics: name it first.
-    signature_result.attack_types = ["WebAttack"] + [
-        t for t in signature_result.attack_types if t != "WebAttack"
+    # The class comes from the matched rules (WebAttack for injection, Botnet
+    # for a C2 beacon URI) rather than a hard-coded label.
+    l7_types = payload.attack_types or ["WebAttack"]
+    signature_result.attack_types = list(l7_types) + [
+        t for t in signature_result.attack_types if t not in l7_types
     ]
     if SEVERITY_RANK.get(severity, 0) > SEVERITY_RANK.get(signature_result.max_severity, 0):
         signature_result.max_severity = severity
